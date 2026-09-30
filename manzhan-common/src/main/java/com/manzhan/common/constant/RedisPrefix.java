@@ -27,8 +27,17 @@ public final class RedisPrefix {
 
     // ==================== 管理端常用 key ====================
 
-    /** 管理端令牌：admin:token:{adminId} */
+    /** 管理端令牌：admin:token:{adminId}:{sid}（多会话并存，sid 为会话 id） */
     public static final String ADMIN_TOKEN = ADMIN + "token:";
+
+    /** 管理端会话索引：admin:token:idx:{adminId}（Set，member=sid，用于批量吊销） */
+    public static final String ADMIN_SESSION_IDX = ADMIN_TOKEN + "idx:";
+
+    /** 管理端刷新令牌：admin:refresh:{adminId}:{sid} */
+    public static final String ADMIN_REFRESH = ADMIN + "refresh:";
+
+    /** 管理端刷新频控：admin:refresh:limit:{ip}（固定窗口计数） */
+    public static final String ADMIN_REFRESH_LIMIT = ADMIN_REFRESH + "limit:";
 
     /** 图形验证码：admin:captcha:{uuid} */
     public static final String ADMIN_CAPTCHA = ADMIN + "captcha:";

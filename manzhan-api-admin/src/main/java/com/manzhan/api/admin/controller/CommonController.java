@@ -43,7 +43,9 @@ import java.util.UUID;
  * <p><b>存储</b>：本地磁盘（manzhan.biz.upload.dir，默认 {workdir}/uploads），
  * OSS/MinIO 集成后替换为对象存储实现（URL 语义不变）。
  * <b>白名单</b>：jpg/jpeg/png/pdf；富文本图片额外 gif/webp。<b>大小</b> ≤ 10MB。
- * <b>下载</b>：/common/download/** 需登录鉴权（封面等公开图片后续可挂 Nginx 静态化）。
+ * <b>下载</b>：/common/download/** 默认需登录鉴权；<b>图片扩展名</b>（jpg/jpeg/png/gif/webp）
+ * 在 Security 白名单内可匿名访问 —— 浏览器的 {@code <img>} 不会携带 Authorization 头，
+ * 头像/封面若要求鉴权则必然 401 显示为破图。pdf 与导出文件仍要求登录。
  */
 @RestController
 @RequestMapping("/api/admin/common")
@@ -86,10 +88,15 @@ public class CommonController {
         }
         String month = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
         String stored = UUID.randomUUID().toString().replace("-", "") + "." + ext;
-        Path dir = Paths.get(uploadDir, month);
+        // 必须先解析成**绝对**路径：MultipartFile#transferTo 会把相对 File 解析到
+        // Tomcat 的临时 work 目录下（{java.io.tmpdir}/tomcat.NNN/work/.../uploads/...），
+        // 该目录并不存在 → FileNotFoundException，uploadDir 用默认相对值时上传恒 500。
+        // 同一 root 也是 download 的校验基准，两处口径必须一致。
+        Path root = Paths.get(uploadDir).toAbsolutePath().normalize();
+        Path dir = root.resolve(month);
         Files.createDirectories(dir);
         Path target = dir.resolve(stored);
-        file.transferTo(target.toFile());
+        file.transferTo(target);
         String url = "/api/admin/common/download/" + month + "/" + stored;
         return R.ok(Map.of(
                 "url", url,
@@ -98,18 +105,20 @@ public class CommonController {
         ));
     }
 
-    /** 上传文件的鉴权下载（封面/材料/导出文件共用）。 */
+    /** 上传文件的下载（封面/头像/材料/导出文件共用）。 */
     @GetMapping("/download/{month}/{name}")
-    @Operation(summary = "文件下载", description = "需登录；路径限定于上传/导出目录，防目录穿越")
+    @Operation(summary = "文件下载", description = "图片（jpg/jpeg/png/gif/webp）可匿名访问，其余需登录；路径限定于上传目录，防目录穿越")
     public ResponseEntity<FileSystemResource> download(@PathVariable String month,
                                                        @PathVariable String name) throws Exception {
         if (!month.matches("\\d{6}") || !name.matches("[A-Za-z0-9._-]+")) {
             return ResponseEntity.badRequest().build();
         }
-        Path path = Paths.get(uploadDir, month, name).normalize();
-        // 防目录穿越：解析后必须仍在 uploadDir 内
-        if (!path.startsWith(Paths.get(uploadDir).toAbsolutePath().normalize())
-                || !Files.exists(path)) {
+        // 防目录穿越：先把根目录解析为绝对路径，再以它为基准拼子路径
+        // （uploadDir 默认是相对路径 "uploads"，若直接拿相对的 path 去 startsWith 绝对根目录，
+        //  首段元素对不上会恒为 false → 所有下载恒 404）
+        Path root = Paths.get(uploadDir).toAbsolutePath().normalize();
+        Path path = root.resolve(month).resolve(name).normalize();
+        if (!path.startsWith(root) || !Files.exists(path)) {
             return ResponseEntity.notFound().build();
         }
         String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";

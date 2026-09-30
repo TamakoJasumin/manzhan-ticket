@@ -3,11 +3,13 @@ package com.manzhan.api.admin.service;
 import com.manzhan.api.admin.dto.auth.AdminInfoDto;
 import com.manzhan.api.admin.dto.auth.LoginRequest;
 import com.manzhan.api.admin.dto.auth.LoginResponse;
+import com.manzhan.api.admin.dto.auth.RefreshTokenResponse;
 import com.manzhan.api.admin.security.AdminTokenStore;
 import com.manzhan.api.admin.security.JwtTokenProvider;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.admin.entity.AdminLoginLog;
 import com.manzhan.domain.admin.entity.AdminUser;
 import com.manzhan.domain.admin.error.AdminErrorCode;
@@ -19,6 +21,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -28,22 +31,32 @@ import java.util.concurrent.TimeUnit;
  * 与 JWT（签发），属于接入层技术细节；domain 只提供「口令校验 / 身份视图 / 日志落库」
  * 这类与框架无关的能力（{@link AdminAuthService}）。
  *
+ * <p><b>多会话模型</b>（放宽单点登录改造）：每次登录生成一个随机 {@code sid}，
+ * access token 与 refresh token 共用该 sid 绑定到同一会话；普通的新登录**不再顶掉**
+ * 旧会话，多端 / 多标签页同时在线互不影响。旧 token 失效仅剩两种入口：
+ * 显式登出（{@code logout}，只吊销当前会话）与改密 / 停用 / 重置密码
+ * （{@code revokeAllSessions}，吊销该账号全部会话）。
+ *
+ * <p><b>refresh token</b>：JWT 形态（{@code typ=REFRESH}）+ Redis 吊销列表
+ * （{@code admin:refresh:{adminId}:{sid}}）。{@code refresh()} 采用**轮换**：
+ * 每次刷新都换新 sid、下发新 refreshToken，旧的 access + refresh 一并作废，
+ * 降低泄露后的重放窗口。
+ *
  * <p><b>关于账号锁定的实现口径</b>（契约 §3.1 的 {@code 40013} 与 ADM-A01）：
  * <ul>
  *   <li><b>连续失败锁定</b>：走 Redis {@code admin:login:fail:{account}} 自增
  *       （契约明确要求 Redis 计数），达阈值后由 TTL 自动解锁 ——
- *       因此<b>不回写 {@code admin_user.status = LOCKED}</b>。
- *       理由：写 DB 就需要一个「到期解锁」的定时任务，而 Redis TTL 天然自愈、
- *       不会出现「已过锁定期但账号仍是 LOCKED」的残留状态。</li>
- *   <li><b>{@code status = LOCKED}</b> 保留给「管理员人工锁定」这一独立语义，
- *       登录时同样拒绝。</li>
+ *       因此<b>不回写 {@code admin_user.status = LOCKED}</b>。</li>
+ *   <li><b>{@code status = LOCKED}</b> 保留给「管理员人工锁定」这一独立语义。</li>
  * </ul>
- * 从使用者视角两者表现一致（都是「锁定中，请 N 分钟后重试」）。
  */
 @Service
 public class AdminLoginService {
 
     private static final Logger log = LoggerFactory.getLogger(AdminLoginService.class);
+
+    /** 刷新接口频控：单 IP 每分钟最多调用次数（契约：按 IP 限流防暴力刷新） */
+    private static final int REFRESH_RATE_LIMIT_PER_MINUTE = 30;
 
     private final CaptchaService captchaService;
     private final AdminAuthService adminAuthService;
@@ -66,7 +79,7 @@ public class AdminLoginService {
         this.properties = properties;
     }
 
-    /** 登录。成功后签发令牌并写入 Redis 会话。 */
+    /** 登录。成功后签发双令牌并创建独立会话（不顶掉既有会话）。 */
     public LoginResponse login(LoginRequest request, String ip, String userAgent) {
         // ① 图形验证码（一次性，先消费再判，防止复用爆破）
         captchaService.verifyAndConsume(request.captchaUuid(), request.captchaCode());
@@ -103,25 +116,100 @@ public class AdminLoginService {
             throw ex;
         }
 
-        // ⑥ 成功：清失败计数 → 组装身份视图 → 签发令牌 → 落会话 → 回写登录信息与日志
+        // ⑥ 成功：清失败计数 → 组装身份视图 → 签发双令牌 → 建会话 → 回写登录信息与日志
         clearFailCount(request.username());
         AdminProfile profile = adminAuthService.buildProfile(user);
-        String token = tokenProvider.create(profile);
-        tokenStore.save(user.getId(), token, tokenProvider.ttl());
+        String sid = UUID.randomUUID().toString();
+        String token = tokenProvider.create(profile, sid);
+        String refreshToken = tokenProvider.createRefresh(user.getId(), sid);
+        tokenStore.createSession(user.getId(), sid,
+                tokenProvider.ttl(), tokenProvider.refreshTtl());
         adminAuthService.markLoginSuccess(user.getId(), ip);
         adminAuthService.writeLoginLog(user.getId(), request.username(),
                 AdminLoginLog.TYPE_LOGIN, true, null, ip, userAgent);
         log.info("管理端登录成功 adminId={} username={} ip={}", user.getId(), user.getUsername(), ip);
-        return toResponse(profile, token);
+        return toResponse(profile, token, refreshToken);
     }
 
     /**
      * 登出。幂等：重复登出直接成功（契约 API-AUTH-03）。
+     *
+     * <p>只吊销**当前会话**（access + refresh 一并删除）；
+     * 同账号其他端的会话不受影响。
      */
-    public void logout(Long adminId, String username, String ip, String userAgent) {
-        tokenStore.remove(adminId);
+    public void logout(Long adminId, String sessionId, String username, String ip, String userAgent) {
+        tokenStore.removeSession(adminId, sessionId);
         adminAuthService.writeLoginLog(adminId, username,
                 AdminLoginLog.TYPE_LOGOUT, true, null, ip, userAgent);
+    }
+
+    /**
+     * 刷新令牌（契约第四节）：用 refreshToken 换发新的 access token。
+     *
+     * <p>错误语义（对齐前端 {@code interceptor.ts}）：
+     * <ul>
+     *   <li>refreshToken 缺失 / 格式错误 / 非法签名 → {@code 401 + 40001}；</li>
+     *   <li>已过期 / 已被吊销（登出、改密、轮换后旧值复用）→ {@code 40015}；</li>
+     *   <li>单 IP 频控触发 → {@code 429}。</li>
+     * </ul>
+     *
+     * <p>轮换：换新 sid 并**作废旧会话**（旧 access + 旧 refresh 一并删除），
+     * 下发新的双令牌；不触碰该账号其他活跃会话。
+     */
+    public RefreshTokenResponse refresh(String refreshToken, String ip) {
+        assertRefreshRateLimit(ip);
+
+        JwtTokenProvider.RefreshTicket ticket = tokenProvider.parseRefresh(refreshToken);
+        if (ticket == null) {
+            // 缺失 / 格式错误 / 签名非法 / 用 access token 冒充
+            throw new BizException(CommonErrorCode.UNAUTHORIZED);
+        }
+        Long adminId = ticket.adminId();
+        String oldSid = ticket.sessionId();
+        if (!tokenStore.hasRefresh(adminId, oldSid)) {
+            // 过期 / 登出 / 改密 / 轮换后旧值复用（吊销列表不命中）
+            throw new BizException(AdminErrorCode.SESSION_INVALID);
+        }
+
+        AdminUser user = adminAuthService.requireById(adminId);
+        if (user.isDisabled()) {
+            // 停用账号不允许续期，顺带清干净其全部会话
+            tokenStore.revokeAll(adminId);
+            throw new BizException(AdminErrorCode.SESSION_INVALID);
+        }
+
+        AdminProfile profile = adminAuthService.buildProfile(user);
+        String newSid = UUID.randomUUID().toString();
+        tokenStore.removeSession(adminId, oldSid);
+        tokenStore.createSession(adminId, newSid,
+                tokenProvider.ttl(), tokenProvider.refreshTtl());
+        String token = tokenProvider.create(profile, newSid);
+        String newRefreshToken = tokenProvider.createRefresh(adminId, newSid);
+        log.info("管理端令牌刷新成功 adminId={} ip={}", adminId, ip);
+        return new RefreshTokenResponse(token, tokenProvider.ttl().getSeconds(),
+                newRefreshToken, tokenProvider.refreshTtl().getSeconds());
+    }
+
+    /**
+     * 吊销该账号全部会话（改密 / 管理端重置密码 / 停用账号后的强制下线）。
+     * 全部旧 access 与 refresh token 失效，下次请求收到 {@code 40015}。
+     */
+    public void revokeAllSessions(Long adminId) {
+        tokenStore.revokeAll(adminId);
+    }
+
+    // ==================== 刷新频控 ====================
+
+    /** 单 IP 固定窗口限流：超过阈值抛 {@code 429}。 */
+    private void assertRefreshRateLimit(String ip) {
+        String key = RedisPrefix.ADMIN_REFRESH_LIMIT + ip;
+        Long count = redisTemplate.opsForValue().increment(key);
+        if (count != null && count == 1L) {
+            redisTemplate.expire(key, Duration.ofMinutes(1));
+        }
+        if (count != null && count > REFRESH_RATE_LIMIT_PER_MINUTE) {
+            throw new BizException(AdminErrorCode.TOO_MANY_REQUESTS);
+        }
     }
 
     // ==================== 失败计数与锁定 ====================
@@ -175,12 +263,13 @@ public class AdminLoginService {
 
     // ==================== 响应组装 ====================
 
-    private LoginResponse toResponse(AdminProfile profile, String token) {
+    private LoginResponse toResponse(AdminProfile profile, String token, String refreshToken) {
         AdminInfoDto info = new AdminInfoDto(
                 profile.getId(), profile.getUsername(), profile.getNickname(),
                 profile.getRealName(), profile.getAvatarUrl(),
                 profile.isSuper(), profile.isNeedChangePwd());
         return new LoginResponse(token, "Bearer", tokenProvider.ttl().getSeconds(),
+                refreshToken, tokenProvider.refreshTtl().getSeconds(),
                 info, profile.getRoles(), profile.getPerms(), profile.getMenus());
     }
 }

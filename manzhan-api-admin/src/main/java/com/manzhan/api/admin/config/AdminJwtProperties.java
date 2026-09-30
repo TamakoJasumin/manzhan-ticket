@@ -34,4 +34,13 @@ public class AdminJwtProperties {
     /** 令牌有效期（秒），契约默认 7200（2 小时，对应 admin.session_timeout_hours）。 */
     @Positive(message = "jwt.admin.ttl-seconds 必须为正数")
     private long ttlSeconds = 7200L;
+
+    /**
+     * 刷新令牌有效期（秒），默认 604800（7 天）。
+     *
+     * <p>access token 过期后前端凭 refreshToken 静默换新（{@code POST /auth/refresh}），
+     * 不再强制重新登录。刷新令牌在 Redis 落库可吊销，登出 / 改密即失效。
+     */
+    @Positive(message = "jwt.admin.refresh-ttl-seconds 必须为正数")
+    private long refreshTtlSeconds = 604800L;
 }

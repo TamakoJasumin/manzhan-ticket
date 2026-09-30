@@ -1,0 +1,128 @@
+%% 漫展票务 C 端增量建设 · 关键链路时序图（5 条）
+%% 1) C 端扫码登录 2) 下单锁库存 3) 支付回调出票 4) 核销 5) 退票申请
+
+sequenceDiagram
+    autonumber
+    title D.1 C 端扫码登录（API-C-001）
+    actor MP as 小程序
+    participant C as AuthController
+    participant UA as UserAccountService
+    participant WX as WxAuthProvider(桩/真实)
+    participant SS as CSessionStore
+    participant DB as user 表
+    MP->>C: POST /api/auth/wx-login {code}
+    C->>WX: code2Session(code)
+    WX-->>C: {openid, unionid}  (桩: 由 code 派生)
+    C->>UA: loginByWx(openid)
+    UA->>DB: upsert by uk_user_openid
+    alt 新用户
+        UA->>DB: INSERT user(user_no,...,realname_verified=0)
+    end
+    UA-->>C: {userId, openid, isNewUser, realnameVerified}
+    C->>C: sign ACCESS(2h)+REFRESH(30d), jti
+    C->>SS: SET c:session:{userId} = jti  TTL=access-ttl
+    C-->>MP: {accessToken, refreshToken, expiresIn, userInfo}
+
+sequenceDiagram
+    autonumber
+    title D.2 下单锁库存（API-C-013）
+    actor MP as 小程序
+    participant OC as OrderController
+    participant Idem as IdempotencySupport
+    participant OS as OrderCreateService
+    participant ST as StockService
+    participant R as Redis
+    participant DB as order/order_item/ticket_type
+    MP->>OC: POST /api/orders (X-Idempotency-Key)
+    OC->>Idem: 命中 c:idem:order:{userId}:{key}?
+    alt 命中
+        Idem-->>OC: 返回首次订单
+        OC-->>MP: 首次订单(不重复锁库存)
+    end
+    OC->>OS: create(userId, req)
+    OS->>OS: 校验实名/封禁/活动ON_SALE/开售/场次/限购(一证一票)
+    loop 每个票种项
+        OS->>ST: reserve(ticketTypeId, qty)  (Lua 原子 读-判-扣)
+        alt 预扣失败
+            ST-->>OS: false
+            OS->>ST: release(已预扣项)  (部分成功不整单回滚, BR-BUY-012)
+            OS-->>OC: 40302/40303
+        end
+    end
+    OS->>DB: 事务: INSERT order + order_item; UPDATE ticket_type SET locked_stock+=n WHERE available_stock>=n
+    alt DB 影响行数=0
+        OS->>ST: release 回滚 Redis 预扣
+        OS-->>OC: 40302
+    end
+    OS->>Idem: SET c:idem:order:{userId}:{key} TTL=24h
+    OS-->>OC: orderVo(PENDING_PAY, expireTime=+15min)
+    OC-->>MP: 200 {orderId, orderNo, payAmount}
+
+sequenceDiagram
+    autonumber
+    title D.3 支付回调出票（API-C-019）
+    participant WX as 微信支付(桩/真实)
+    participant PN as PayNotifyController
+    participant PS as PayService
+    participant WPP as WxPayProvider
+    participant R as Redis
+    participant DB as payment_record/order/ticket
+    WX->>PN: POST /api/pay/notify (验签头 + body)
+    PN->>PS: handleNotify(headers, body)
+    PS->>WPP: verifyNotify(headers, body)
+    alt 验签失败
+        PS-->>PN: 40402
+        PN-->>WX: {"code":"FAIL"}
+    end
+    PS->>R: tryLock biz:lock:order:pay-notify:{transactionId}
+    PS->>DB: 按 uk_payment_transaction_id 查 payment_record
+    alt 已 SUCCESS
+        PS-->>PN: 幂等成功
+        PN-->>WX: {"code":"SUCCESS"}
+    end
+    PS->>DB: 校验 amount.total == order.pay_amount
+    alt 金额不符(40403)
+        PS-->>PN: 告警, 不出票
+        PN-->>WX: {"code":"FAIL"}
+    end
+    PS->>DB: 事务: order PENDING_PAY(或CLOSED补付)→PAID; INSERT payment_record; 逐张 INSERT ticket(UNUSED, 唯一ticket_no, qr_token); 锁定库存→已售
+    PS-->>PN: 成功
+    PN-->>WX: {"code":"SUCCESS"}
+
+sequenceDiagram
+    autonumber
+    title D.4 核销（管理端 VerifyService）
+    actor SC as 核销端(管理端)
+    participant VC as VerifyController(admin)
+    participant VS as VerifyService
+    participant QRS as QrTokenService
+    participant R as Redis
+    participant DB as ticket/verify_record
+    SC->>VC: POST /api/admin/verify/scan {qrToken}
+    VC->>VS: verifyTicket(qrToken, adminId)
+    VS->>QRS: verify(token)  (HMAC 常量时间比较)
+    VS->>DB: 按 t 查 ticket; 比对 qr_version
+    VS->>VS: 校验 status(USED/EXPIRED/VOIDED/TRANSFERRING/TRANSFERRED)+场次日期+有效期+退款中
+    VS->>R: tryLock biz:lock:ticket:verify:{ticketId} (等待≤2s)
+    VS->>DB: 事务: used_count+=1; 达 entry_limit→USED; INSERT verify_record(entry_seq); version 乐观锁
+    VS-->>VC: 核销结果
+    VC-->>SC: 200 {结果, 持票人脱敏}
+
+sequenceDiagram
+    autonumber
+    title D.5 退票申请（API-C-033，仅 INSERT）
+    actor MP as 小程序
+    participant RC as RefundController
+    participant RS as RefundApplyService
+    participant R as Redis
+    participant DB as order/ticket/refund_apply
+    MP->>RC: POST /api/orders/{id}/refund {ticketIds, reasonType, reason}
+    RC->>RS: submit(userId, orderId, req)
+    RS->>DB: 校验归属; order.status=PAID; 票券未核销/未失效/未转让; 活动未开始; 截止内(refund.deadline_hours=24)
+    RS->>DB: 是否已有非终态申请? 有则返回既有(40604 / BR-VAL-030)
+    RS->>R: tryLock biz:lock:refund:apply:{orderId}
+    RS->>RS: 按 BR-REF-014 分摊计算 applyAmount
+    RS->>DB: 事务: INSERT refund_apply(status=APPLIED); 冻结票券(不可核销/转让)
+    RS-->>RC: refundVo(APPLIED, 待初审)
+    RC-->>MP: 200 {refundApplyId, refundNo, applyAmount}
+    Note over RS,DB: C 端仅 INSERT; 后续流转全部由管理端 RefundReviewService/RefundService 负责

@@ -54,6 +54,8 @@ jwt:
     # 本地开发在 application-local.yml 中覆盖（该文件被 gitignore 忽略）。
     secret: ${JWT_ADMIN_SECRET}
     ttl-seconds: 7200
+    # 刷新令牌有效期：7 天。access token 过期前前端凭它静默换新（POST /auth/refresh）
+    refresh-ttl-seconds: 604800
 
 ## 说明
 ## - 接口路径前缀为 /api/admin/**，白名单仅 /api/admin/auth/captcha 与 /login

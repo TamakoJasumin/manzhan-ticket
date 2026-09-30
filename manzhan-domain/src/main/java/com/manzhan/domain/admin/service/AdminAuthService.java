@@ -111,6 +111,29 @@ public class AdminAuthService {
         adminUserMapper.updateById(update);
     }
 
+    /**
+     * 修改本人昵称与头像（API-AUTH-07）。
+     *
+     * <p>只更新 {@code nickname} / {@code avatar_url} 两列，<b>不碰</b>
+     * {@code username} / {@code status} / {@code is_super} 与角色关系 —— 本接口
+     * 面向「操作自己」，不具备任何账号管理语义（账号管理走
+     * {@code PUT /system/admins/{id}}，需 {@code adm:system:admin:update}）。
+     *
+     * <p>{@code avatarUrl} 为全量提交：传 {@code null} 即清空头像。
+     * 注意此处刻意用 {@code LambdaUpdateWrapper} 而非 {@code updateById(entity)}——
+     * MyBatis-Plus 对实体字段默认 {@code NOT_NULL} 策略，传 null 的属性会被**静默跳过**，
+     * 「清空头像」将永不生效；wrapper 的 {@code set(...)} 是显式 UPDATE 列，null 会被写成 SQL NULL。
+     * 代价是 {@code updatedAt} 自动填充失效，故在此手工赋值。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateOwnProfile(Long adminId, String nickname, String avatarUrl) {
+        adminUserMapper.update(null, Wrappers.<AdminUser>lambdaUpdate()
+                .eq(AdminUser::getId, adminId)
+                .set(AdminUser::getNickname, nickname.trim())
+                .set(AdminUser::getAvatarUrl, avatarUrl)
+                .set(AdminUser::getUpdatedAt, LocalDateTime.now()));
+    }
+
     /** 登录成功后回写最近登录时间与 IP。 */
     public void markLoginSuccess(Long adminId, String ip) {
         AdminUser update = new AdminUser();

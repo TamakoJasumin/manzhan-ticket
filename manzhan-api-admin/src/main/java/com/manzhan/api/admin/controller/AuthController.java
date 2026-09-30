@@ -5,6 +5,9 @@ import com.manzhan.api.admin.dto.auth.ChangePasswordRequest;
 import com.manzhan.api.admin.dto.auth.LoginLogItem;
 import com.manzhan.api.admin.dto.auth.LoginRequest;
 import com.manzhan.api.admin.dto.auth.LoginResponse;
+import com.manzhan.api.admin.dto.auth.RefreshTokenRequest;
+import com.manzhan.api.admin.dto.auth.RefreshTokenResponse;
+import com.manzhan.api.admin.dto.auth.UpdateOwnProfileRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.api.admin.service.AdminLoginService;
@@ -30,7 +33,7 @@ import java.util.List;
 /**
  * 认证与身份（契约 §5.1，ADM-A01/A02）。
  *
- * <p>六个接口中 {@code /captcha} 与 {@code /login} 在 Security 白名单内，
+ * <p>七个接口中 {@code /captcha} 与 {@code /login} 在 Security 白名单内，
  * 其余需要已登录。本类不做权限标识校验（{@code @PreAuthorize}）——
  * 这几个接口都是「操作自己」，权限模型上不需要额外权限点。
  */
@@ -68,15 +71,30 @@ public class AuthController {
                 RequestUtils.userAgent(servletRequest)));
     }
 
-    /** API-AUTH-03 登出。幂等：重复登出直接返回成功。 */
+    /** API-AUTH-03 登出。幂等：重复登出直接返回成功；只吊销当前会话，不影响其他端。 */
     @PostMapping("/logout")
-    @Operation(summary = "登出", description = "删除 Redis 会话令牌，令牌立即失效；幂等")
+    @Operation(summary = "登出", description = "吊销当前会话的 access 与 refresh 令牌；幂等；其他端会话不受影响")
     public R<Void> logout(HttpServletRequest servletRequest) {
         AdminPrincipal principal = SecurityUtils.currentPrincipal();
-        adminLoginService.logout(principal.adminId(), principal.username(),
+        adminLoginService.logout(principal.adminId(), principal.sessionId(), principal.username(),
                 RequestUtils.clientIp(servletRequest),
                 RequestUtils.userAgent(servletRequest));
         return R.ok();
+    }
+
+    /**
+     * 刷新令牌（契约第四节，放行）。
+     *
+     * <p>用 refreshToken 换发新的 access token，采用轮换：旧 refreshToken 一次性作废，
+     * 每次下发新值。失败语义：格式错误 → 401/40001；过期 / 已吊销 → 40015；
+     * 频控 → 429。不触碰同账号其他活跃会话。
+     */
+    @PostMapping("/refresh")
+    @Operation(summary = "刷新令牌", description = "用 refreshToken 静默换发新的 access token；轮换下发新 refreshToken；按 IP 限流")
+    public R<RefreshTokenResponse> refresh(@Valid @RequestBody RefreshTokenRequest request,
+                                           HttpServletRequest servletRequest) {
+        return R.ok(adminLoginService.refresh(request.refreshToken(),
+                RequestUtils.clientIp(servletRequest)));
     }
 
     /**
@@ -98,8 +116,25 @@ public class AuthController {
     @Operation(summary = "修改本人密码", description = "新密码 ≥8 位且含字母与数字；成功后清空强制改密标记")
     @OperationLog(module = "认证与身份", action = "修改本人密码", targetType = "admin_user")
     public R<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        adminAuthService.changePassword(SecurityUtils.currentAdminId(),
-                request.oldPassword(), request.newPassword());
+        Long adminId = SecurityUtils.currentAdminId();
+        adminAuthService.changePassword(adminId, request.oldPassword(), request.newPassword());
+        // 契约：改密后旧 token 被主动吊销（踢全部旧会话），旧令牌下次请求收到 40015
+        adminLoginService.revokeAllSessions(adminId);
+        return R.ok();
+    }
+
+    /**
+     * API-AUTH-07 修改本人信息（个人中心）。
+     *
+     * <p>只改昵称与头像，不加 {@code @PreAuthorize} —— 与 {@code PUT /password}
+     * 同一放行口径：「操作自己」不需要任何权限点，登录即可（非超管的运营同样可用）。
+     */
+    @PutMapping("/profile")
+    @Operation(summary = "修改本人信息", description = "仅允许修改昵称与头像；昵称 1-64 字符；avatarUrl 传 null 表示清空头像")
+    @OperationLog(module = "认证与身份", action = "修改本人信息", targetType = "admin_user")
+    public R<Void> updateProfile(@Valid @RequestBody UpdateOwnProfileRequest request) {
+        adminAuthService.updateOwnProfile(SecurityUtils.currentAdminId(),
+                request.nickname(), request.avatarUrl());
         return R.ok();
     }
 

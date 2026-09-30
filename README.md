@@ -58,7 +58,7 @@
 
 ## 四、文档导航
 
-需求与设计已全部完成，共 7 份：
+需求与设计已全部完成，另附开工评估，共 9 份：
 
 | # | 文档 | 内容 |
 |---|---|---|
@@ -69,6 +69,8 @@
 | 5 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 业务规则与状态机（7 个状态机、129 条规则、59 条校验规则） |
 | 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（43 个接口全展开、87 个错误码） |
 | 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（85 个 P0 接口、113 个错误码、87 个权限标识） |
+| 8 | [`docs/ARCHITECTURE-C-EXPANSION.md`](docs/ARCHITECTURE-C-EXPANSION.md) | C 端增量建设 + 管理端缺口补全架构设计（v1.0，5 任务制、微信 Provider 桩、存储抽象；附 [类图](docs/class-diagram-c.mermaid) / [时序图](docs/sequence-diagram-c.mermaid)） |
+| 9 | [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) | **开工评估**（v1.0，C 端就绪度实测、管理端 92% 量化、11 项缺口清单、批次建议、待拍板事项） |
 
 原始竞品界面截图存于 [`docs/screenshots/`](docs/screenshots/)，作为需求反推的依据留档。
 
@@ -178,8 +180,13 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 | 数据模型设计 | ✅ 完成 |
 | 业务规则与状态机 | ✅ 完成 |
 | 接口契约 | ✅ 完成 |
-| 工程骨架（检查点 1） | ✅ 完成 —— 4 模块可编译打包（Java 21 + Spring Boot 3.5.16）；双应用可启动（8080 / 8081）；MySQL 与 Redis 连通；Flyway 已建出 33 张表 + 6 角色 + 84 权限点 + 超管账号 |
-| 管理端前端脚手架 | ✅ 完成 —— manzhan-admin-web（Arco Design Pro Vue），dev/构建跑通，/api 代理已对接 :8081 |
-| 业务编码（检查点 2 起） | ⬜ 未开始 |
+| 工程骨架（检查点 1） | ✅ 完成 —— 4 模块可编译打包（Java 21 + Spring Boot 3.5.16）；MySQL 与 Redis 连通；Flyway 已建出 33 张表 + 6 角色 + 84 权限点 + 超管账号 |
+| 管理端后端（检查点 2） | ✅ **≈92%** —— 139 个 mapping / 20 个控制器（契约 143 条）；domain 层 132 文件 / 11450 行 |
+| 管理端前端 | ✅ 完成 —— 36 个业务菜单页全部真实化，无占位页；`npm run build` 通过 |
+| C 端后端（检查点 3） | ⬜ 未开工 —— 仅 215 行骨架（启动类 + 4 个 config）；⚠️ **当前无法启动**（`@ComponentScan` 扫描冲突，见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §1.2） |
+| 小程序前端 | ⬜ 未创建（`manzhan-miniapp/`） |
+| 定时任务 | ⬜ 未实现 —— `@Scheduled` 方法数 = 0，BUSINESS-RULES §10.3 全部待办 |
 
-> 文档中存在少量标注「可配置 / 待业务确认」的业务参数（限购上限、退款截止天数、锁库存时长等）。`ticket_type.limit_scope` 已裁决为 `PER_TICKET_TYPE`；`event.audit_required`（强制审核 + 仅超管审批）、`verify.revoke_window_minutes`（720 分钟）、`pass.staff_exempt_ticket`（工作人员/志愿者免票）三项亦已于 2026-09-29 裁决；其余 **17 项**建议在检查点 2 结束时一并冻结。
+**待办汇总**：管理端 11 项契约缺口（3 项 P0 + 8 项 P2）+ 4 项既存缺陷 + C 端 43 个接口，批次编排与开工前置见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §4。
+
+> 业务参数现状：`BUSINESS-RULES.md` §10.1（39 个参数）/ §10.2（16 个决策点）**已全量冻结**，是参数的权威登记册。仅剩两项待拍板 —— C 端 token 有效期（H-1）与 C 端 `40002` 的 HTTP 语义（H-2），见 `KICKOFF-ASSESSMENT.md` §5。此外契约 §9 的 Q6~Q15 实际已在 §10.1 冻结，但契约文档未回填「已裁决」，需统一回补（H-3）。

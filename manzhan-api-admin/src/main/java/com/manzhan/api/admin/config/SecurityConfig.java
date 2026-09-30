@@ -43,10 +43,29 @@ import java.nio.charset.StandardCharsets;
 @EnableConfigurationProperties(AdminJwtProperties.class)
 public class SecurityConfig {
 
-    /** 无需认证的接口（契约 §4：仅 /auth/login 与 /auth/captcha 放行） */
+    /** 无需认证的接口（契约 §4：/auth/login、/auth/captcha、/auth/refresh 放行） */
     private static final String[] WHITELIST = {
             "/api/admin/auth/captcha",
-            "/api/admin/auth/login"
+            "/api/admin/auth/login",
+            "/api/admin/auth/refresh"
+    };
+
+    /**
+     * 上传目录中「图片」的匿名下载（个人中心头像、活动封面等）。
+     *
+     * <p>浏览器 {@code <img src>} 发起的请求**不会携带 Authorization 头**，
+     * 若这些图片也必须鉴权，页面上必然是破图。放行范围刻意收窄：
+     * 仅限于 {@code /common/download/{yyyyMM}/{file}} 且扩展名属图片白名单
+     * （上传白名单本身就只含 jpg/jpeg/png/gif/webp/pdf，这里再排除 pdf）。
+     * 文件名由服务端生成的 uuid 构成，不可枚举；不含 html/svg，无存储型 XSS 风险。
+     * pdf 与导出文件仍要求登录。
+     */
+    private static final String[] PUBLIC_IMAGE_WHITELIST = {
+            "/api/admin/common/download/*/*.jpg",
+            "/api/admin/common/download/*/*.jpeg",
+            "/api/admin/common/download/*/*.png",
+            "/api/admin/common/download/*/*.gif",
+            "/api/admin/common/download/*/*.webp"
     };
 
     /** 探活与接口文档（文档路径在 prod profile 下由配置关闭，此处放行不影响安全性） */
@@ -83,6 +102,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(WHITELIST).permitAll()
+                        .requestMatchers(PUBLIC_IMAGE_WHITELIST).permitAll()
                         .requestMatchers(INFRA_WHITELIST).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling

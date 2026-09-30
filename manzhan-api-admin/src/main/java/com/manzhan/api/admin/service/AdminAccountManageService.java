@@ -107,6 +107,7 @@ public class AdminAccountManageService {
     }
 
     private void invalidateSession(Long adminId) {
-        adminTokenStore.remove(adminId);
+        // 停用 / 重置密码：吊销该账号全部会话（含各端 refresh token）
+        adminTokenStore.revokeAll(adminId);
     }
 }

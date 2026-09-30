@@ -714,7 +714,7 @@
 | 需求 | ADM-A01 |
 | 权限 | 放行（白名单） |
 | 前置条件 | 账号 `status = ENABLED`；非锁定状态 |
-| 幂等 | 每次登录写 `admin_login_log`；成功后签发新令牌，旧令牌失效 |
+| 幂等 | 每次登录写 `admin_login_log`；成功后签发新令牌并创建**独立会话**（`sid`），不顶掉同账号既有会话（多端共存） |
 | 并发 | 登录失败计数走 Redis `admin:login:fail:{account}` 原子自增 |
 
 **请求体**
@@ -730,9 +730,11 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `token` | string | JWT（claims：`adminId`/`roles`/`perms`/`isSuper`/`exp`） |
+| `token` | string | JWT（claims：`adminId`/`roles`/`perms`/`isSuper`/`sid`/`typ`/`exp`） |
 | `tokenType` | string | 固定 `Bearer` |
-| `expiresIn` | int | 有效期（秒），默认 7200 |
+| `expiresIn` | int | access token 有效期（秒），默认 7200 |
+| `refreshToken` | string | 刷新令牌（默认 7 天；登出/改密后失效；用于静默续期，见 API-AUTH-08） |
+| `refreshExpiresIn` | int | 刷新令牌有效期（秒），默认 604800 |
 | `adminInfo.id` | bigint | 管理员 ID |
 | `adminInfo.username` | string | 账号 |
 | `adminInfo.nickname` | string | 昵称 |
@@ -759,6 +761,8 @@
     "token": "eyJhbGciOiJIUzI1NiJ9.eyJhZG1pbklkIjoxMDAyfQ.xxx",
     "tokenType": "Bearer",
     "expiresIn": 7200,
+    "refreshToken": "eyJhbGciOiJIUzI1NiJ9.eyJ0eXAiOiJSRUZSRVNIXIn0.yyy",
+    "refreshExpiresIn": 604800,
     "adminInfo": { "id": 1002, "username": "finance01", "nickname": "财务小李", "realName": "李四", "avatarUrl": "https://oss.../a.png", "isSuper": false, "needChangePwd": false },
     "roles": ["FINANCE"],
     "perms": ["adm:order:view", "adm:refund:view", "adm:refund:first-review", "adm:refund:final-review", "adm:report:sales", "adm:report:reconcile"],
@@ -777,7 +781,7 @@
 | 方法 + 路径 | `POST /auth/logout` |
 | 需求 | ADM-A01 |
 | 权限 | 已登录 |
-| 幂等 | 幂等：重复登出直接返回成功；删除 Redis `admin:token:{adminId}`；写 `admin_login_log`（`login_type=LOGOUT`） |
+| 幂等 | 幂等：重复登出直接返回成功；仅吊销当前会话（删除 Redis `admin:token:{adminId}:{sid}` 与 `admin:refresh:{adminId}:{sid}`）；写 `admin_login_log`（`login_type=LOGOUT`） |
 
 **请求体**：无
 
@@ -788,6 +792,40 @@
 ```
 
 **错误码**：`40001`
+
+#### API-AUTH-08 刷新令牌
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /auth/refresh` |
+| 权限 | 放行（白名单，凭 refreshToken 鉴权） |
+| 幂等 | **不幂等（轮换）**：每次刷新换新 `sid`，旧 access + refresh 一次性作废，旧 refreshToken 复用即 `40015` |
+| 限流 | 单 IP 固定窗口 30 次/分钟，超限 `429` |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `refreshToken` | string | 是 | 登录时下发的刷新令牌（JWT，`typ=REFRESH`） |
+
+**响应参数（`data`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `token` | string | 新的 access token |
+| `expiresIn` | int | access token 有效期（秒） |
+| `refreshToken` | string | 轮换下发的新刷新令牌（前端覆盖旧值） |
+| `refreshExpiresIn` | int | 刷新令牌有效期（秒） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "token": "eyJ...new", "expiresIn": 7200, "refreshToken": "eyJ...rotated", "refreshExpiresIn": 604800 }, "traceId": "e4f5061728394a5b" }
+```
+
+**错误码**：`40001`（refreshToken 缺失/格式错误/非法签名，HTTP 401）、`40015`（已过期/已吊销：登出、改密、轮换后旧值复用，HTTP 400）、`429`（频控）
+
+**安全约束**：refreshToken 服务端落 Redis（`admin:refresh:{adminId}:{sid}`）支持吊销；接口按 IP 限流；改密 / 停用 / 重置密码吊销该账号全部会话。
 
 #### API-AUTH-04 获取当前管理员信息与权限集合
 

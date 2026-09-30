@@ -28,9 +28,9 @@ import java.util.List;
  * <ol>
  *   <li>解析 Authorization 头拿到令牌；缺失或解析失败 → <b>不设置认证</b>，
  *       直接放行给过滤链后续（由入口点统一返回 401 + {@code 40001}）。</li>
- *   <li>令牌合法 → 再与 Redis 中的会话比对（{@link AdminTokenStore#assertCurrent}）。
- *       <b>不一致时直接写出 {@code 40015}</b> 并中止 —— 这个错误码需要区别于普通的
- *       「未登录」（它表示「被顶号 / 登出 / 改密后旧令牌仍在使用」），无法由入口点表达。</li>
+ *   <li>令牌合法 → 再校验 Redis 中的会话仍有效（{@link AdminTokenStore#assertAccess}）。
+ *       <b>会话已被吊销时直接写出 {@code 40015}</b> 并中止 —— 多会话改造后该错误码
+ *       仅表示「显式登出 / 改密后旧令牌仍在使用」，区别于普通的「未登录」。</li>
  *   <li>认证通过后刷新会话 TTL（契约的会话超时是<b>无操作</b> 2 小时，不是固定 2 小时）。</li>
  * </ol>
  */
@@ -68,12 +68,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         }
 
         try {
-            tokenStore.assertCurrent(principal.adminId(), token);
+            tokenStore.assertAccess(principal.adminId(), principal.sessionId());
         } catch (BizException ex) {
             writeSessionInvalid(response, ex);
             return;
         }
-        tokenStore.touch(principal.adminId(), tokenProvider.ttl());
+        tokenStore.touchAccess(principal.adminId(), principal.sessionId(), tokenProvider.ttl());
 
         List<SimpleGrantedAuthority> authorities = principal.perms().stream()
                 .map(SimpleGrantedAuthority::new)

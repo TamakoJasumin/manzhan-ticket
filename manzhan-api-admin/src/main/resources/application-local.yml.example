@@ -52,6 +52,7 @@ jwt:
   admin:
     secret: local-dev-only-admin-jwt-secret-please-change-me
     ttl-seconds: 7200
+    refresh-ttl-seconds: 604800
 
 logging:
   level:

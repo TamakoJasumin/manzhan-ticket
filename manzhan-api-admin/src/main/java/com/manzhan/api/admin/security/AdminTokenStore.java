@@ -1,27 +1,32 @@
 package com.manzhan.api.admin.security;
 
 import com.manzhan.common.constant.RedisPrefix;
-import com.manzhan.common.core.ErrorCode;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.admin.error.AdminErrorCode;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Set;
 
 /**
- * 管理端令牌存储（Redis {@code admin:token:{adminId}}）。
+ * 管理端会话存储（Redis）：access 会话 + refresh 令牌 + 会话索引，支持**多会话并存**。
  *
- * <p><b>为什么令牌要落 Redis</b>（契约 API-AUTH-02/03/05 的幂等与失效要求）：
- * 纯 JWT 是无状态的，签发后无法撤销。以下四种场景都要求「令牌立即失效」：
+ * <p><b>为什么令牌要落 Redis</b>：纯 JWT 是无状态的，签发后无法撤销。以下场景都要求
+ * 「令牌立即失效」：
  * <ol>
- *   <li>重复登录 → 旧令牌失效（{@code 40015}「账号已被多人登录」）</li>
- *   <li>登出 → 令牌立即失效</li>
- *   <li>重置密码 / 停用账号 → 令牌立即失效（由管理端接口删除该 key 实现）</li>
- *   <li>会话超时（契约 2 小时）</li>
+ *   <li>登出 → 仅当前会话失效（多端共存下不能误伤其他端）；</li>
+ *   <li>修改密码 / 管理端重置密码 / 停用账号 → 该账号**全部**会话失效；</li>
+ *   <li>refresh token 轮换 → 旧刷新令牌一次性作废。</li>
  * </ol>
- * 做法：Redis 里只存**当前有效的那一个令牌**，请求时比对 ——
- * 天然实现「后登录的顶掉先登录的」，无需维护多会话列表。
+ *
+ * <p><b>多会话模型</b>（契约改造点：放宽单点登录）：每次登录生成一个随机
+ * {@code sid}（会话 id）， access 会话与 refresh 令牌分别落在
+ * {@code admin:token:{adminId}:{sid}} 与 {@code admin:refresh:{adminId}:{sid}}，
+ * 互不干扰 —— 普通的新登录**不再顶掉**旧会话；只有显式登出（删单个会话）或
+ * 改密 / 停用（{@link #revokeAll} 删全部）才让令牌失效。
+ * 一个账号下的 {@code sid} 全量记录在 {@code admin:token:idx:{adminId}}（Set），
+ * 批量吊销时遍历该索引，避免使用 SCAN / KEYS。
  *
  * <p>key 前缀 {@code admin:} 来自 {@link RedisPrefix}，与 C 端（{@code c:}）
  * 和双方共用（{@code biz:}）隔离，符合 ARCHITECTURE.md §7。
@@ -35,45 +40,78 @@ public class AdminTokenStore {
         this.redisTemplate = redisTemplate;
     }
 
-    private String key(Long adminId) {
-        return RedisPrefix.ADMIN_TOKEN + adminId;
+    private String accessKey(Long adminId, String sid) {
+        return RedisPrefix.ADMIN_TOKEN + adminId + ":" + sid;
     }
 
-    /** 登录成功后写入当前令牌，TTL 即会话超时。 */
-    public void save(Long adminId, String token, Duration ttl) {
-        redisTemplate.opsForValue().set(key(adminId), token, ttl);
+    private String refreshKey(Long adminId, String sid) {
+        return RedisPrefix.ADMIN_REFRESH + adminId + ":" + sid;
     }
 
-    /** 登出：删除令牌。幂等（key 不存在也返回成功，符合契约 API-AUTH-03）。 */
-    public void remove(Long adminId) {
-        redisTemplate.delete(key(adminId));
+    private String idxKey(Long adminId) {
+        return RedisPrefix.ADMIN_SESSION_IDX + adminId;
     }
 
     /**
-     * 校验请求令牌是否为该账号当前有效的令牌。
-     *
-     * <p>不一致时抛 {@code 40015}（HTTP 400）—— 这既覆盖「被顶号」，
-     * 也覆盖「登出/改密/停用后旧令牌仍在使用」。
+     * 登录成功后创建会话：access 会话（滑动 TTL）+ refresh 令牌（固定 TTL），
+     * 并登记进会话索引。
      */
-    public void assertCurrent(Long adminId, String token) {
-        String current = redisTemplate.opsForValue().get(key(adminId));
-        if (current == null || !current.equals(token)) {
+    public void createSession(Long adminId, String sid, Duration accessTtl, Duration refreshTtl) {
+        redisTemplate.opsForValue().set(accessKey(adminId, sid), "1", accessTtl);
+        redisTemplate.opsForValue().set(refreshKey(adminId, sid), "1", refreshTtl);
+        redisTemplate.opsForSet().add(idxKey(adminId), sid);
+        redisTemplate.expire(idxKey(adminId), refreshTtl);
+    }
+
+    /**
+     * 校验请求令牌所属会话是否仍然有效（未被登出 / 改密吊销）。
+     *
+     * <p>失效时抛 {@code 40015} —— 多会话改造后该错误码仅表示
+     * 「显式登出 / 改密 / 停用后旧令牌仍在使用」，不再因「又登录了一次」触发。
+     */
+    public void assertAccess(Long adminId, String sid) {
+        Boolean exists = redisTemplate.hasKey(accessKey(adminId, sid));
+        if (!Boolean.TRUE.equals(exists)) {
             throw new BizException(AdminErrorCode.SESSION_INVALID);
         }
     }
 
     /**
-     * 续期（无操作超时语义）。
+     * access 会话续期（无操作超时语义）。
      *
      * <p>契约的会话超时是「**无操作** 2 小时」，因此每次通过校验后刷新 TTL，
-     * 而不是固定从登录时刻起算 2 小时。
+     * 而不是固定从登录时刻起算。
      */
-    public void touch(Long adminId, Duration ttl) {
-        redisTemplate.expire(key(adminId), ttl);
+    public void touchAccess(Long adminId, String sid, Duration ttl) {
+        redisTemplate.expire(accessKey(adminId, sid), ttl);
     }
 
-    /** 供 {@code @PreAuthorize} 之外的场景复用：判断错误码语义。 */
-    public static ErrorCode sessionInvalid() {
-        return AdminErrorCode.SESSION_INVALID;
+    /** refresh 令牌是否仍然有效（存在即有效，TTL 到期自动清理）。 */
+    public boolean hasRefresh(Long adminId, String sid) {
+        Boolean exists = redisTemplate.hasKey(refreshKey(adminId, sid));
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /** 吊销单个会话：access + refresh 一并删除（登出 / refresh 轮换）。幂等。 */
+    public void removeSession(Long adminId, String sid) {
+        redisTemplate.delete(accessKey(adminId, sid));
+        redisTemplate.delete(refreshKey(adminId, sid));
+        redisTemplate.opsForSet().remove(idxKey(adminId), sid);
+    }
+
+    /**
+     * 吊销该账号的全部会话（改密 / 管理端重置密码 / 停用账号）。
+     * 旧 token 下次请求将收到 {@code 40015}。
+     */
+    public void revokeAll(Long adminId) {
+        String idx = idxKey(adminId);
+        Set<String> sids = redisTemplate.opsForSet().members(idx);
+        if (sids != null) {
+            for (String sid : sids) {
+                redisTemplate.delete(accessKey(adminId, sid));
+                redisTemplate.delete(refreshKey(adminId, sid));
+            }
+        }
+        redisTemplate.delete(idx);
     }
 }

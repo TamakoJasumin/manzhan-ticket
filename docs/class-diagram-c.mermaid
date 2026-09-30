@@ -1,0 +1,71 @@
+classDiagram
+    class BaseEntity {
+        +Long id
+        +LocalDateTime createdAt
+        +LocalDateTime updatedAt
+        +Long createdBy
+        +Long updatedBy
+        +Long version
+        +Integer deleted
+    }
+    class Cart { +Long userId +Long eventId +Integer itemCount +Integer totalQuantity +Integer selectedQuantity }
+    class CartItem { +Long cartId +Long userId +Long eventId +Long sessionId +Long ticketTypeId +Integer quantity +Boolean selected +Long priceSnapshot +String status +String invalidReason }
+    class Pass { +String passNo +Long userId +String type +Long eventId +Long passApplyId +Long realnameId +String realnameMask +String orgName +String physicalPassNo +LocalDateTime validStart +LocalDateTime validEnd +Integer verifyCount +String qrToken +Integer qrVersion +String status +String revokeReason }
+    class PassApply { +String applyNo +Long userId +String passType +Long eventId +Long realnameId +String realnameMask +String formData +String contactPhoneMask +String orgName +String auditStatus +Long auditorId +String auditorName +LocalDateTime auditTime +String auditOpinion +Integer returnCount +Long passId }
+    Cart "1" --> "*" CartItem : contains
+    PassApply "1" --> "0..1" Pass : generates
+
+    class StockService {
+        +boolean reserve(Long ticketTypeId, int qty)
+        +boolean lockDb(Long ticketTypeId, int qty)
+        +void release(Long ticketTypeId, int qty)
+        +void reconcile(Long ticketTypeId)
+    }
+    class EventBrowseService { +Page pageOnSale() +EventDetailVo detail(Long id) +List sessions(Long id) +TicketTypesVo ticketTypes(Long id, Long sessionId) }
+    class UserAccountService { +LoginResult loginByWx(String code) +UserProfileVo profile(Long userId) +UserProfileVo updateProfile(Long userId, UpdReq r) +void requireRealnameVerified(Long userId) }
+    class RealnameUserService { +RealnameListView list(Long userId, String idType) +RealnameVo add(Long userId, AddReq r) +void delete(Long userId, Long realnameId) }
+    class CartService { +CartAddVo addItem(Long userId, AddReq r) +CartVo list(Long userId, Long eventId) +CartAddVo updateItem(Long userId, Long id, UpdReq r) +CartRemoveVo removeItem(Long userId, Long id) }
+    class OrderCreateService { +OrderCreateVo create(Long userId, CreateReq r, String idemKey) }
+    class OrderQueryService { +Page pageOrders(Long userId, Query q) +OrderSummaryVo summary(Long userId) +OrderDetailVo detail(Long userId, Long id) +CancelVo cancel(Long userId, Long id, String reason) }
+    class PayService { +PrepayVo prepay(Long userId, Long orderId, String openid) +void handleNotify(headers, body) +PayStatusVo queryOrder(Long orderId) }
+    class RefundApplyService { +RefundApplyVo submit(Long userId, Long orderId, SubmitReq r) +Page pageRefunds(Long userId, Query q) +RefundDetailVo detail(Long userId, Long id) }
+    class TicketQueryService { +Page pageTickets(Long userId, Query q) +TicketSummaryVo summary(Long userId) +TicketDetailVo detail(Long userId, Long id) }
+    class QrTokenService { +String sign(int v, String t, String k, long e) +QrPayload verify(String token) }
+    class PassService { +Page pagePasses(Long userId, Query q) +PassDetailVo detail(Long userId, Long id) +PassApplyVo submitApply(Long userId, ApplyReq r) +Page pageApplies(Long userId, Query q) }
+    class TransferService { +TransferVo initiate(Long userId, String ticketId) +TransferDetailVo detail(Long userId, String id) +TransferClaimVo claim(Long userId, String id, String realnameId) }
+    class SignupSubmitService { +List items(Long eventId) +SignupRecordVo submit(Long userId, SubmitReq r) +Page records(Long userId, Query q) +SignupSummaryVo summary(Long userId) +SignupDetailVo detail(Long userId, Long id) }
+    class MessagePublishService { +MessageListView page(Long eventId, Query q) +MessagePublishVo publish(Long userId, Long eventId, PubReq r, String idemKey) }
+    class RefundService { +RefundRetryVo retry(Long adminId, Long id, String reason) +void query(Long id) }
+    class PayReconcileService { +ReconcileVo reconcile(String date) +ReconcileTriggerVo trigger(String date, String fileUrl) }
+    class WxAuthProvider { <<interface>> +WxSession code2Session(String code) }
+    class WxPayProvider { <<interface>> +WxPrepay jsapiPrepay(req) +boolean verifyNotify(h,b) +WxOrder queryOrder(String outTradeNo) +WxRefundResult refund(req) }
+    class FileStorage { <<interface>> +String store(stream,bizType,name,ct) +String presignedUrl(key,ttl) }
+    class WxAuthProviderStub
+    class WxAuthProviderReal
+    class WxPayProviderStub
+    class WxPayProviderReal
+    class LocalFileStorage
+    class OssFileStorage
+
+    UserAccountService --> WxAuthProvider
+    PayService --> WxPayProvider
+    RefundService --> WxPayProvider
+    OrderCreateService --> StockService
+    OrderCreateService --> CartService
+    OrderQueryService --> StockService
+    CartService --> Cart
+    CartService --> CartItem
+    PassService --> Pass
+    PassService --> PassApply
+    TransferService --> QrTokenService
+    TicketQueryService --> QrTokenService
+    WxAuthProvider <|.. WxAuthProviderStub
+    WxAuthProvider <|.. WxAuthProviderReal
+    WxPayProvider <|.. WxPayProviderStub
+    WxPayProvider <|.. WxPayProviderReal
+    FileStorage <|.. LocalFileStorage
+    FileStorage <|.. OssFileStorage
+    Cart --|> BaseEntity
+    CartItem --|> BaseEntity
+    Pass --|> BaseEntity
+    PassApply --|> BaseEntity
