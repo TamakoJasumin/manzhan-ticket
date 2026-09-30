@@ -1,0 +1,58 @@
+# =====================================================================
+# prod profile（管理端）：生产环境
+#
+# 管理端的安全收紧尤为关键（ARCHITECTURE.md §3、§11 风险 4）：
+#   1. 关闭接口文档 —— 管理端接口含订单/实名/退款审批，文档开放等于送出接口清单
+#   2. 关闭 SQL 日志
+#   3. 健康检查不暴露组件明细
+#   4. 迁移使用 validate-on-migrate（继承 application.yml），禁止 clean
+# 纪律：只准出现 ${ENV_VAR} 占位符；敏感配置走环境变量或配置中心。
+# =====================================================================
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=true&requireSSL=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      pool-name: manzhan-admin-pool
+      maximum-pool-size: 30
+      minimum-idle: 8
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      connection-init-sql: "SET time_zone = '+08:00'"
+
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      database: 0
+      timeout: 3000ms
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+# 生产关闭接口文档（双层）
+knife4j:
+  enable: false
+  production: true
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: warn
+    com.manzhan: info

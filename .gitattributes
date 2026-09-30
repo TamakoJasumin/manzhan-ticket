@@ -1,0 +1,43 @@
+# =====================================================================
+# 换行符策略
+#
+# 为什么必须有这个文件：
+#   1. Flyway 的 migration checksum 基于脚本【字节内容】计算。Windows 下 Git 默认
+#      core.autocrlf=true 会把 .sql 检出为 CRLF，提交为 LF，跨机器就会出现
+#      "Flyway validate failed: migration checksum mismatch"。
+#   2. mvnw 在 Linux CI 上若带 CRLF 会报 "bad interpreter: No such file or directory"。
+#
+# 统一策略：默认全部以 LF 入库；仅 Windows 专属脚本用 CRLF。
+# =====================================================================
+
+* text=auto eol=lf
+
+# Windows 专属脚本（cmd 对 LF 敏感）
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# 明确要求 LF 的文件
+mvnw          text eol=lf
+*.sh          text eol=lf
+*.sql         text eol=lf
+*.yml         text eol=lf
+*.yaml        text eol=lf
+*.java        text eol=lf
+*.properties  text eol=lf
+.gitignore    text eol=lf
+.gitattributes text eol=lf
+
+# 二进制文件：禁止任何换行符转换
+*.jar   binary
+*.war   binary
+*.zip   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.xlsx  binary
+*.xls   binary
+*.docx  binary
+*.pptx  binary

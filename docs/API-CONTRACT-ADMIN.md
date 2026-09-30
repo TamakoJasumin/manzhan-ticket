@@ -1,0 +1,4152 @@
+# 漫展票务项目 管理端接口契约文档（API-CONTRACT-ADMIN）
+
+> 版本：v1.0 ｜ 撰写日期：2026-09-28 ｜ 项目代号：`manzhan_ticket`
+> 对应服务：`manzhan-api-admin`（端口 **8081**）｜ 接口前缀 **`/api/admin/**`** ｜ 部署入口 `https://admin.<域名>/api/admin/**`
+> 文档定位：管理端**字段级、可直接编码**的接口契约。字段名一律取自 `DATA-MODEL.md`，校验口径引用 `BUSINESS-RULES.md` 规则编号。
+
+---
+
+## 1. 文档信息
+
+| 项 | 内容 |
+|---|---|
+| 文档名称 | 漫展票务项目 管理端接口契约文档 |
+| 版本 | **v1.0** |
+| 撰写日期 | 2026-09-28 |
+| 文档语言 | 中文 |
+| 上游文档 | `docs/PRD-admin.md`（管理端需求 v1.0，编号 ADM-A ~ ADM-M）、`docs/PRD.md`（C 端 PRD v1.1）、`docs/ARCHITECTURE.md`（架构 v1.0）、`docs/DATA-MODEL.md`（数据模型 v1.0，33 张表）、`docs/BUSINESS-RULES.md`（业务规则 v1.0，7 个状态机 + 127 条业务规则 + 56 条校验规则） |
+| 下游产物 | `manzhan-api-admin` 的 Controller / DTO / Knife4j 注解、前端 Axios 请求层、接口自动化测试用例 |
+| 适用范围 | **仅管理端**（`/api/admin/**`）。C 端契约见 `API-CONTRACT-C.md` |
+| 技术栈 | Java 21 + Spring Boot 3.5 + MyBatis-Plus + MySQL 8 + Redis + Spring Security + JWT + Knife4j |
+| 架构口径 | 管理端与 C 端**共享单库 `manzhan_ticket`**；管理端读 C 端业务数据（订单/票券/报名/用户）**直接复用 `manzhan-domain` 共享领域层读库，不走 RPC**（`ARCHITECTURE.md` 第 6 章） |
+
+### 1.1 本期硬约束（不可违反，取自产品决策）
+
+| # | 约束 | 在契约中的体现 |
+|---|---|---|
+| 1 | 单体主办方自营，**无多租户** | 无 `tenant_id` 参数、无租户切换接口、`admin_role.data_scope` 固定 `ALL` |
+| 2 | **退款仅人工审批** | 提供 `初审 → 复核 → 执行退款 → 失败重试` 全链路接口；**不提供**自助退票接口 |
+| 3 | 通行证为**身份类资格凭证**（七值：`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`），其中 `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 需 C 端申请并资质审核、其余五类（`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`）由主办方直接发放；全部类型**免门票**；**通行证不可转让**（用户裁决），因此契约中**不提供任何通行证转让管理接口**（转让功能仅属票券，归 C 端） | 核销支持按码路由 `verifyTicket` / `verifyPass`；`pass.status` 为独立三值 `UNUSED` / `EXPIRED` / `VOIDED`（核验不改状态，`USED` 已于 2026-09-29 删除） |
+| 4 | **多次入场是 VIP 票种特权**（`ticket_type.entry_limit`） | 核销响应返回 `used_count` / `entry_limit` / 剩余可入场次数 |
+| 5 | 留言板**禁交易内容** | 留言审核 + 敏感词库 + 举报处理接口 |
+| 6 | **本期不做积分** | 契约中**无任何积分接口**（ADM-K05 不实现，见第 6 章说明） |
+| 7 | 本期不做黑卡会员 | 无会员等级接口 |
+| 8 | 全新自建、无线下票务/ERP、不做实体票认证 | 无实体票认证接口 |
+| 9 | 核销**不做离线降级**；管理员登录仅**账号 + 密码 + 图形验证码** | 核销接口无离线队列；登录无短信/企微双因素 |
+| 10 | 独立「核销员」角色，**无撤销核销权限** | `adm:verify:revoke` 仅超管/运营持有，见第 7 章矩阵 |
+
+### 1.2 与 C 端的边界（一图说明）
+
+| 关注点 | C 端 `manzhan-api-c` | 管理端 `manzhan-api-admin`（本文档） |
+|---|---|---|
+| 鉴权主体 | `user` 表（openid） | **`admin_user` 表（账号密码）** |
+| JWT Claims | `userId` / `openid` | **`adminId` / `roles` / `perms`** |
+| 签名密钥 | `jwt.c.secret` | **`jwt.admin.secret`（必须与 C 端不同）** |
+| 拦截范围 | `/api/**` | **`/api/admin/**`**（仅 `/auth/captcha`、`/auth/login` 放行） |
+| 数据写入 | 下单/支付/出票/报名提交/留言发布 | 活动场次票种库存/退款审批/核销/审核/补发作废 |
+| 支付回调 | `/api/pay/notify`（C 端） | **无**（管理端只读 `payment_record`，BR-PAY-011） |
+
+---
+
+## 2. 通用约定
+
+### 2.1 基础约定
+
+| 项 | 约定 |
+|---|---|
+| BaseURL | 生产 `https://admin.<域名>`；开发 `http://127.0.0.1:8081` |
+| 接口前缀 | 全部为 **`/api/admin/**`**（下文路径均省略该前缀，如 `POST /auth/login` 实为 `POST /api/admin/auth/login`） |
+| Content-Type | `application/json;charset=UTF-8`（文件上传为 `multipart/form-data`） |
+| 时间格式 | 请求/响应统一 `yyyy-MM-dd HH:mm:ss`，时区 **`Asia/Shanghai`（UTC+8）**（BR 7.6）；纯日期用 `yyyy-MM-dd` |
+| **金额单位** | **一律为整数「分」（`BIGINT`）**，字段名以 `_amount` 结尾；前端展示时 `/100` 保留 2 位小数。**禁止浮点参与金额运算** |
+| 金额字段 | `total_amount` / `discount_amount` / `pay_amount` / `paid_amount` / `refunded_amount` / `apply_amount` / `actual_amount` / `price` / `original_price` 全部为「分」 |
+| 主键类型 | `BIGINT` 雪花 ID；路径参数中的 `{id}` 均为该主键 |
+| 业务展示号 | `order_no` / `ticket_no` / `refund_no` / `signup_no` / `pass_no` / `user_no`（`VARCHAR(32)`），列表与详情**同时返回 id 与展示号** |
+| 布尔字段 | `TINYINT(1)`：`0` 否 / `1` 是（如 `refund_rollback_stock` / `checked_in` / `is_super`） |
+| 枚举字段 | `VARCHAR` 字符串枚举名（如 `PAID`），取值见 `DATA-MODEL.md` 第 6 章与本文档**附录 A** |
+| 空值 | `null` 允许出现在响应中；前端需做空态处理（ADM 10.4：空数据显示空态，不显示 0 值假数据） |
+| 字符编码 | 全链路 `UTF-8`，支持 emoji（昵称/留言） |
+
+### 2.2 统一响应体
+
+**成功**：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": { },
+  "traceId": "2f1a9c4e7b8d4f10"
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `code` | int | **`0` = 成功**；非 0 = 业务错误码（见第 3 章） |
+| `message` | string | 面向用户的提示文案；成功时为 `success` |
+| `data` | object/array/null | 业务数据；无返回体时为 `null` |
+| `traceId` | string | 链路追踪 ID（同时写入响应头 `X-Trace-Id`），排障用 |
+
+**失败**：
+
+```json
+{
+  "code": 40501,
+  "message": "该票券已于 2026-08-15 10:23:41 核销",
+  "data": null,
+  "traceId": "8c3e1f90a2b74561"
+}
+```
+
+> **HTTP 状态码策略**：与 `BUSINESS-RULES.md` 第 5 章一致——参数/格式类错误返回 `400`；未登录 `401`；越权 `403`；服务端异常 `500`；**其余业务失败统一返回 HTTP `200` + 非 0 业务码**（便于前端统一拦截器处理）。
+
+### 2.3 管理端独立鉴权体系（重点）
+
+| 项 | 约定 |
+|---|---|
+| 主体表 | **`admin_user`**（与 C 端 `user` **物理分离**，无外键关联） |
+| 登录方式 | 账号 + 密码（**BCrypt** 加盐校验）+ 图形验证码 |
+| JWT Claims | `adminId`（Long）、`roles`（角色编码数组，如 `["FINANCE"]`）、`perms`（权限标识数组，如 `["adm:refund:final-review"]`）、`isSuper`（Boolean）、`exp` |
+| 签名密钥 | **`jwt.admin.secret`**，与 C 端 `jwt.c.secret` **必须不同**（否则令牌可跨端复用，属严重安全缺陷） |
+| 令牌传递 | 请求头 **`Authorization: Bearer {token}`** |
+| 令牌存储 | Redis `admin:token:{adminId}`（支持「停用账号 / 重置密码 / 主动登出」时立即失效在线令牌，ADM-A02） |
+| 会话超时 | 无操作 **2 小时**自动失效（`admin.session_timeout_hours`，可配） |
+| 拦截范围 | `/api/admin/**`；白名单仅 `/auth/captcha`、`/auth/login` |
+| 失败响应 | **401 = 未登录 / 令牌失效**；**403 = 已登录但越权**（403 不计入登录失败） |
+| 图形验证码 | Redis `admin:captcha:{uuid}`，有效期 `admin.captcha_ttl_minutes`（默认 5 分钟），**一次性有效**（校验后立即删除） |
+| 登录失败锁定 | 连续失败 **5 次**锁定 **15 分钟**，锁 key `admin:login:fail:{account}`（`admin.login_fail_lock`，可配）；锁定期间账号 `status=LOCKED` |
+
+> **硬性要求**：管理端 JWT 调 C 端接口必须失败，反之亦然；`admin_*` 表只允许 `manzhan-api-admin` 写入，C 端服务**禁止**出现 `admin_*` 的 Mapper 调用。
+
+### 2.4 权限校验约定（RBAC）
+
+**三层权限模型**（ADM 3.1）：
+
+| 粒度 | 承载 | 实现 |
+|---|---|---|
+| 菜单级 | 左栏菜单与路由可见性 | `admin_menu`（`menu_type = DIR/MENU`）+ `@PreAuthorize` |
+| 按钮级 | 页面内操作按钮 | `admin_menu`（`menu_type = BUTTON`，`perm_code`）+ 后端 `@PreAuthorize("hasAuthority('...')")` |
+| 数据级 | 可见数据范围 | 本期固定全量（`admin_role.data_scope = ALL`，单体主办方） |
+
+**权限标识命名规范**：**`adm:{模块}:{动作}`**，全局唯一（`admin_menu.perm_code` 唯一约束 `uk_admin_menu_perm`）。
+
+- 模块取小写英文：`auth` / `system` / `event` / `tickettype` / `order` / `refund` / `verify` / `signup` / `message` / `user` / `marketing` / `report` / `cms` / `dashboard`
+- 动作取小写英文动词：`view` / `create` / `update` / `delete` / `publish` / `audit` / `export` / `stock` / `revoke` / ...
+- 多级子资源用冒号追加：如 `adm:user:realname:reveal`、`adm:signup:material:download`
+- 后端写法：`@PreAuthorize("hasAuthority('adm:order:close')")`；多权限用 `hasAnyAuthority(...)`
+- **超级管理员**（`admin_user.is_super = 1`）在鉴权链中**直接放行全部**（不查 `perms`），但**仍需写操作日志**
+
+**越权响应**：后端返回 **HTTP 403 + `code = 40021`**，文案「无操作权限」；前端同时隐藏入口并跳转 `/403`。
+
+### 2.5 分页约定
+
+**请求参数**（Query）：
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `pageNum` | int | 否 | 1 | 页码，从 1 开始 |
+| `pageSize` | int | 否 | **20** | 每页条数，**最大 100**（超出按 100 处理并返回参数提示） |
+
+排序统一按 `created_at DESC, id DESC`（`DATA-MODEL.md` 第 2 章分页约定）。
+
+**响应结构**（`data` 内）：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "list": [],
+    "total": 137,
+    "pageNum": 1,
+    "pageSize": 20
+  },
+  "traceId": "a1b2c3d4e5f60718"
+}
+```
+
+### 2.6 操作审计约定（管理端特有，ADM-A05）
+
+**所有写接口（POST / PUT / DELETE / PATCH）必须记录 `admin_operation_log`**，字段口径：
+
+| 日志字段 | 来源与规范 |
+|---|---|
+| `admin_user_id` / `admin_username` | 从 JWT `adminId` 解析，写库时冗余账号快照 |
+| `module` | 中文模块名，如 `订单管理`、`退款审批`、`核销管理`、`活动管理` |
+| `action` | 中文动作名，如 `关闭订单`、`初审通过`、`撤销核销`、`调整库存`、`票券作废`；**「票券作废」动作的 `after_value` 必须记录目标状态 `status = VOIDED`**（见附录 D） |
+| `perm_code` | 本次命中的权限标识，如 `adm:order:close` |
+| `request_method` / `request_url` | HTTP 方法与地址 |
+| `request_params` | JSON 字符串；**敏感字段（身份证、手机号、密码）必须脱敏后落库** |
+| `before_value` / `after_value` | **修改前后值 JSON**，规范见**附录 D** |
+| `target_type` / `target_id` | 操作对象类型（`order`/`ticket`/`refund_apply`…）与主键 |
+| `result` | `SUCCESS` / `FAIL`（枚举 `admin_operation_log.result`） |
+| `error_msg` | 失败异常摘要（≤1000 字符） |
+| `ip` / `user_agent` | 由网关透传（`X-Forwarded-For` / `X-Real-IP`）；**服务端不信任客户端传入的 IP** |
+| `duration` | 接口耗时（毫秒） |
+| `operate_time` | 业务操作时间（归档分区键） |
+
+> 实现方式：统一 `@OperationLog(module="...", action="...")` 注解 + AOP 切面；**日志仅追加，不可删除**（每月 1 日归档 6 个月前冷数据，`admin-log-archive` 任务，归属 `manzhan-api-admin`）。
+
+### 2.7 导出接口约定（ADM-E05 / H06 / M06，管理端特有）
+
+| 项 | 约定 |
+|---|---|
+| 导出方式 | **异步任务**：接口同步返回 `taskId`，任务完成后站内消息 + 列表可下载 |
+| 大小阈值 | 预估行数 > `report.async_export_threshold`（默认 **10000 行**）走异步；低于阈值也走统一异步通道（保证实现一致） |
+| 导出文件 | **必须带操作人水印**：`账号 + 导出时间`（如 `finance01 2026-09-28 14:05`），以页眉/页脚/单元格水印形式写入 |
+| 限流 | **同一账号并发导出 ≤ 1**（`adm:report:export`）；超过阈值返回 `code = 40040` |
+| 权限 | 只读观察者**禁止导出**（无 `adm:*:export` 权限）→ 403 `40022` |
+| 审计 | 每次导出写 `admin_operation_log`（`action = 导出xxx`，记录筛选条件与行数） |
+| 下载 | 下载链接为 **OSS 签名 URL**（有效期 ≤ 30 分钟），禁止裸链公开 |
+| 任务查询 | `GET /report/export-tasks/{taskId}` 查询任务状态与下载地址 |
+
+### 2.8 敏感数据约定（ADM-J03 / J06，管理端特有）
+
+| 数据 | 列表展示 | 详情展示 | 明文查看 |
+|---|---|---|---|
+| 姓名 | 脱敏 `张*`（`real_name_mask`） | 脱敏 | **二次授权**后可看 |
+| 证件号 | 脱敏 `110***********1234`（`id_card_mask`） | 脱敏 | **二次授权**后可看 |
+| 手机号 | 脱敏 `138****8888`（`phone_mask`） | 脱敏 | 按需（本期默认不可看） |
+
+**二次授权流程**（`POST /user/{id}/realname/reveal`）：
+
+1. 前端弹出二次确认，要求**重新输入当前管理员登录密码**；
+2. 后端校验密码（BCrypt）+ 校验当前账号**有 `adm:user:realname:reveal` 权限**（**仅超级管理员 / 财务**持有；运营、审核员、核销员、只读观察者**永久不可见**，BR-RN-011）；
+3. 校验通过 → 解密返回明文，**单次授权仅当次有效**（不缓存、不写 JWT）；
+4. **必写实名访问审计**（操作人、时间、IP、查看对象），ADM-J06；审计记录**不可篡改/删除**。
+
+> 明文查看失败（无权限 / 密码错 / 未二次授权）一律 **403 + `code = 40121`**，文案「无实名信息查看权限」。
+
+### 2.9 幂等与并发通用约定
+
+| 场景 | 约定 |
+|---|---|
+| 幂等键 | 写接口支持可选请求头 `X-Idempotency-Key`；服务端缓存 5 分钟，重复键直接返回首次结果。**敏感写操作**（退款执行、核销、库存调整）**强制幂等** |
+| 分布式锁 | 管理端独占 key 前缀 `admin:`（`admin:token:*`、`admin:captcha:*`、`admin:login:fail:*`）；跨端共享业务数据用 `biz:`（经 `manzhan-domain` 工具类读写，禁止在 Controller 裸写） |
+| 乐观锁 | `ticket_type` / `order` / `ticket` / `refund_apply` 带 `version`（`@Version`）；前端编辑提交需回传 `version`，冲突返回 `code = 40305` |
+| 并发写唯一入口 | `ticket_type` 库存字段**只能由 `StockService` 修改**，禁止直接 SQL UPDATE（BR-STK-008）；退款走 `RefundService`；核销走 `VerifyService`；订单状态走 `OrderStateMachine` |
+
+### 2.10 请求头约定
+
+| 请求头 | 必填 | 说明 |
+|---|---|---|
+| `Authorization` | 除放行接口外必填 | `Bearer {jwt}` |
+| `X-Request-Id` | 否 | 客户端链路 ID；服务端无则自生成 |
+| `X-Idempotency-Key` | 否（敏感写强制） | 幂等键，见 2.9 |
+| `X-Real-IP` / `X-Forwarded-For` | 由 Nginx 注入 | 审计用；服务端以此为 `ip` |
+
+---
+
+## 3. 统一错误码总表
+
+> 编码沿用 `BUSINESS-RULES.md` 第 5 章分段；`code = 0` 表示成功。
+> **HTTP 状态码区分**：`401` = 未登录/令牌失效；`403` = 已登录越权；`400` = 参数错误；`200` = 业务失败（带业务码）。
+> 文案中的 `{n}` / `{time}` / `{状态}` 为运行时填充占位。
+
+### 3.1 通用 / 鉴权与权限（400xx、401xx 部分）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `0` | 200 | `success` | 成功 |
+| `40001` | **401** | 登录已过期，请重新登录 | JWT 缺失/过期/签名错误/已被强制失效（BR-VAL-001） |
+| `40002` | 400 | 参数不合法 | 请求参数非空/类型/长度校验失败（BR-VAL-002） |
+| `40003` | **403** | 无权访问该资源 | 资源归属校验失败（管理端本期多为全量，预留）（BR-VAL-003） |
+| `40011` | 400 | 验证码错误或已过期 | 图形验证码不匹配或超时（BR-VAL-051） |
+| `40012` | 400 | 账号或密码错误 | 账号不存在或 BCrypt 校验失败（BR-VAL-051） |
+| `40013` | 423 | 账号已锁定，请 {n} 分钟后重试 | 连续登录失败 5 次锁定 15 分钟（BR-VAL-052） |
+| `40014` | 403 | 账号已停用，请联系管理员 | `admin_user.status = DISABLED` |
+| `40015` | 400 | 账号已被多人登录或会话失效，请重新登录 | Redis `admin:token:{adminId}` 与请求令牌不一致 |
+| `40021` | **403** | 无操作权限 | `@PreAuthorize` 权限不足（BR-VAL-053） |
+| `40022` | **403** | 只读账号无导出权限 | 只读观察者调导出接口（BR-VAL-056） |
+| `40030` | 400 | 文件上传失败，请重试 | OSS 上传异常 / 大小超限 / 格式不支持 |
+| `40031` | 400 | 文件大小不得超过 {n}MB | 上传文件超限（BR-SIG-005） |
+| `40032` | 400 | 仅支持 {格式} 格式 | 上传格式不在白名单（BR-SIG-005） |
+| `40040` | 429 | 导出任务进行中，请稍后重试 | 同一账号并发导出超过限流阈值（ADM-M06） |
+| `40050` | 404 | 数据不存在或已被删除 | 按 id 查询不到记录（逻辑删除后） |
+| `40121` | **403** | 无实名信息查看权限 | 实名明文查看未二次授权/无权限（BR-VAL-054、BR-RN-011） |
+| `40122` | 400 | 二次授权密码错误 | 明文查看时二次输入的管理员密码校验失败 |
+| `50000` | 500 | 系统繁忙，请稍后重试 | 未捕获异常 |
+| `50001` | 500 | 数据并发冲突，请刷新后重试 | 乐观锁冲突（`version` 不匹配） |
+
+### 3.2 活动 / 场次 / 票种（410xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `41011` | 200 | 未配置场次或票种，无法上架 | 活动无 ≥1 场次或 ≥1 票种时上架（BR-VAL-046、ADM-C02） |
+| `41012` | 200 | 开售时间必须早于停售时间 | 票种 `sale_start_time >= sale_end_time`（BR-VAL-047） |
+| `41013` | 200 | 票价必须大于 0 | `price <= 0`（BR-VAL-047） |
+| `41014` | 200 | 同一活动下该日期与名称的场次已存在 | `uk_event_session_date` 冲突（ADM-C04） |
+| `41015` | 200 | 该场次已产生订单，不可删除，仅可停用 | 场次存在关联订单（ADM-C04） |
+| `41016` | 200 | 该活动已产生订单或票种，不可删除，仅可下架 | 活动删除前置校验（ADM-C01） |
+| `41017` | 200 | 活动内票种名称已存在 | `uk_ticket_type_name` 冲突（ADM-D01） |
+| `41018` | 200 | 活动标题、开始时间、结束时间、地点为必填项 | 活动必填字段缺失（ADM-C01） |
+| `41019` | 200 | 该票种已售出，不可删除，仅可停用 | 票种存在已出票（ADM-D01） |
+| `41020` | 200 | 当前活动状态不允许该操作 | 状态机非法流转（BR 3.5.2） |
+| `41021` | 200 | 活动结束时间必须晚于开始时间 | 活动时间非法 |
+| `41022` | 200 | 该票种已绑定该场次 | 场次绑定重复（ADM-D05） |
+| `41023` | 200 | 批量操作部分失败，请查看明细 | 批量接口部分行失败（`data.failList` 非空） |
+| `41024` | 200 | 活动当前状态不可提交审核 | 非 `DRAFT` 状态提交审核（BR 3.5.2） |
+| `41025` | 200 | 驳回活动必须填写原因 | 活动审核驳回未填原因（ADM-C07） |
+
+### 3.3 库存（403xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40301` | 200 | 当前票种库存不足，请选择其他票种 | 下单/加购可售库存不足（BR-VAL-009） |
+| `40303` | 200 | 调整后总库存不得小于已售数量（当前已售 {n}） | 库存调整后 `total_stock < sold_stock`（BR-VAL-048、BR-STK-006） |
+| `40304` | 400 | 请填写库存调整原因 | 库存调整未填 `reason`（BR-VAL-049） |
+| `40305` | 200 | 库存已变更，请刷新后重试 | 库存操作乐观锁冲突（`version`） |
+| `40306` | 200 | 可售库存不得为负 | 调整导致 `available_stock < 0`（BR-STK-007） |
+
+### 3.4 订单 / 退款（402xx、406xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40201` | 200 | 订单已关闭，无法支付 | 对 `CLOSED` 订单支付（BR 3.1.3） |
+| `40202` | 200 | 该订单已完成支付 | 重复支付（幂等返回）（BR 3.1.3） |
+| `40203` | 200 | 已支付订单不可直接关闭，请走退款流程 | 管理端关闭非 `PENDING_PAY` 订单（BR 3.1.3、ADM-E03） |
+| `40204` | 200 | 该订单已完成退款 | `REFUNDED` 订单再次发起退款（BR 3.1.3） |
+| `40205` | 500 | 订单状态非法流转 | 状态机回退等非法流转（BR 3.1.3） |
+| `40221` | 400 | 请填写{关单}原因 | 管理端关单未填原因（BR-VAL-050） |
+| `40601` | 200 | 已超过退票截止时间（活动开始前 {n} 小时），无法申请退票 | 超 `refund.deadline_hours`（BR-REF-005） |
+| `40602` | 200 | 活动已开始，门票不支持退款 | `now > session.start_time`（BR-REF-004） |
+| `40603` | 200 | 该门票已失效，无法申请退票 | 票券 `EXPIRED`（自然失效）或 `VOIDED`（已作废）（BR-REF-006） |
+| `40604` | 200 | 您已提交过退票申请，请勿重复提交 | 同订单存在非终态申请（BR-VAL-030） |
+| `40605` | 200 | 当前状态不可初审 | 申请非 `APPLIED` 时初审（BR-VAL-031） |
+| `40606` | 200 | 当前状态不可复核 | 申请非 `FIRST_APPROVED` 时复核（BR-VAL-032） |
+| `40607` | 400 | 请填写驳回原因 | 初审/复核驳回未填意见（BR-VAL-033、BR-REF-008） |
+| `40608` | 200 | 初审与复核不可为同一人 | 同一账号既初审又复核（BR-REF-007b） |
+| `40609` | 200 | 退款执行失败：{fail_reason} | 微信退款 API 返回失败，`refund_apply.status → FAILED`（BR-REF-020） |
+| `40610` | 200 | 重试次数已达上限（{n} 次），请人工处理 | `retry_count >= refund.max_retry`，`status → FAILED` 转人工（BR-REF-020） |
+| `40611` | 200 | 退款金额超过可退上限 | `Σ 已退 + 本次 > pay_amount`（BR-REF-017） |
+| `40612` | 200 | 该申请单无可退票券（均已核销或已退款） | 申请票券全部不可退（BR-REF-003） |
+
+### 3.5 核销（405xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40501` | 200 | 该票券已于 {时间} 核销 | 重复核销 `USED` 票券（BR 3.2.3） |
+| `40502` | 200 | 该票券已失效，无法核销 | 核销 `EXPIRED` 票券（**自然失效**，场次有效期届满）（BR 3.2.3） |
+| `40503` | 200 | 该票券正在转让中，暂不可核销 | 核销 `TRANSFERRING` 票券（BR 3.2.3） |
+| `40504` | 200 | 该票券已退款作废，无法核销 | 核销 `VOIDED` 票券且 `void_reason = REFUND`（退款导致作废）（BR 3.2.3） |
+| `40505` | 200 | 该票券已转让，请核销受让人的新票券 | 核销 `TRANSFERRED` 票券（BR 3.2.3） |
+| `40506` | 200 | 该票券未处于已核销状态 | 撤销核销时 `used_count = 0`（BR-VAL-027） |
+| `40507` | 200 | 已超过可撤销时间范围（12 小时），请改用作废 + 补发处理 | 超 `verify.revoke_window_minutes`（BR-VER-012）。**该窗口与角色无关**，超管与运营同样受限 |
+| `40508` | 200 | 该票券已失效，无法撤销 | 撤销核销时票券为 `EXPIRED`（**自然失效**）（BR-VER-012） |
+| `40509` | 200 | 该票券已作废，无法核销 | 核销 `VOIDED` 票券且 `void_reason = ADMIN_VOID`（管理端人工作废）（ADM-F04） |
+| `40510` | 200 | 票券码无效，请确认后重试 | 码格式非法或 HMAC 签名校验失败（BR-VAL-021） |
+| `40511` | 200 | 票券不存在，请确认票券码是否正确 | 查无该票券（BR-VAL-022） |
+| `40512` | 200 | 该票券退款处理中，暂不可核销 | 存在非终态退款申请（BR-VAL-026） |
+| `40513` | 200 | 该票券不属于本场次，请核对日期（票券场次：{date}） | 跨场次核销（BR-VAL-024、BR-VER-015） |
+| `40514` | 200 | 该票券已过期（有效期至 {time}），无法核销 | 超有效期（BR-VAL-025） |
+| `40515` | 200 | 尚未到入场时间，请于 {time} 后入场 | 未到提前入场窗口（BR-VER 校验项 8） |
+| `40516` | 200 | 您无本场次核销权限 | 核销员与场次绑定不匹配（BR-VER 校验项 10） |
+| `40517` | 200 | 该票券正在核销中，请稍后重试 | 分布式锁获取失败（BR-VER-008） |
+| `40518` | 400 | 请填写撤销原因 | 撤销核销未填原因（BR-VAL-028、BR-VER-013） |
+| `40519` | 400 | 请填写{作废}原因 | 票券作废（状态流转目标为 `VOIDED`）未填原因（BR-VAL-050、ADM-F04） |
+| `40520` | 200 | 该票券已作废，无法撤销 | 撤销核销时票券为 `VOIDED`（`void_reason` 为 `REFUND` 或 `ADMIN_VOID`）（BR-VER-012） |
+| `40521` | 200 | 该票券当前状态不可补发（仅「待使用」`UNUSED` 的票券可补发） | 补发（ADM-F03）时原票不满足前置状态：`USED` 已核销不可作废 / `TRANSFERRING` 存在进行中的转让 / `EXPIRED` 已失效 / `VOIDED` 已作废 |
+
+### 3.6 报名 / 签到（407xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40701` | 200 | 您已完成签到，不可重复签到 | 重复签到（BR-VAL-039、BR-SIG-010） |
+| `40702` | 200 | 该报名未通过，无法重新提交 | `REJECTED` 记录重提（BR 3.4.3） |
+| `40703` | 200 | 已超过重新提交次数上限（{n} 次），请联系主办方 | `return_count >= signup.max_resubmit`（BR-VAL-038） |
+| `40704` | 200 | 报名已结束，无法提交 / 报名尚未开始 | 报名窗口外（BR-VAL-034、BR-SIG-001） |
+| `40705` | 200 | 该报名已退回，等待用户重新提交 | 对 `RETURNED` 记录重复审核（BR 3.4.3） |
+| `40711` | 400 | 请完整填写报名信息 | 必填字段缺失（BR-VAL-035） |
+| `40712` | 400 | 文件大小不得超过 {n}MB / 仅支持 jpg/png/pdf 格式 | 附件规格校验失败（BR-VAL-036） |
+| `40713` | 200 | 您已报名该项目，请勿重复提交 | 重复报名（BR-VAL-037） |
+| `40721` | 400 | 请填写审核意见 | 退回/未通过未填意见（BR-SIG-007） |
+| `40722` | 200 | 当前报名状态不可审核 | 审核终态记录（`APPROVED`/`REJECTED`） |
+| `40723` | 200 | 该报名未通过，无法签到 | 非 `APPROVED` 记录签到（BR-SIG-010） |
+| `40724` | 400 | 请填写补签原因 | 手工补签未填原因（BR-SIG-011） |
+| `40725` | 200 | 报名名额已满 | `approved_count >= quota`（BR-SIG-003） |
+| `40726` | 200 | 该报名项目已产生报名记录，不可删除 | 报名项目删除前置校验 |
+
+### 3.7 留言 / 举报（408xx）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40801` | 200 | 留言包含违规内容（涉及票务交易），请修改后再发布 | 命中敏感词拦截策略（BR-VAL-040） |
+| `40802` | 200 | 留言过于频繁，请稍后再试 / 请勿重复发布相同内容 | 频率限制/内容去重（BR-VAL-041） |
+| `40811` | 200 | 该留言已隐藏/已删除，不可重复操作 | 重复审核同一留言 |
+| `40812` | 400 | 请填写审核意见 | 留言隐藏/删除未填意见（ADM-I02） |
+| `40813` | 200 | 敏感词已存在 | 敏感词重复新增（ADM-I03） |
+| `40814` | 200 | 系统内置敏感词不可删除 | 删除内置词条 |
+| `40815` | 200 | 该举报已处理，不可重复处置 | 举报单已终态（ADM-I04） |
+| `40816` | 200 | 同一活动内已存在置顶留言 | 重复置顶（ADM-I05） |
+
+### 3.8 系统 / 字典 / 角色（400xx 补充）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 |
+|---|---|---|---|
+| `40060` | 200 | 角色名称已存在 | `admin_role.role_code`/`role_name` 重复（ADM-A03） |
+| `40061` | 200 | 该角色已被账号引用，不可删除 | 删除前校验引用（ADM-A03） |
+| `40062` | 200 | 系统内置角色不可删除 | `admin_role.is_system = 1` |
+| `40063` | 200 | 用户名已存在 | `admin_user.username` 唯一冲突（ADM-A02） |
+| `40064` | 200 | 不允许停用/删除超级管理员自身 | 操作对象为当前账号或 `is_super = 1`（ADM-A02） |
+| `40065` | 200 | 权限标识已存在 | `admin_menu.perm_code` 唯一冲突（ADM-A04） |
+| `40066` | 200 | 该菜单存在子节点，不可删除 | 删除菜单前有子节点（ADM-A04） |
+| `40067` | 200 | 该菜单已被角色引用，不可删除 | 菜单被 `admin_role_menu` 引用（ADM-A04） |
+| `40068` | 200 | 系统内置字典不可删除 | `dict_type.is_system = 1`（ADM-A07） |
+| `40069` | 200 | 字典项取值已存在 | `uk_dict_data_code_value` 冲突（ADM-A07） |
+| `40070` | 200 | 导出任务不存在或已过期 | 查询不存在的 `taskId` |
+| `40071` | 200 | 对账文件解析失败 | 微信对账单格式异常（ADM-M05） |
+
+### 3.9 错误码统计
+
+| 分组 | 编码段 | 条数（不含 `code=0`） |
+|---|---|---|
+| 通用 / 鉴权与权限 | `400xx` `401xx` | 19 |
+| 活动 / 场次 / 票种 | `410xx` | 15 |
+| 库存 | `403xx` | 5 |
+| 订单 / 退款 | `402xx` `406xx` | 18 |
+| 核销 | `405xx` | 21 |
+| 报名 / 签到 | `407xx` | 14 |
+| 留言 / 举报 | `408xx` | 8 |
+| 系统 / 字典 / 角色 | `400xx` 补充 | 12 |
+| **合计** | — | **112**（**8 个分组**） |
+
+---
+
+## 4. 接口清单总览
+
+> 说明：路径省略统一前缀 `/api/admin`；「需求」列取 `PRD-admin.md` 需求编号；「权限」列为 `@PreAuthorize` 所需权限标识（`—` 表示仅需登录，无需额外权限）；「优先级」`P0`/`P1`/`P2`。
+> **P0 接口在第 5 章逐条展开**；P1/P2 接口仅在第 6 章列清单（不展开字段）。
+> 除 13 个业务分组外，另设 **`/dashboard/**`（ADM-B 数据看板）**、**`/common/**`（上传等支撑接口）**、**`/ticket/**`（ADM-F 票券管理，见 §9.1 补充）** 三个补充分组。
+
+### 4.1 `/auth/**` 认证与身份（ADM-A01）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-AUTH-01 | GET | `/auth/captcha` | 获取图形验证码（uuid + base64 图片） | ADM-A01 | 放行 | P0 |
+| API-AUTH-02 | POST | `/auth/login` | 管理员登录，签发 JWT | ADM-A01 | 放行 | P0 |
+| API-AUTH-03 | POST | `/auth/logout` | 登出，令牌立即失效 | ADM-A01 | — | P0 |
+| API-AUTH-04 | GET | `/auth/profile` | 当前管理员信息 + 角色 + 权限集合 + 菜单树 | ADM-A01/A04 | — | P0 |
+| API-AUTH-05 | PUT | `/auth/password` | 修改本人密码（强制改密场景） | ADM-A02 | — | P0 |
+| API-AUTH-06 | GET | `/auth/login-logs` | 本人登录记录（可选） | ADM-A06 | — | P1 |
+
+### 4.2 `/system/**` 系统管理（ADM-A02 ~ A07）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-SYS-01 | GET | `/system/admins` | 管理员账号列表 | ADM-A02 | `adm:system:admin:list` | P0 |
+| API-SYS-02 | POST | `/system/admins` | 新增管理员 | ADM-A02 | `adm:system:admin:create` | P0 |
+| API-SYS-03 | PUT | `/system/admins/{id}` | 编辑管理员 | ADM-A02 | `adm:system:admin:update` | P0 |
+| API-SYS-04 | PUT | `/system/admins/{id}/status` | 启用/停用（停用即使令牌失效） | ADM-A02 | `adm:system:admin:status` | P0 |
+| API-SYS-05 | PUT | `/system/admins/{id}/password` | 重置密码 | ADM-A02 | `adm:system:admin:password` | P0 |
+| API-SYS-06 | PUT | `/system/admins/{id}/roles` | 分配角色（支持多角色） | ADM-A02 | `adm:system:admin:role` | P0 |
+| API-SYS-07 | GET | `/system/roles` | 角色列表 | ADM-A03 | `adm:system:role:list` | P0 |
+| API-SYS-08 | POST | `/system/roles` | 新增角色 | ADM-A03 | `adm:system:role:create` | P0 |
+| API-SYS-09 | PUT | `/system/roles/{id}` | 编辑角色 | ADM-A03 | `adm:system:role:update` | P0 |
+| API-SYS-10 | DELETE | `/system/roles/{id}` | 删除角色（校验引用） | ADM-A03 | `adm:system:role:delete` | P0 |
+| API-SYS-11 | GET | `/system/roles/{id}/menus` | 角色已绑定权限点 ID 集合 | ADM-A03 | `adm:system:role:list` | P0 |
+| API-SYS-12 | PUT | `/system/roles/{id}/menus` | 绑定/解绑菜单权限 | ADM-A03 | `adm:system:role:menu` | P0 |
+| API-SYS-13 | GET | `/system/menus` | 菜单/权限树 | ADM-A04 | `adm:system:menu:list` | P0 |
+| API-SYS-14 | POST | `/system/menus` | 新增菜单/权限点 | ADM-A04 | `adm:system:menu:create` | P0 |
+| API-SYS-15 | PUT | `/system/menus/{id}` | 编辑菜单/权限点 | ADM-A04 | `adm:system:menu:update` | P0 |
+| API-SYS-16 | DELETE | `/system/menus/{id}` | 删除菜单/权限点 | ADM-A04 | `adm:system:menu:delete` | P0 |
+| API-SYS-17 | GET | `/system/op-logs` | 操作日志列表 | ADM-A05 | `adm:system:log:view` | P0 |
+| API-SYS-18 | GET | `/system/op-logs/{id}` | 操作日志详情（前后值对比） | ADM-A05 | `adm:system:log:view` | P0 |
+| API-SYS-19 | GET | `/system/login-logs` | 登录日志列表 | ADM-A06 | `adm:system:log:view` | P1 |
+| API-SYS-20 | GET | `/system/dicts` | 字典类型列表 | ADM-A07 | `adm:system:dict:view` | P1 |
+| API-SYS-21 | GET | `/system/dicts/{dictCode}/items` | 字典项列表 | ADM-A07 | `adm:system:dict:view` | P1 |
+| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/{id}/items`… | 字典维护（类型/项 CRUD） | ADM-A07 | `adm:system:dict:edit` | P1 |
+
+### 4.3 `/event/**` 活动管理（ADM-C01 ~ C05）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-EVT-01 | GET | `/event/list` | 活动列表（名称/状态/时间筛选） | ADM-C01 | `adm:event:view` | P0 |
+| API-EVT-02 | GET | `/event/{id}` | 活动详情（含场次/票种摘要） | ADM-C01 | `adm:event:view` | P0 |
+| API-EVT-03 | POST | `/event` | 新增活动 | ADM-C01/C03 | `adm:event:create` | P0 |
+| API-EVT-04 | PUT | `/event/{id}` | 编辑活动（含封面、富文本） | ADM-C01/C03 | `adm:event:update` | P0 |
+| API-EVT-05 | DELETE | `/event/{id}` | 逻辑删除活动（校验订单/票种） | ADM-C01 | `adm:event:delete` | P0 |
+| API-EVT-06 | POST | `/event/{id}/publish` | 上架（校验场次+票种） | ADM-C02 | `adm:event:publish` | P0 |
+| API-EVT-07 | POST | `/event/{id}/off-shelf` | 下架 | ADM-C02 | `adm:event:publish` | P0 |
+| API-EVT-08 | GET | `/event/{id}/sessions` | 场次列表 | ADM-C04 | `adm:event:view` | P0 |
+| API-EVT-09 | POST | `/event/{id}/sessions` | 新增场次 | ADM-C04 | `adm:event:session` | P0 |
+| API-EVT-10 | PUT | `/event/sessions/{sessionId}` | 编辑场次 | ADM-C04 | `adm:event:session` | P0 |
+| API-EVT-11 | DELETE | `/event/sessions/{sessionId}` | 删除/停用场次（校验订单） | ADM-C04 | `adm:event:session` | P0 |
+| API-EVT-12 | POST | `/event/{id}/submit-review` | 提交内部审核 | ADM-C07 | `adm:event:publish` | P1 |
+| API-EVT-13 | POST | `/event/{id}/review` | 活动审核（通过/驳回） | ADM-C07 | `adm:event:review` | P1 |
+| API-EVT-14 | POST | `/event/{id}/copy` | 活动复制 | ADM-C05 | `adm:event:copy` | P2 |
+
+### 4.4 `/ticket-type/**` 票种管理（ADM-D01 ~ D07）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-TT-01 | GET | `/ticket-type/list` | 票种列表（按活动/状态） | ADM-D01 | `adm:tickettype:view` | P0 |
+| API-TT-02 | GET | `/ticket-type/{id}` | 票种详情 | ADM-D01 | `adm:tickettype:view` | P0 |
+| API-TT-03 | POST | `/ticket-type` | 新增票种（价格/开售时间/限购） | ADM-D01/D02/D04 | `adm:tickettype:create` | P0 |
+| API-TT-04 | PUT | `/ticket-type/{id}` | 编辑票种 | ADM-D01/D02/D04 | `adm:tickettype:update` | P0 |
+| API-TT-05 | PUT | `/ticket-type/{id}/status` | 开售/停售/停用 | ADM-D01/D02 | `adm:tickettype:status` | P0 |
+| API-TT-06 | POST | `/ticket-type/{id}/stock-adjust` | **库存调整（写流水）** | ADM-D03 | `adm:tickettype:stock` | P0 |
+| API-TT-07 | GET | `/ticket-type/stock-logs` | 库存调整流水 | ADM-D03 | `adm:tickettype:view` | P0 |
+| API-TT-08 | PUT | `/ticket-type/{id}/sessions` | 场次绑定（单场次/全场通用） | ADM-D05 | `adm:tickettype:bind` | P0 |
+| API-TT-09 | PUT | `/ticket-type/{id}/sort` | 排序调整 | ADM-D06 | `adm:tickettype:sort` | P1 |
+| API-TT-10 | POST | `/ticket-type/batch` | 批量开售/停售/改价/排序 | ADM-D06 | `adm:tickettype:batch` | P1 |
+| API-TT-11 | GET | `/ticket-type/{id}/stats` | 单票种销售统计 | ADM-D07 | `adm:tickettype:view` | P2 |
+
+### 4.5 `/order/**` 订单管理（ADM-E01 ~ E07）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-ORD-01 | GET | `/order/list` | 订单列表（多条件查询） | ADM-E01 | `adm:order:view` | P0 |
+| API-ORD-02 | GET | `/order/{id}` | 订单详情（含明细/支付/票券/退款/日志） | ADM-E02 | `adm:order:view` | P0 |
+| API-ORD-03 | POST | `/order/{id}/close` | 关闭未支付订单 | ADM-E03 | `adm:order:close` | P0 |
+| API-ORD-04 | POST | `/order/export` | 导出订单明细（异步+水印） | ADM-E05 | `adm:order:export` | P1 |
+| API-ORD-05 | GET | `/order/reconcile` | 订单与支付流水比对差异单 | ADM-E06 | `adm:order:reconcile` | P1 |
+| API-ORD-06 | POST | `/order/{id}/remark` | 追加客服内部备注 | ADM-E07 | `adm:order:remark` | P2 |
+
+### 4.6 `/refund/**` 退款审批（ADM-E04、ADM-M03）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-REF-01 | GET | `/refund/list` | 退款待办列表（待初审/待复核/待重试） | ADM-E04 | `adm:refund:view` | P0 |
+| API-REF-02 | GET | `/refund/{id}` | 退款申请详情 | ADM-E04 | `adm:refund:view` | P0 |
+| API-REF-03 | POST | `/refund/{id}/first-review` | **客服/运营初审**（通过/驳回） | ADM-E04 | `adm:refund:first-review` | P0 |
+| API-REF-04 | POST | `/refund/{id}/final-review` | **财务复核**（通过/驳回） | ADM-E04 | `adm:refund:final-review` | P0 |
+| API-REF-05 | POST | `/refund/{id}/retry` | 退款失败重试（重新调用微信退款） | ADM-E04 | `adm:refund:execute` | P0 |
+| API-REF-06 | POST | `/refund/{id}/fail-terminate` | 退款失败人工终止（降级 `REJECTED`） | ADM-E04 | `adm:refund:final-review` | P0 |
+
+### 4.7 `/verify/**` 核销管理（ADM-G01 ~ G06）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-VER-01 | POST | `/verify/scan` | **扫码核销**（PC/移动端摄像头、扫码枪） | ADM-G01/G02 | `adm:verify:scan` | P0 |
+| API-VER-02 | POST | `/verify/manual` | **手工输码核销**（兜底） | ADM-G03 | `adm:verify:scan` | P0 |
+| API-VER-03 | GET | `/verify/records` | 核销记录（含异常筛选） | ADM-G04/G06 | `adm:verify:view` | P0 |
+| API-VER-04 | POST | `/verify/{id}/revoke` | **撤销核销**（仅超管/运营） | ADM-G05 | `adm:verify:revoke` | P0 |
+| API-VER-05 | GET | `/verify/workbench` | 核销员工作台（今日核销/场次进度） | ADM-G / 移动端 | `adm:verify:view` | P1 |
+
+### 4.8 `/signup/**` 报名管理（ADM-H01 ~ H07）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-SIG-01 | GET | `/signup/items` | 报名项目列表 | ADM-H01 | `adm:signup:view` | P0 |
+| API-SIG-02 | POST | `/signup/items` | 新增报名项目（含表单字段定义） | ADM-H01 | `adm:signup:item` | P0 |
+| API-SIG-03 | PUT | `/signup/items/{id}` | 编辑报名项目 | ADM-H01 | `adm:signup:item` | P0 |
+| API-SIG-04 | DELETE | `/signup/items/{id}` | 删除报名项目（校验记录） | ADM-H01 | `adm:signup:item` | P0 |
+| API-SIG-05 | GET | `/signup/records` | 报名记录列表与筛选 | ADM-H02 | `adm:signup:view` | P0 |
+| API-SIG-06 | GET | `/signup/records/{id}` | 报名记录详情（含表单值/材料） | ADM-H02/H03 | `adm:signup:view` | P0 |
+| API-SIG-07 | POST | `/signup/records/{id}/audit` | **单条审核**（通过/退回/未通过+意见） | ADM-H03 | `adm:signup:audit` | P0 |
+| API-SIG-08 | GET | `/signup/records/{id}/materials` | 资质材料列表（签名 URL） | ADM-H04 | `adm:signup:view` | P0 |
+| API-SIG-09 | GET | `/signup/materials/{materialId}/download` | 材料下载（签名 URL + 留痕） | ADM-H04 | `adm:signup:material:download` | P0 |
+| API-SIG-10 | POST | `/signup/records/batch-audit` | 批量审核 | ADM-H05 | `adm:signup:audit` | P1 |
+| API-SIG-11 | POST | `/signup/records/export` | 报名记录导出（异步+水印） | ADM-H06 | `adm:signup:export` | P1 |
+| API-SIG-12 | GET | `/signup/checkins` | 现场签到记录列表 | ADM-H07 | `adm:signup:view` | P1 |
+| API-SIG-13 | POST | `/signup/records/{id}/checkin` | 手工补签 | ADM-H07 | `adm:signup:checkin` | P1 |
+
+### 4.9 `/message/**` 留言管理（ADM-I01 ~ I05）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-MSG-01 | GET | `/message/list` | 留言列表（活动/用户/关键字/状态） | ADM-I01 | `adm:message:view` | P0 |
+| API-MSG-02 | POST | `/message/{id}/audit` | 留言审核（通过/隐藏/删除） | ADM-I02 | `adm:message:audit` | P0 |
+| API-MSG-03 | POST | `/message/batch-audit` | 留言批量审核 | ADM-I02 | `adm:message:audit` | P0 |
+| API-MSG-04 | GET | `/message/sensitive-words` | 敏感词列表 | ADM-I03 | `adm:message:view` | P1 |
+| API-MSG-05 | POST | `/message/sensitive-words` | 新增/批量导入敏感词 | ADM-I03 | `adm:message:sensitive` | P1 |
+| API-MSG-06 | PUT | `/message/sensitive-words/{id}/status` | 启用/停用敏感词 | ADM-I03 | `adm:message:sensitive` | P1 |
+| API-MSG-07 | GET | `/message/reports` | 举报列表 | ADM-I04 | `adm:message:view` | P1 |
+| API-MSG-08 | POST | `/message/reports/{id}/handle` | 举报处置（忽略/隐藏/封禁） | ADM-I04 | `adm:message:report` | P1 |
+| API-MSG-09 | POST | `/message/{id}/reply` | 官方回复 | ADM-I05 | `adm:message:reply` | P2 |
+| API-MSG-10 | POST | `/message/{id}/top` | 置顶/取消置顶 | ADM-I05 | `adm:message:audit` | P2 |
+
+### 4.10 `/user/**` 用户与实名管理（ADM-J01 ~ J06）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-USER-01 | GET | `/user/list` | C 端用户列表（脱敏） | ADM-J01 | `adm:user:view` | P0 |
+| API-USER-02 | GET | `/user/{id}` | 用户详情概览（订单/票券/报名统计） | ADM-J02 | `adm:user:view` | P1 |
+| API-USER-03 | POST | `/user/{id}/realname/reveal` | **实名明文查看（二次授权）** | ADM-J03 | `adm:user:realname:reveal` | P0 |
+| API-USER-04 | POST | `/user/{id}/ban` | 封禁/解封用户 | ADM-J04 | `adm:user:ban` | P1 |
+| API-USER-05 | POST | `/user/export` | 用户导出（不含实名明文） | ADM-J05 | `adm:user:export` | P2 |
+| API-USER-06 | GET | `/user/realname-audit` | 实名访问审计报表 | ADM-J06 | `adm:user:realname:audit` | P1 |
+| API-USER-07 | GET | `/user/{id}/realnames` | 用户实名列表（脱敏） | ADM-J01/J03 | `adm:user:realname:view` | P0 |
+
+### 4.11 `/marketing/**` 营销资产（ADM-K01 ~ K04）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-MKT-01 | GET | `/marketing/coupons` | 优惠券模板列表 | ADM-K01 | `adm:marketing:coupon:view` | P1 |
+| API-MKT-02 | POST | `/marketing/coupons` | 新增/编辑优惠券模板 | ADM-K01 | `adm:marketing:coupon:edit` | P1 |
+| API-MKT-03 | PUT | `/marketing/coupons/{id}/status` | 启用/停用模板 | ADM-K01 | `adm:marketing:coupon:edit` | P1 |
+| API-MKT-04 | POST | `/marketing/coupons/grant` | 定向/批量发放 | ADM-K02 | `adm:marketing:coupon:grant` | P1 |
+| API-MKT-05 | GET | `/marketing/coupons/grants` | 发放记录 | ADM-K02 | `adm:marketing:coupon:view` | P1 |
+| API-MKT-06 | GET | `/marketing/redeem-codes` | 兑换码批次列表 | ADM-K03/K04 | `adm:marketing:redeem:view` | P1 |
+| API-MKT-07 | POST | `/marketing/redeem-codes/generate` | 批量生成兑换码 | ADM-K03 | `adm:marketing:redeem:generate` | P1 |
+| API-MKT-08 | POST | `/marketing/redeem-codes/export` | 兑换码导出（水印） | ADM-K03 | `adm:marketing:redeem:export` | P1 |
+| API-MKT-09 | PUT | `/marketing/redeem-codes/{id}/invalid` | 作废未使用兑换码 | ADM-K04 | `adm:marketing:redeem:generate` | P1 |
+
+> **ADM-K05「积分规则配置」本期不实现**（产品决策 #6：本期不做积分），契约中**不提供任何积分接口**。
+
+### 4.12 `/report/**` 报表与对账（ADM-M01 ~ M06）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-RPT-01 | GET | `/report/sales` | 销售日报（按日聚合） | ADM-M01 | `adm:report:sales` | P0 |
+| API-RPT-02 | GET | `/report/verify` | 核销报表（按场次/时段/核销人） | ADM-M04 | `adm:report:verify` | P0 |
+| API-RPT-03 | GET | `/report/reconcile` | 微信支付对账结果与差异单 | ADM-M05 | `adm:report:reconcile` | P0 |
+| API-RPT-04 | POST | `/report/reconcile/trigger` | 手动触发对账/上传对账单 | ADM-M05 | `adm:report:reconcile` | P0 |
+| API-RPT-05 | POST | `/report/export` | 通用报表导出（异步+水印+限流） | ADM-M06 | `adm:report:export` | P0 |
+| API-RPT-06 | GET | `/report/export-tasks/{taskId}` | 查询导出任务状态与下载地址 | ADM-M06 | `adm:report:export` | P0 |
+| API-RPT-07 | GET | `/report/sessions` | 场次报表（售票/入场/核销率/上座率） | ADM-M02 | `adm:report:session` | P1 |
+| API-RPT-08 | GET | `/report/refunds` | 退款报表（笔数/金额/原因/时效） | ADM-M03 | `adm:report:refund` | P1 |
+
+### 4.13 `/cms/**` 内容与配置（ADM-C06、ADM-L01 ~ L06）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-CMS-01 | GET | `/cms/banners` | Banner 列表 | ADM-C06/L01 | `adm:cms:banner:view` | P1 |
+| API-CMS-02 | POST | `/cms/banners` | 新增 Banner | ADM-C06/L01 | `adm:cms:banner:edit` | P1 |
+| API-CMS-03 | PUT | `/cms/banners/{id}` | 编辑 Banner | ADM-C06/L01 | `adm:cms:banner:edit` | P1 |
+| API-CMS-04 | DELETE | `/cms/banners/{id}` | 删除 Banner | ADM-C06/L01 | `adm:cms:banner:edit` | P1 |
+| API-CMS-05 | PUT | `/cms/banners/{id}/status` | Banner 上/下线 | ADM-C06/L01 | `adm:cms:banner:edit` | P1 |
+| API-CMS-06 | GET | `/cms/notices` | 公告列表 | ADM-L02 | `adm:cms:notice:view` | P1 |
+| API-CMS-07 | POST | `/cms/notices` | 新增/编辑公告 | ADM-L02 | `adm:cms:notice:edit` | P1 |
+| API-CMS-08 | GET | `/cms/configs` | 配置列表（按 `config_group`） | ADM-L03 | `adm:cms:config:view` | P1 |
+| API-CMS-09 | PUT | `/cms/configs/{configKey}` | 保存配置（客服/页面等） | ADM-L03/L05 | `adm:cms:config:edit` | P1 |
+| API-CMS-10 | GET | `/cms/agreements` | 协议文案列表（含版本） | ADM-L04 | `adm:cms:config:view` | **P0** |
+| API-CMS-11 | PUT | `/cms/agreements/{configKey}` | 协议文案保存与版本管理 | ADM-L04 | `adm:cms:agreement:edit` | **P0** |
+| API-CMS-12 | GET/POST | `/cms/audit-rules` | 内容审核规则 | ADM-L06 | `adm:cms:config:edit` | P2 |
+
+### 4.14 `/dashboard/**` 数据看板（ADM-B01 ~ B06，补充分组）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-DASH-01 | GET | `/dashboard/overview` | 实时销售概览（卡片） | ADM-B01 | `adm:dashboard:view` | P0 |
+| API-DASH-02 | GET | `/dashboard/sales-trend` | 销售趋势（时/日/自定义粒度） | ADM-B02 | `adm:dashboard:view` | P0 |
+| API-DASH-03 | GET | `/dashboard/top-ticket-types` | TOP 票种排行（销量/销售额） | ADM-B03 | `adm:dashboard:view` | P1 |
+| API-DASH-04 | GET | `/dashboard/session-distribution` | 票种销量与场次分布 | ADM-B04 | `adm:dashboard:view` | P1 |
+| API-DASH-05 | GET | `/dashboard/signup-verify` | 报名与核销统计 | ADM-B05 | `adm:dashboard:view` | P1 |
+| API-DASH-06 | GET | `/dashboard/patrol` | 移动端巡场看板 | ADM-B06 | `adm:dashboard:patrol` | P1 |
+
+### 4.15 `/common/**` 支撑接口（补充分组）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-COM-01 | POST | `/common/upload` | 通用文件上传（走 OSS，返回 URL） | ADM-C03/L01/H04 | — | P0 |
+| API-COM-02 | GET | `/common/messages` | 站内消息/待办角标 | ADM 顶部栏 | — | P1 |
+| API-COM-03 | GET | `/common/export-tasks` | 导出任务中心列表 | ADM-M06 | — | P1 |
+
+### 4.16 分组接口数汇总
+
+| 分组 | 接口总数 | 其中 P0（第 5 章展开） | P1 | P2 |
+|---|---:|---:|---:|---:|
+| `/auth/**` | 6 | 5 | 1 | 0 |
+| `/system/**` | 22 | 18 | 4 | 0 |
+| `/event/**` | 14 | 11 | 2 | 1 |
+| `/ticket-type/**` | 11 | 8 | 2 | 1 |
+| `/order/**` | 6 | 3 | 2 | 1 |
+| `/refund/**` | 6 | 6 | 0 | 0 |
+| `/verify/**` | 5 | 4 | 1 | 0 |
+| `/signup/**` | 13 | 9 | 4 | 0 |
+| `/message/**` | 10 | 3 | 5 | 2 |
+| `/user/**` | 7 | 3 | 3 | 1 |
+| `/marketing/**` | 9 | 0 | 9 | 0 |
+| `/report/**` | 8 | 6 | 2 | 0 |
+| `/cms/**` | 12 | 2 | 9 | 1 |
+| `/dashboard/**`（补充） | 6 | 2 | 4 | 0 |
+| `/common/**`（补充） | 3 | 1 | 2 | 0 |
+| `/ticket/**`（补充，见 §9.1） | 5 | 4 | 1 | 0 |
+| **合计** | **143** | **85** | **51** | **7** |
+
+> 说明：第 5 章按「**P0 逐个展开**」共展开 **81 个接口**（含 `/auth/password` 与 `/user/{id}/realnames` 两个 P0 支撑接口，以及 `/common/upload`）；`/ticket/**` 的 **4 个 P0 接口**因原始分组未含该模块，在 **§9.1 以表格形式补充**（未并入第 5 章主体），P0 接口**合计覆盖 85 个**。PRD-admin 的 **43 条 P0 需求全部被覆盖**（覆盖清单见第 9 章）。
+
+---
+
+## 5. 逐接口详细契约（P0 全展开）
+
+> 通用约定（各接口不再重复）：
+> - 路径省略前缀 `/api/admin`；除 `/auth/captcha`、`/auth/login` 外均需 `Authorization: Bearer {jwt}`。
+> - 列表接口统一支持 `pageNum`（默认 1）、`pageSize`（默认 20，最大 100），响应 `data` 为 `{list,total,pageNum,pageSize}`。
+> - 写接口**均写 `admin_operation_log`**（除显式说明外）；金额字段单位为「分」。
+> - 错误码只列该接口**特有**的；通用错误（`40001` 未登录、`40002` 参数不合法、`40021` 越权、`50000` 系统异常）默认全部适用，不再重复。
+
+### 5.0 通用请求参数（列表类接口共用）
+
+| 参数 | 位置 | 类型 | 必填 | 说明 |
+|---|---|---|---|---|
+| `pageNum` | Query | int | 否 | 页码，默认 1 |
+| `pageSize` | Query | int | 否 | 每页条数，默认 20，最大 100 |
+| `keyword` | Query | string | 否 | 关键字（各接口含义不同） |
+| `startTime` / `endTime` | Query | string | 否 | 时间范围（`yyyy-MM-dd HH:mm:ss`），按 `Asia/Shanghai` 闭区间 |
+
+---
+
+### 5.1 `/auth/**` 认证与身份
+
+#### API-AUTH-01 获取图形验证码
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /auth/captcha` |
+| 需求 | ADM-A01 |
+| 权限 | 放行（白名单） |
+| 前置条件 | 无 |
+| 幂等 | 每次生成新 `uuid`，旧验证码作废 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `uuid` | string | 验证码唯一标识（32 位），登录时随请求回传 |
+| `captchaImage` | string | base64 图片（`data:image/png;base64,...`） |
+| `expireSeconds` | int | 有效期（秒），默认 300（`admin.captcha_ttl_minutes`） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "uuid": "8f2a1c0e9b7d4a63b5e1f0c2d3a4b596", "captchaImage": "data:image/png;base64,iVBORw0KGgo...", "expireSeconds": 300 }, "traceId": "b1c2d3e4f5061728" }
+```
+
+**错误码**：`50000`
+
+#### API-AUTH-02 管理员登录
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /auth/login` |
+| 需求 | ADM-A01 |
+| 权限 | 放行（白名单） |
+| 前置条件 | 账号 `status = ENABLED`；非锁定状态 |
+| 幂等 | 每次登录写 `admin_login_log`；成功后签发新令牌，旧令牌失效 |
+| 并发 | 登录失败计数走 Redis `admin:login:fail:{account}` 原子自增 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `username` | string | 是 | 登录账号（`admin_user.username`） |
+| `password` | string | 是 | 明文密码（HTTPS 传输；服务端 BCrypt 校验） |
+| `captchaUuid` | string | 是 | 验证码 UUID（API-AUTH-01 返回） |
+| `captchaCode` | string | 是 | 用户输入的验证码（校验后立即删除，一次性） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `token` | string | JWT（claims：`adminId`/`roles`/`perms`/`isSuper`/`exp`） |
+| `tokenType` | string | 固定 `Bearer` |
+| `expiresIn` | int | 有效期（秒），默认 7200 |
+| `adminInfo.id` | bigint | 管理员 ID |
+| `adminInfo.username` | string | 账号 |
+| `adminInfo.nickname` | string | 昵称 |
+| `adminInfo.realName` | string | 真实姓名 |
+| `adminInfo.avatarUrl` | string | 头像地址 |
+| `adminInfo.isSuper` | boolean | 是否超级管理员 |
+| `adminInfo.needChangePwd` | boolean | 是否需强制改密（关联 `admin_user.need_change_pwd`） |
+| `roles` | array<string> | 角色编码数组，如 `["FINANCE"]` |
+| `perms` | array<string> | 权限标识数组，如 `["adm:refund:final-review"]` |
+| `menus` | array<object> | 菜单树（登录后直接渲染导航；结构见 API-AUTH-04） |
+
+**请求示例**
+
+```json
+{ "username": "finance01", "password": "Abc@123456", "captchaUuid": "8f2a1c0e9b7d4a63b5e1f0c2d3a4b596", "captchaCode": "6K2M" }
+```
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "token": "eyJhbGciOiJIUzI1NiJ9.eyJhZG1pbklkIjoxMDAyfQ.xxx",
+    "tokenType": "Bearer",
+    "expiresIn": 7200,
+    "adminInfo": { "id": 1002, "username": "finance01", "nickname": "财务小李", "realName": "李四", "avatarUrl": "https://oss.../a.png", "isSuper": false, "needChangePwd": false },
+    "roles": ["FINANCE"],
+    "perms": ["adm:order:view", "adm:refund:view", "adm:refund:first-review", "adm:refund:final-review", "adm:report:sales", "adm:report:reconcile"],
+    "menus": [ { "id": 300, "parentId": 0, "menuName": "订单管理", "menuType": "DIR", "routePath": null, "children": [] } ]
+  },
+  "traceId": "c2d3e4f506172839"
+}
+```
+
+**错误码**：`40011`（验证码错误/过期）、`40012`（账号或密码错误）、`40013`（账号锁定）、`40014`（账号停用）
+
+#### API-AUTH-03 登出
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /auth/logout` |
+| 需求 | ADM-A01 |
+| 权限 | 已登录 |
+| 幂等 | 幂等：重复登出直接返回成功；删除 Redis `admin:token:{adminId}`；写 `admin_login_log`（`login_type=LOGOUT`） |
+
+**请求体**：无
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "d3e4f5061728394a" }
+```
+
+**错误码**：`40001`
+
+#### API-AUTH-04 获取当前管理员信息与权限集合
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /auth/profile` |
+| 需求 | ADM-A01 / ADM-A04 |
+| 权限 | 已登录 |
+| 前置条件 | 令牌有效 |
+| 说明 | 前端刷新页面/路由守卫时调用；`perms` 用于 `v-permission` 指令控制按钮可见性 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 管理员 ID |
+| `username` | string | 账号 |
+| `nickname` | string | 昵称 |
+| `realName` | string | 真实姓名 |
+| `avatarUrl` | string | 头像 |
+| `isSuper` | boolean | 是否超管（前端据此放开全部按钮） |
+| `roles` | array<string> | 角色编码数组 |
+| `perms` | array<string> | 权限标识数组（超管返回 `["*"]`，前端按全量处理） |
+| `needChangePwd` | boolean | 是否需强制改密 |
+| `menus` | array<object> | 菜单树（仅 `menu_type ∈ {DIR, MENU}` 且 `visible = 1` 且 `status = ENABLED`） |
+
+**菜单节点结构**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 菜单 ID |
+| `parentId` | bigint | 父级 ID，0 = 根 |
+| `menuName` | string | 菜单名称 |
+| `menuType` | string | `DIR` / `MENU` |
+| `routePath` | string | 前端路由路径 |
+| `component` | string | 前端组件路径 |
+| `icon` | string | 图标 |
+| `sort` | int | 排序 |
+| `children` | array<object> | 子节点（递归） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "id": 1005, "username": "verifier01", "nickname": "核销员A", "realName": "王五", "avatarUrl": null,
+    "isSuper": false, "roles": ["VERIFIER"], "perms": ["adm:verify:scan", "adm:verify:view"], "needChangePwd": false,
+    "menus": [ { "id": 400, "parentId": 0, "menuName": "核销管理", "menuType": "DIR", "routePath": null, "component": null, "icon": "scan", "sort": 1, "children": [ { "id": 401, "parentId": 400, "menuName": "核销台", "menuType": "MENU", "routePath": "/verify/scan", "component": "verify/Scan", "icon": "qrcode", "sort": 1, "children": [] } ] } ]
+  },
+  "traceId": "e4f5061728394a5b"
+}
+```
+
+**错误码**：`40001`
+
+#### API-AUTH-05 修改本人密码
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /auth/password` |
+| 需求 | ADM-A02 |
+| 权限 | 已登录 |
+| 前置条件 | 旧密码正确；新密码满足复杂度（≥8 位，含字母+数字） |
+| 幂等 | 非幂等（密码变更属状态变更）；成功后清空 `need_change_pwd`，**当前令牌保留**，其他会话令牌失效 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `oldPassword` | string | 是 | 旧密码明文 |
+| `newPassword` | string | 是 | 新密码明文（BCrypt 入库） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "f5061728394a5b6c" }
+```
+
+**错误码**：`40002`（新密码复杂度不足）、`40012`（旧密码错误）
+
+---
+
+### 5.2 `/system/**` 系统管理
+
+#### API-SYS-01 管理员账号列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/admins` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:list` |
+| 前置条件 | 无 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `keyword` | string | 否 | 账号/昵称模糊 |
+| `status` | string | 否 | `ENABLED` / `DISABLED` / `LOCKED` |
+| `roleId` | bigint | 否 | 按角色过滤 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 管理员 ID |
+| `username` | string | 账号 |
+| `nickname` | string | 昵称 |
+| `realName` | string | 真实姓名 |
+| `phone` | string | 手机号（**管理端账号，按需返回**） |
+| `email` | string | 邮箱 |
+| `status` | string | `admin_user.status` |
+| `isSuper` | boolean | 是否超管 |
+| `roles` | array<object> | `[{id, roleCode, roleName}]` |
+| `lastLoginTime` | string | 最近登录时间 |
+| `lastLoginIp` | string | 最近登录 IP |
+| `needChangePwd` | boolean | 是否强制改密 |
+| `createdAt` | string | 创建时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 1002, "username": "finance01", "nickname": "财务小李", "realName": "李四", "phone": "13800000001", "email": "fin@ex.com", "status": "ENABLED", "isSuper": false, "roles": [ { "id": 5, "roleCode": "FINANCE", "roleName": "财务" } ], "lastLoginTime": "2026-09-28 09:12:03", "lastLoginIp": "10.0.0.8", "needChangePwd": false, "createdAt": "2026-08-01 10:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "061728394a5b6c7d"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SYS-02 新增管理员
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /system/admins` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:create` |
+| 前置条件 | `username` 全局唯一；角色存在 |
+| 幂等 | 非幂等；支持 `X-Idempotency-Key` 防重复提交 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `username` | string | 是 | 登录账号，唯一（`uk`） |
+| `password` | string | 是 | 初始密码（BCrypt 入库） |
+| `nickname` | string | 是 | 昵称 |
+| `realName` | string | 否 | 真实姓名 |
+| `phone` | string | 否 | 手机号 |
+| `email` | string | 否 | 邮箱 |
+| `remark` | string | 否 | 备注 |
+| `roleIds` | array<bigint> | 是 | 角色 ID 列表（写入 `admin_user_role`） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 新建管理员 ID |
+
+**请求示例**
+
+```json
+{ "username": "verifier02", "password": "Init@123456", "nickname": "核销员B", "realName": "赵六", "phone": "13800000002", "email": null, "remark": "临时志愿者", "roleIds": [6] }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 1010 }, "traceId": "1728394a5b6c7d8e" }
+```
+
+**错误码**：`40063`（用户名已存在）、`40050`（角色不存在）
+
+#### API-SYS-03 编辑管理员
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/admins/{id}` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:update` |
+| 前置条件 | 账号存在；`username` **不可修改** |
+| 并发 | 需回传 `version`，冲突返回 `50001` |
+
+**Path 参数**：`id`（bigint，管理员 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `nickname` | string | 是 | 昵称 |
+| `realName` | string | 否 | 真实姓名 |
+| `phone` | string | 否 | 手机号 |
+| `email` | string | 否 | 邮箱 |
+| `remark` | string | 否 | 备注 |
+| `version` | bigint | 是 | 乐观锁版本 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "28394a5b6c7d8e9f" }
+```
+
+**错误码**：`40050`（账号不存在）、`50001`（并发冲突）
+
+#### API-SYS-04 启用 / 停用管理员
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/admins/{id}/status` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:status` |
+| 前置条件 | 不允许停用**超级管理员自身**；停用后**立即失效在线令牌**（删除 Redis `admin:token:{id}`） |
+| 幂等 | 幂等（重复设置同一状态返回成功） |
+
+**Path 参数**：`id`（bigint）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | string | 是 | `ENABLED` / `DISABLED` |
+| `reason` | string | 否 | 停用原因（停用时建议填写） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "394a5b6c7d8e9f0a" }
+```
+
+**错误码**：`40064`（不允许停用超管/自身）、`40050`
+
+#### API-SYS-05 重置管理员密码
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/admins/{id}/password` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:password` |
+| 前置条件 | 非超管自身可重置（超管自身走 API-AUTH-05） |
+| 幂等 | 非幂等；成功后该账号在线令牌失效 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `newPassword` | string | 是 | 新密码 |
+| `needChangePwd` | boolean | 否 | 是否强制下次登录改密，默认 `true`（写入 `admin_user.need_change_pwd`） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "4a5b6c7d8e9f0a1b" }
+```
+
+**错误码**：`40050`、`40064`
+
+#### API-SYS-06 分配管理员角色
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/admins/{id}/roles` |
+| 需求 | ADM-A02 |
+| 权限 | `adm:system:admin:role` |
+| 前置条件 | 角色 ID 均存在且 `status = ENABLED`；**不允许移除超管角色导致其无系统管理权限** |
+| 幂等 | 幂等（全量覆盖 `admin_user_role`） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `roleIds` | array<bigint> | 是 | 角色 ID 列表（全量覆盖，传空数组 = 清空角色） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "5b6c7d8e9f0a1b2c" }
+```
+
+**错误码**：`40050`（角色不存在）、`40064`
+
+#### API-SYS-07 角色列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/roles` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:list` |
+
+**Query**：`keyword`（角色名/编码）、`status`、`pageNum`、`pageSize`
+
+**响应字段（`list` 元素）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 角色 ID |
+| `roleCode` | string | 角色编码（`SUPER_ADMIN`/`OPERATOR`/`AUDITOR`/`FINANCE`/`VERIFIER`/`VIEWER`） |
+| `roleName` | string | 角色名称 |
+| `description` | string | 描述 |
+| `dataScope` | string | 数据范围（本期固定 `ALL`） |
+| `status` | string | `common.enable_status` |
+| `isSystem` | boolean | 是否系统内置 |
+| `userCount` | int | 关联账号数 |
+| `createdAt` | string | 创建时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 5, "roleCode": "FINANCE", "roleName": "财务", "description": "订单查询/退款复核/对账报表", "dataScope": "ALL", "status": "ENABLED", "isSystem": true, "userCount": 2, "createdAt": "2026-07-01 00:00:00" } ], "total": 6, "pageNum": 1, "pageSize": 20 },
+  "traceId": "6c7d8e9f0a1b2c3d"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SYS-08 新增角色
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /system/roles` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:create` |
+| 前置条件 | `roleCode` 与 `roleName` 唯一 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `roleCode` | string | 是 | 角色编码（唯一，大写字母+下划线） |
+| `roleName` | string | 是 | 角色名称（唯一） |
+| `description` | string | 否 | 描述 |
+| `sort` | int | 否 | 排序，默认 0 |
+| `status` | string | 否 | `ENABLED` / `DISABLED`，默认 `ENABLED` |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 12 }, "traceId": "7d8e9f0a1b2c3d4e" }
+```
+
+**错误码**：`40060`（角色编码/名称已存在）
+
+#### API-SYS-09 编辑角色
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/roles/{id}` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:update` |
+| 前置条件 | 系统内置角色的 `roleCode` 不可修改 |
+| 并发 | 需回传 `version` |
+
+**请求体**：`roleName`、`description`、`sort`、`status`、`version`
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "8e9f0a1b2c3d4e5f" }
+```
+
+**错误码**：`40050`、`40060`、`50001`
+
+#### API-SYS-10 删除角色
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /system/roles/{id}` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:delete` |
+| 前置条件 | 角色未被任何账号引用；非系统内置角色 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "9f0a1b2c3d4e5f60" }
+```
+
+**错误码**：`40061`（角色已被账号引用）、`40062`（系统内置角色不可删除）、`40050`
+
+#### API-SYS-11 查询角色已绑定权限点
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/roles/{id}/menus` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:list` |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `menuIds` | array<bigint> | 已绑定的菜单/权限点 ID 集合（前端菜单树回显勾选态） |
+| `isSystem` | boolean | 是否系统内置（内置超管角色返回全量且禁编辑） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "menuIds": [400, 401, 402, 403], "isSystem": false }, "traceId": "0a1b2c3d4e5f6071" }
+```
+
+**错误码**：`40050`
+
+#### API-SYS-12 绑定 / 解绑角色菜单权限
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/roles/{id}/menus` |
+| 需求 | ADM-A03 |
+| 权限 | `adm:system:role:menu` |
+| 前置条件 | 非系统内置角色（超管角色权限不可改）；菜单 ID 均存在 |
+| 幂等 | 幂等（全量覆盖 `admin_role_menu`）；**权限变更后已登录用户下次请求即生效**（清理对应账号 Redis 权限缓存） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `menuIds` | array<bigint> | 是 | 菜单/权限点 ID 全量列表 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "1b2c3d4e5f607182" }
+```
+
+**错误码**：`40062`（系统内置角色不可改权限）、`40050`
+
+#### API-SYS-13 菜单 / 权限树
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/menus` |
+| 需求 | ADM-A04 |
+| 权限 | `adm:system:menu:list` |
+
+**Query**：`keyword`（菜单名/权限标识）、`menuType`、`status`（可选，不传返回全量树）
+
+**响应字段（树节点）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 菜单 ID |
+| `parentId` | bigint | 父级 ID，0 = 根 |
+| `menuName` | string | 菜单名称 |
+| `menuType` | string | `DIR` / `MENU` / `BUTTON`（`admin_menu.menu_type`） |
+| `routePath` | string | 路由路径（`MENU` 必填） |
+| `component` | string | 组件路径 |
+| `permCode` | string | 权限标识（`adm:{模块}:{动作}`），`BUTTON` 必填，全局唯一 |
+| `icon` | string | 图标 |
+| `sort` | int | 排序 |
+| `visible` | boolean | 是否可见 |
+| `status` | string | `common.enable_status` |
+| `children` | array<object> | 子节点（递归） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": [ { "id": 100, "parentId": 0, "menuName": "退款审批", "menuType": "MENU", "routePath": "/refund/apply", "component": "refund/Apply", "permCode": "adm:refund:view", "icon": "audit", "sort": 1, "visible": true, "status": "ENABLED", "children": [ { "id": 101, "parentId": 100, "menuName": "初审", "menuType": "BUTTON", "routePath": null, "component": null, "permCode": "adm:refund:first-review", "icon": null, "sort": 1, "visible": true, "status": "ENABLED", "children": [] } ] } ],
+  "traceId": "2c3d4e5f60718293"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SYS-14 新增菜单 / 权限点
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /system/menus` |
+| 需求 | ADM-A04 |
+| 权限 | `adm:system:menu:create` |
+| 前置条件 | `permCode` 全局唯一（`uk_admin_menu_perm`）；父菜单存在 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `parentId` | bigint | 是 | 父级 ID（0 = 根） |
+| `menuName` | string | 是 | 菜单名称 |
+| `menuType` | string | 是 | `DIR` / `MENU` / `BUTTON` |
+| `routePath` | string | 否 | `MENU` 必填 |
+| `component` | string | 否 | 组件路径 |
+| `permCode` | string | 否 | 权限标识（`BUTTON` 必填），格式 `adm:{模块}:{动作}` |
+| `icon` | string | 否 | 图标 |
+| `sort` | int | 否 | 排序，默认 0 |
+| `visible` | boolean | 否 | 是否可见，默认 `true` |
+| `status` | string | 否 | 默认 `ENABLED` |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 205 }, "traceId": "3d4e5f60718293a4" }
+```
+
+**错误码**：`40065`（权限标识已存在）、`40002`（类型与字段不匹配）
+
+#### API-SYS-15 编辑菜单 / 权限点
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /system/menus/{id}` |
+| 需求 | ADM-A04 |
+| 权限 | `adm:system:menu:update` |
+| 前置条件 | 菜单存在；`permCode` 变更需唯一 |
+| 并发 | 支持拖拽排序：同接口可只传 `parentId` + `sort` |
+
+**请求体**：同 API-SYS-14 字段（`id` 在路径），另加 `version`
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "4e5f60718293a4b5" }
+```
+
+**错误码**：`40050`、`40065`
+
+#### API-SYS-16 删除菜单 / 权限点
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /system/menus/{id}` |
+| 需求 | ADM-A04 |
+| 权限 | `adm:system:menu:delete` |
+| 前置条件 | 无子节点；未被任何角色引用 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "5f60718293a4b5c6" }
+```
+
+**错误码**：`40066`（存在子节点）、`40067`（被角色引用）、`40050`
+
+#### API-SYS-17 操作日志列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/op-logs` |
+| 需求 | ADM-A05 |
+| 权限 | `adm:system:log:view` |
+| 说明 | 日志**不可删除**，仅归档 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `adminUserId` | bigint | 否 | 操作人 ID |
+| `adminUsername` | string | 否 | 操作人账号（模糊） |
+| `module` | string | 否 | 模块 |
+| `action` | string | 否 | 动作 |
+| `result` | string | 否 | `SUCCESS` / `FAIL` |
+| `targetType` | string | 否 | 对象类型 |
+| `targetId` | string | 否 | 对象主键 |
+| `startTime` / `endTime` | string | 否 | 操作时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 日志 ID |
+| `adminUserId` | bigint | 操作人 ID |
+| `adminUsername` | string | 操作人账号快照 |
+| `module` | string | 模块 |
+| `action` | string | 动作 |
+| `permCode` | string | 命中权限标识 |
+| `targetType` | string | 操作对象类型 |
+| `targetId` | string | 操作对象主键 |
+| `result` | string | `SUCCESS` / `FAIL` |
+| `ip` | string | 操作 IP |
+| `duration` | int | 耗时（毫秒） |
+| `operateTime` | string | 操作时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 90001, "adminUserId": 1002, "adminUsername": "finance01", "module": "退款审批", "action": "复核通过", "permCode": "adm:refund:final-review", "targetType": "refund_apply", "targetId": "88123", "result": "SUCCESS", "ip": "10.0.0.8", "duration": 132, "operateTime": "2026-09-28 14:03:21" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "60718293a4b5c6d7"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SYS-18 操作日志详情（前后值对比）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /system/op-logs/{id}` |
+| 需求 | ADM-A05 |
+| 权限 | `adm:system:log:view` |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 日志 ID |
+| `adminUserId` / `adminUsername` | bigint/string | 操作人 |
+| `module` / `action` / `permCode` | string | 模块/动作/权限 |
+| `requestMethod` / `requestUrl` | string | 请求方法与地址 |
+| `requestParams` | string | 请求参数 JSON（**敏感字段已脱敏**） |
+| `beforeValue` | string | 修改前值 JSON（规范见附录 D） |
+| `afterValue` | string | 修改后值 JSON |
+| `targetType` / `targetId` | string | 操作对象 |
+| `result` / `errorMsg` | string | 结果与异常摘要 |
+| `ip` / `userAgent` | string | IP 与 UA |
+| `duration` | int | 耗时（毫秒） |
+| `operateTime` | string | 操作时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "id": 90001, "adminUserId": 1002, "adminUsername": "finance01", "module": "退款审批", "action": "复核通过", "permCode": "adm:refund:final-review",
+    "requestMethod": "POST", "requestUrl": "/api/admin/refund/88123/final-review",
+    "requestParams": "{\"refundId\":88123,\"approved\":true,\"opinion\":\"同意退款\"}",
+    "beforeValue": "{\"status\":\"FIRST_APPROVED\"}",
+    "afterValue": "{\"status\":\"APPROVED\",\"finalReviewerId\":1002,\"finalReviewTime\":\"2026-09-28 14:03:21\"}",
+    "targetType": "refund_apply", "targetId": "88123", "result": "SUCCESS", "errorMsg": null, "ip": "10.0.0.8", "userAgent": "Mozilla/5.0 (Windows NT 10.0) Chrome/128", "duration": 132, "operateTime": "2026-09-28 14:03:21"
+  },
+  "traceId": "718293a4b5c6d7e8"
+}
+```
+
+**错误码**：`40050`
+
+---
+
+### 5.3 `/event/**` 活动管理
+
+#### API-EVT-01 活动列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /event/list` |
+| 需求 | ADM-C01 |
+| 权限 | `adm:event:view` |
+| 业务规则 | BR 3.5.2（状态枚举）、BR-VAL-046 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `keyword` | string | 否 | 活动标题模糊 |
+| `status` | string | 否 | `DRAFT` / `PENDING_REVIEW` / `ON_SALE` / `OFF_SHELF` / `FINISHED` |
+| `eventType` | string | 否 | `TICKET` / `SIGNUP` / `MIXED` |
+| `city` | string | 否 | 城市 |
+| `startTime` / `endTime` | string | 否 | 活动开始时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 活动 ID |
+| `title` | string | 活动标题 |
+| `subtitle` | string | 副标题 |
+| `coverUrl` | string | 封面图 |
+| `eventType` | string | 活动类型 |
+| `startTime` / `endTime` | string | 活动起止时间 |
+| `city` / `venue` | string | 城市 / 场馆 |
+| `status` | string | `event.status` |
+| `publishTime` / `offShelfTime` | string | 上/下架时间 |
+| `sort` | int | 排序 |
+| `sessionCount` | int | 场次数量 |
+| `ticketTypeCount` | int | 票种数量 |
+| `soldCount` | int | 已售票数（聚合，可空） |
+| `viewCount` | int | 浏览量 |
+| `createdAt` | string | 创建时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 2001, "title": "2026 国庆漫展", "subtitle": "双日狂欢", "coverUrl": "https://oss.../cover.jpg", "eventType": "TICKET", "startTime": "2026-10-01 09:00:00", "endTime": "2026-10-02 18:00:00", "city": "上海", "venue": "国家会展中心", "status": "ON_SALE", "publishTime": "2026-09-10 12:00:00", "offShelfTime": null, "sort": 100, "sessionCount": 2, "ticketTypeCount": 4, "soldCount": 8321, "viewCount": 45210, "createdAt": "2026-09-01 10:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "8293a4b5c6d7e8f9"
+}
+```
+
+**错误码**：`40021`
+
+#### API-EVT-02 活动详情
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /event/{id}` |
+| 需求 | ADM-C01 |
+| 权限 | `adm:event:view` |
+
+**Path 参数**：`id`（bigint，活动 ID）
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 活动 ID |
+| `title` / `subtitle` | string | 标题 / 副标题 |
+| `coverUrl` | string | 封面图 |
+| `eventType` | string | 活动类型 |
+| `startTime` / `endTime` | string | 起止时间 |
+| `city` / `venue` / `address` | string | 城市 / 场馆 / 详细地址 |
+| `longitude` / `latitude` | decimal | 经纬度 |
+| `area` | string | 展馆面积 |
+| `detailRich` | string | 富文本详情 HTML |
+| `ruleTips` | string | 规则提示条文案 |
+| `announcement` | string | 活动级公告 |
+| `status` | string | `event.status` |
+| `publishTime` / `offShelfTime` | string | 上/下架时间 |
+| `sort` | int | 排序 |
+| `remark` | string | 内部备注 |
+| `sessions` | array<object> | 场次摘要列表（见 API-EVT-08 字段） |
+| `ticketTypes` | array<object> | 票种摘要列表（见 API-TT-02 字段） |
+| `createdAt` / `updatedAt` | string | 创建/更新时间 |
+| `version` | bigint | 乐观锁版本（编辑回传） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "id": 2001, "title": "2026 国庆漫展", "subtitle": "双日狂欢", "coverUrl": "https://oss.../cover.jpg", "eventType": "TICKET", "startTime": "2026-10-01 09:00:00", "endTime": "2026-10-02 18:00:00", "city": "上海", "venue": "国家会展中心", "address": "上海市青浦区崧泽大道333号", "longitude": 121.3003000, "latitude": 31.1956000, "area": "20000㎡", "detailRich": "<p>活动详情...</p>", "ruleTips": "按天购票，请选择入场日期", "announcement": "10月1日 09:00 开馆", "status": "ON_SALE", "publishTime": "2026-09-10 12:00:00", "offShelfTime": null, "sort": 100, "remark": "重点活动", "sessions": [], "ticketTypes": [], "createdAt": "2026-09-01 10:00:00", "updatedAt": "2026-09-10 12:00:00", "version": 3 },
+  "traceId": "93a4b5c6d7e8f90a"
+}
+```
+
+**错误码**：`40050`
+
+#### API-EVT-03 新增活动
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /event` |
+| 需求 | ADM-C01 / ADM-C03 |
+| 权限 | `adm:event:create` |
+| 前置条件 | 标题、时间、地点必填；`end_time > start_time` |
+| 幂等 | 非幂等；支持 `X-Idempotency-Key` |
+| 说明 | 新建活动为 `DRAFT`；封面/富文本图片先用 API-COM-01 上传，再回传 URL |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `title` | string | 是 | 活动标题（≤128） |
+| `subtitle` | string | 否 | 副标题 |
+| `coverUrl` | string | 是 | 封面图 URL |
+| `eventType` | string | 是 | `TICKET` / `SIGNUP` / `MIXED` |
+| `startTime` | string | 是 | 活动开始时间 |
+| `endTime` | string | 是 | 活动结束时间 |
+| `city` | string | 否 | 城市 |
+| `venue` | string | 否 | 场馆名称 |
+| `address` | string | 否 | 详细地址 |
+| `longitude` / `latitude` | decimal | 否 | 经纬度 |
+| `area` | string | 否 | 展馆面积 |
+| `detailRich` | string | 否 | 富文本 HTML |
+| `ruleTips` | string | 否 | 规则提示条 |
+| `announcement` | string | 否 | 活动公告 |
+| `sort` | int | 否 | 排序，默认 0 |
+| `remark` | string | 否 | 内部备注 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 2002, "status": "DRAFT" }, "traceId": "a4b5c6d7e8f90a1b" }
+```
+
+**错误码**：`41018`（必填缺失）、`41021`（时间非法）
+
+#### API-EVT-04 编辑活动
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /event/{id}` |
+| 需求 | ADM-C01 / ADM-C03 |
+| 权限 | `adm:event:update` |
+| 前置条件 | 活动存在；`FINISHED` 状态**不可编辑**（终态，可用活动复制） |
+| 并发 | 需回传 `version`，冲突 `50001` |
+
+**Path 参数**：`id`（bigint）
+
+**请求体**：同 API-EVT-03 字段，另加 `version`（bigint，必填）
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "b5c6d7e8f90a1b2c" }
+```
+
+**错误码**：`40050`、`41020`（`FINISHED` 不可编辑）、`41021`、`50001`
+
+#### API-EVT-05 删除活动
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /event/{id}` |
+| 需求 | ADM-C01 |
+| 权限 | `adm:event:delete` |
+| 前置条件 | 活动**无关联订单且无票种**（存在则拒绝，仅允许下架）；逻辑删除（`deleted = 1`） |
+| 幂等 | 幂等（重复删除返回成功） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "c6d7e8f90a1b2c3d" }
+```
+
+**错误码**：`41016`（已产生订单/票种不可删除）、`40050`
+
+#### API-EVT-06 活动上架
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /event/{id}/publish` |
+| 需求 | ADM-C02 |
+| 权限 | `adm:event:publish` |
+| 前置条件 | 至少 **1 个场次** 且 **1 个票种**；状态为 `DRAFT`（免审开关开启）或 `PENDING_REVIEW`（审核通过）；`OFF_SHELF → ON_SALE` 重新上架需活动未结束 |
+| 幂等 | 幂等（已是 `ON_SALE` 直接返回成功） |
+| 副作用 | `status = ON_SALE`，`publish_time = now`；C 端活动列表可见 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 否 | 上架备注（可选） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 2001, "status": "ON_SALE", "publishTime": "2026-09-28 14:10:00" }, "traceId": "d7e8f90a1b2c3d4e" }
+```
+
+**错误码**：`41011`（未配场次/票种无法上架）、`41020`（状态不允许）、`40050`
+
+#### API-EVT-07 活动下架
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /event/{id}/off-shelf` |
+| 需求 | ADM-C02 |
+| 权限 | `adm:event:publish` |
+| 前置条件 | 状态为 `ON_SALE` |
+| 幂等 | 幂等 |
+| 副作用 | `status = OFF_SHELF`，`off_shelf_time = now`；**已有票券仍可核销**（BR 3.5.3） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 是 | 下架原因（必填，留痕） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 2001, "status": "OFF_SHELF" }, "traceId": "e8f90a1b2c3d4e5f" }
+```
+
+**错误码**：`40002`（未填原因）、`41020`、`40050`
+
+#### API-EVT-08 场次列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /event/{id}/sessions` |
+| 需求 | ADM-C04 |
+| 权限 | `adm:event:view` |
+
+**响应字段（`list` 元素，对应 `event_session`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 场次 ID |
+| `eventId` | bigint | 活动 ID |
+| `sessionName` | string | 场次名称 |
+| `sessionDate` | string | 场次日期（`yyyy-MM-dd`） |
+| `startTime` / `endTime` | string | 场次起止时间 |
+| `capacity` | int | 容量上限（未配置返回 `null`） |
+| `checkinRule` | string | `DATE_MATCH` / `TIME_WINDOW` / `ANY_TIME` |
+| `checkinStartTime` / `checkinEndTime` | string | 检票时间窗（`TIME_WINDOW`） |
+| `entryLimitDefault` | int | 默认入场次数上限 |
+| `status` | string | `ENABLED` / `DISABLED` |
+| `sort` | int | 排序 |
+| `soldCount` | int | 已售数量（聚合） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 3001, "eventId": 2001, "sessionName": "10月1日", "sessionDate": "2026-10-01", "startTime": "2026-10-01 09:00:00", "endTime": "2026-10-01 18:00:00", "capacity": 30000, "checkinRule": "TIME_WINDOW", "checkinStartTime": "2026-10-01 08:00:00", "checkinEndTime": "2026-10-01 17:00:00", "entryLimitDefault": 1, "status": "ENABLED", "sort": 1, "soldCount": 5200 } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "f90a1b2c3d4e5f60"
+}
+```
+
+**错误码**：`40050`
+
+#### API-EVT-09 新增场次
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /event/{id}/sessions` |
+| 需求 | ADM-C04 |
+| 权限 | `adm:event:session` |
+| 前置条件 | 活动存在；`(event_id, session_date, session_name)` 唯一；`end_time > start_time`；`capacity` 可空（缺失时报表显示「待配置」） |
+| 幂等 | 非幂等 |
+
+**Path 参数**：`id`（bigint，活动 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `sessionName` | string | 是 | 场次名称 |
+| `sessionDate` | string | 是 | 场次日期 `yyyy-MM-dd` |
+| `startTime` / `endTime` | string | 否 | 场次起止时间（跨天允许，展示「次日」） |
+| `capacity` | int | 否 | 容量上限 |
+| `checkinRule` | string | 否 | 默认 `DATE_MATCH` |
+| `checkinStartTime` / `checkinEndTime` | string | 否 | `TIME_WINDOW` 时必填 |
+| `entryLimitDefault` | int | 否 | 默认 1 |
+| `sort` | int | 否 | 排序 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 3002 }, "traceId": "0a1b2c3d4e5f6071" }
+```
+
+**错误码**：`41014`（日期+名称重复）、`40002`
+
+#### API-EVT-10 编辑场次
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /event/sessions/{sessionId}` |
+| 需求 | ADM-C04 |
+| 权限 | `adm:event:session` |
+| 前置条件 | 场次存在；已产生订单的场次**允许改容量与检票规则**，不允许改 `session_date`（会破坏已售票券校验） |
+| 并发 | 支持 `X-Idempotency-Key` |
+
+**Path 参数**：`sessionId`（bigint）
+
+**请求体**：同 API-EVT-09 字段（不含 `session_date`）
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "1b2c3d4e5f607182" }
+```
+
+**错误码**：`40050`、`41015`（有订单时禁止改日期，返回时可附提示）
+
+#### API-EVT-11 删除 / 停用场次
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /event/sessions/{sessionId}` |
+| 需求 | ADM-C04 |
+| 权限 | `adm:event:session` |
+| 前置条件 | 未产生订单 → 逻辑删除；已产生订单 → **拒绝删除，改为停用**（`status = DISABLED`） |
+| 幂等 | 幂等 |
+
+**Query / Body 参数**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `forceDisable` | boolean | 否 | `true` 时对已产生订单的场次执行停用而非删除 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "action": "DISABLED" }, "traceId": "2c3d4e5f60718293" }
+```
+
+**错误码**：`41015`（有订单，仅可停用；未传 `forceDisable` 时触发）、`40050`
+
+---
+
+### 5.4 `/ticket-type/**` 票种管理
+
+#### API-TT-01 票种列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /ticket-type/list` |
+| 需求 | ADM-D01 |
+| 权限 | `adm:tickettype:view` |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 按活动过滤 |
+| `sessionId` | bigint | 否 | 按场次过滤 |
+| `keyword` | string | 否 | 票种名模糊 |
+| `status` | string | 否 | `DRAFT` / `ON_SALE` / `OFF_SHELF` / `SOLD_OUT` |
+| `ticketCategory` | string | 否 | `NORMAL` / `VIP` |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `ticket_type`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 票种 ID |
+| `eventId` / `eventTitle` | bigint/string | 所属活动 |
+| `sessionId` / `sessionName` | bigint/string | 绑定场次（`null` = 通用票） |
+| `sessionBindType` | string | `EVENT_WIDE` / `SINGLE_SESSION` |
+| `name` | string | 票种名 |
+| `ticketCategory` | string | 票种类别 |
+| `price` | bigint | 单价（分） |
+| `originalPrice` | bigint | 划线原价（分） |
+| `totalStock` | int | 总库存 |
+| `soldStock` | int | 已售库存 |
+| `lockedStock` | int | 锁定库存 |
+| `availableStock` | int | 可售库存 |
+| `entryLimit` | int | 入场次数上限（普通 1 / VIP N） |
+| `limitPerOrder` | int | 每单上限（**默认 6**） |
+| `limitPerIdcard` | int | 每身份证累计上限（**默认 1**，一证一票） |
+| `saleStartTime` / `saleEndTime` | string | 开售/停售时间 |
+| `status` | string | `ticket_type.status` |
+| `sort` | int | 排序 |
+| `version` | bigint | 乐观锁版本 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 5001, "eventId": 2001, "eventTitle": "2026 国庆漫展", "sessionId": 3001, "sessionName": "10月1日", "sessionBindType": "SINGLE_SESSION", "name": "单日普通票", "ticketCategory": "NORMAL", "price": 12800, "originalPrice": 15800, "totalStock": 30000, "soldStock": 5200, "lockedStock": 30, "availableStock": 24770, "entryLimit": 1, "limitPerOrder": 6, "limitPerIdcard": 1, "saleStartTime": "2026-09-10 12:00:00", "saleEndTime": "2026-09-30 23:59:59", "status": "ON_SALE", "sort": 1, "version": 7 } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "3d4e5f60718293a4"
+}
+```
+
+**错误码**：`40021`
+
+#### API-TT-02 票种详情
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /ticket-type/{id}` |
+| 需求 | ADM-D01 |
+| 权限 | `adm:tickettype:view` |
+
+**响应参数**：在 API-TT-01 字段基础上增加
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `priceDesc` | string | 价格说明 |
+| `description` | string | 票种详情说明 |
+| `purchaseNotice` | string | 购票须知 |
+| `limitPerUser` | int | 每账号累计上限（可空） |
+| `limitScope` | string | `PER_EVENT` / `PER_SESSION` / `PER_TICKET_TYPE` |
+| `refundRollbackStock` | boolean | 退款后是否回滚库存 |
+| `createdAt` / `updatedAt` | string | 创建/更新时间 |
+| `version` | bigint | 乐观锁版本（编辑回传） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "id": 5001, "eventId": 2001, "sessionId": 3001, "sessionBindType": "SINGLE_SESSION", "name": "单日普通票", "ticketCategory": "NORMAL", "price": 12800, "originalPrice": 15800, "priceDesc": "含周边礼包", "totalStock": 30000, "soldStock": 5200, "lockedStock": 30, "availableStock": 24770, "entryLimit": 1, "limitPerOrder": 4, "limitPerIdcard": 2, "limitPerUser": null, "limitScope": "PER_SESSION", "refundRollbackStock": true, "saleStartTime": "2026-09-10 12:00:00", "saleEndTime": "2026-09-30 23:59:59", "description": "单日通票", "purchaseNotice": "实名入场", "sort": 1, "status": "ON_SALE", "createdAt": "2026-09-05 10:00:00", "updatedAt": "2026-09-20 11:00:00", "version": 7 },
+  "traceId": "4e5f60718293a4b5"
+}
+```
+
+**错误码**：`40050`
+
+#### API-TT-03 新增票种
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /ticket-type` |
+| 需求 | ADM-D01 / D02 / D04 |
+| 权限 | `adm:tickettype:create` |
+| 前置条件 | 活动存在；票种名活动+场次内唯一（`uk_ticket_type_name`）；`price ≥ 0`；`sale_start_time < sale_end_time`；`total_stock ≥ 0` |
+| 业务规则 | BR-VAL-047（价格/时间）、BR-STK-006、BR-STK-007 |
+| 幂等 | 非幂等；支持 `X-Idempotency-Key` |
+| 并发 | 库存字段初始化后**只能由 `StockService` 修改** |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 是 | 所属活动 |
+| `sessionId` | bigint | 否 | 绑定场次；与 `sessionBindType` 语义一致 |
+| `sessionBindType` | string | 是 | `EVENT_WIDE`（全场通用）/ `SINGLE_SESSION` |
+| `name` | string | 是 | 票种名（≤64） |
+| `ticketCategory` | string | 是 | `NORMAL` / `VIP` |
+| `price` | bigint | 是 | 单价（分） |
+| `originalPrice` | bigint | 否 | 划线原价（分） |
+| `priceDesc` | string | 否 | 价格说明 |
+| `totalStock` | int | 是 | 总库存 |
+| `entryLimit` | int | 是 | 入场次数上限（普通 `1`，VIP `N`） |
+| `saleStartTime` / `saleEndTime` | string | 否 | 开售/停售时间（空 = 立即开售 / 不限） |
+| `limitPerOrder` | int | 是 | 每单上限（**默认 6**） |
+| `limitPerIdcard` | int | 是 | 每身份证累计上限（**默认 1**，一证一票） |
+| `limitPerUser` | int | 否 | 每账号上限（空 = 不限） |
+| `limitScope` | string | 是 | `PER_EVENT` / `PER_SESSION` / `PER_TICKET_TYPE` |
+| `refundRollbackStock` | boolean | 否 | 退款后回滚库存，默认 `true` |
+| `description` | string | 否 | 票种说明 |
+| `purchaseNotice` | string | 否 | 购票须知 |
+| `sort` | int | 否 | 排序 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 5002, "status": "DRAFT" }, "traceId": "5f60718293a4b5c6" }
+```
+
+**错误码**：`41017`（票种名重复）、`41012`（开售时间非法）、`41013`（价格必须大于 0）、`40050`
+
+#### API-TT-04 编辑票种
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /ticket-type/{id}` |
+| 需求 | ADM-D01 / D02 / D04 |
+| 权限 | `adm:tickettype:update` |
+| 前置条件 | 票种存在；**`total_stock` 不允许通过本接口修改**（必须走 API-TT-06 库存调整以留痕） |
+| 并发 | 需回传 `version`，冲突 `50001` |
+| 说明 | 规则变更**不影响已生成订单**（BR-RN-008、ADM-D04） |
+
+**Path 参数**：`id`（bigint）
+
+**请求体**：同 API-TT-03 字段（**去掉 `totalStock`**，`product`/`eventId` 不可改），另加 `version`（bigint，必填）
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "60718293a4b5c6d7" }
+```
+
+**错误码**：`40050`、`41012`、`41017`、`50001`
+
+#### API-TT-05 票种状态变更（开售 / 停售 / 停用）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /ticket-type/{id}/status` |
+| 需求 | ADM-D01 / D02 |
+| 权限 | `adm:tickettype:status` |
+| 前置条件 | 停售/停用不影响已生成订单；上架需活动已上架 |
+| 幂等 | 幂等 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | string | 是 | `ON_SALE`（开售）/ `OFF_SHELF`（停售/停用）/ `DRAFT` |
+| `reason` | string | 否 | 变更原因（建议填写） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 5001, "status": "OFF_SHELF" }, "traceId": "718293a4b5c6d7e8" }
+```
+
+**错误码**：`40050`、`41020`
+
+#### API-TT-06 库存调整（★ 必写流水）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /ticket-type/{id}/stock-adjust` |
+| 需求 | **ADM-D03** |
+| 权限 | `adm:tickettype:stock` |
+| 前置条件 | 票种存在；`reason` 必填；`changeValue` 为正整数；调整后 `total_stock >= sold_stock`、`available_stock >= 0` |
+| 业务规则 | **BR-STK-006 / BR-STK-007 / BR-STK-008**；BR-VAL-048、BR-VAL-049 |
+| 幂等 | **强制幂等**（`X-Idempotency-Key` 必填），防止重复加/减库存 |
+| 并发 | **必须经 `StockService`**；Redis `biz:stock:ticket_type:{id}` + Lua 原子 + DB `version` 乐观锁；冲突返回 `40305` |
+| 副作用 | 写 `stock_adjust_log`（`adjust_type`、`source=MANUAL`、前后值、`change_value`、`reason`、`operator_id`、`operate_time`）；写 `admin_operation_log`（含前后值） |
+
+**Path 参数**：`id`（bigint，票种 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `adjustType` | string | 是 | `INCREASE`（增）/ `DECREASE`（减）/ `SET`（覆盖式设置总库存） |
+| `changeValue` | int | 是 | 变更量（`INCREASE`/`DECREASE` 为正整数；`SET` 为目标总库存），`≥ 0` |
+| `reason` | string | 是 | 调整原因（≤500） |
+| `version` | bigint | 否 | 票种乐观锁版本（并发保护） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `ticketTypeId` | bigint | 票种 ID |
+| `beforeTotalStock` / `afterTotalStock` | int | 调整前后总库存 |
+| `beforeLockedStock` / `afterLockedStock` | int | 调整前后锁定库存 |
+| `beforeAvailableStock` / `afterAvailableStock` | int | 调整前后可售库存 |
+| `changeValue` | int | 变化量（正增负减） |
+| `logId` | bigint | 生成的 `stock_adjust_log.id` |
+
+**请求示例**
+
+```json
+{ "adjustType": "INCREASE", "changeValue": 500, "reason": "主办方追加放票 500 张", "version": 7 }
+```
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "ticketTypeId": 5001, "beforeTotalStock": 30000, "afterTotalStock": 30500, "beforeLockedStock": 30, "afterLockedStock": 30, "beforeAvailableStock": 24770, "afterAvailableStock": 25270, "changeValue": 500, "logId": 771001 },
+  "traceId": "8293a4b5c6d7e8f9"
+}
+```
+
+**错误码**：`40303`（调整后总库存小于已售）、`40304`（调整原因必填）、`40306`（可售库存为负）、`40305`（并发冲突）、`40050`
+
+#### API-TT-07 库存调整流水
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /ticket-type/stock-logs` |
+| 需求 | ADM-D03 |
+| 权限 | `adm:tickettype:view` |
+| 说明 | 流水**仅追加、不可删除**；含系统来源（下单/支付/关单/退款回滚）与人工来源 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `ticketTypeId` | bigint | 否 | 票种 ID |
+| `eventId` | bigint | 否 | 活动 ID |
+| `adjustType` | string | 否 | `INCREASE`/`DECREASE`/`SET`/`LOCK`/`UNLOCK`/`SELL`/`ROLLBACK` |
+| `source` | string | 否 | `MANUAL`/`ORDER`/`PAY`/`CANCEL`/`REFUND`/`SYSTEM` |
+| `operatorId` | bigint | 否 | 操作人 |
+| `startTime` / `endTime` | string | 否 | 操作时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `stock_adjust_log`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 流水 ID |
+| `ticketTypeId` / `ticketTypeName` | bigint/string | 票种 |
+| `eventId` / `sessionId` | bigint | 活动 / 场次 |
+| `adjustType` | string | 调整类型 |
+| `source` | string | 变更来源 |
+| `beforeTotalStock` / `afterTotalStock` | int | 前后总库存 |
+| `beforeLockedStock` / `afterLockedStock` | int | 前后锁定库存 |
+| `beforeAvailableStock` / `afterAvailableStock` | int | 前后可售库存 |
+| `changeValue` | int | 变化量 |
+| `reason` | string | 调整原因 |
+| `relatedOrderId` | bigint | 关联订单（系统来源） |
+| `operatorId` / `operatorName` | bigint/string | 操作人 |
+| `operateTime` | string | 操作时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 771001, "ticketTypeId": 5001, "ticketTypeName": "单日普通票", "eventId": 2001, "sessionId": 3001, "adjustType": "INCREASE", "source": "MANUAL", "beforeTotalStock": 30000, "afterTotalStock": 30500, "beforeLockedStock": 30, "afterLockedStock": 30, "beforeAvailableStock": 24770, "afterAvailableStock": 25270, "changeValue": 500, "reason": "主办方追加放票 500 张", "relatedOrderId": null, "operatorId": 1003, "operatorName": "运营小张", "operateTime": "2026-09-28 14:20:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "93a4b5c6d7e8f90a"
+}
+```
+
+**错误码**：`40021`
+
+#### API-TT-08 场次绑定
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /ticket-type/{id}/sessions` |
+| 需求 | ADM-D05 |
+| 权限 | `adm:tickettype:bind` |
+| 前置条件 | 场次属于同活动；`sessionBindType = SINGLE_SESSION` 时 `sessionId` 必填；`EVENT_WIDE` 时 `sessionId` 置空 |
+| 并发 | 需回传 `version` |
+| 副作用 | 更新 `ticket_type.session_id` / `session_bind_type`；核销时按绑定关系校验场次（BR-VER 校验项 6） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `sessionBindType` | string | 是 | `EVENT_WIDE` / `SINGLE_SESSION` |
+| `sessionId` | bigint | 否 | 绑定场次（`SINGLE_SESSION` 必填） |
+| `version` | bigint | 是 | 乐观锁版本 |
+
+> 说明：`EVENT_WIDE` = 全场通用票（`session_id` 为空）；`SINGLE_SESSION` = 按天购票（`session_id` 非空）。一期采用单场次绑定模型，接口保留为未来「一票种多场次」扩展点，届时可选传 `sessionIds` 数组。
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 5002, "sessionBindType": "SINGLE_SESSION", "sessionId": 3002 }, "traceId": "a4b5c6d7e8f90a1b" }
+```
+
+**错误码**：`40050`、`41022`（重复绑定）、`50001`
+
+---
+
+### 5.5 `/order/**` 订单管理
+
+#### API-ORD-01 订单列表（多条件查询）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /order/list` |
+| 需求 | ADM-E01 |
+| 权限 | `adm:order:view` |
+| 业务规则 | 手机号检索按 `idx_user_phone_hash`（HMAC 精确匹配）；金额区间单位为「分」 |
+| 说明 | 读取共享库 `order` 表（`manzhan-domain` Service 直读，不走 RPC） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `orderNo` | string | 否 | 订单号精确 |
+| `userId` | bigint | 否 | 用户 ID |
+| `userNo` | string | 否 | 用户展示 ID |
+| `phone` | string | 否 | 手机号（**精确匹配**，服务端 HMAC 后按 `phone_hash` 检索） |
+| `eventId` | bigint | 否 | 活动 |
+| `sessionId` | bigint | 否 | 场次 |
+| `ticketTypeId` | bigint | 否 | 票种 |
+| `status` | string | 否 | `order.status` |
+| `payType` | string | 否 | `WXPAY` |
+| `startTime` / `endTime` | string | 否 | 下单时间范围 |
+| `minAmount` / `maxAmount` | bigint | 否 | 应付金额区间（分） |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 订单 ID |
+| `orderNo` | string | 订单号 |
+| `userId` / `userNo` | bigint/string | 用户 |
+| `nickname` | string | 用户昵称 |
+| `phoneMask` | string | 手机号（脱敏 `138****8888`） |
+| `eventId` / `eventTitle` | bigint/string | 活动 |
+| `totalAmount` | bigint | 订单总额（分） |
+| `discountAmount` | bigint | 优惠金额（分） |
+| `payAmount` | bigint | 应付金额（分） |
+| `paidAmount` | bigint | 实付金额（分） |
+| `refundedAmount` | bigint | 累计已退金额（分） |
+| `itemCount` / `ticketCount` | int | 票券总数 / 已出票数 |
+| `status` | string | `order.status` |
+| `payType` | string | 支付方式 |
+| `payTime` | string | 支付时间 |
+| `expireTime` | string | 支付截止时间 |
+| `closeTime` | string | 关闭时间 |
+| `createdAt` | string | 下单时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 60001, "orderNo": "MZ20260928000001", "userId": 30021, "userNo": "27435518445", "nickname": "阿宅", "phoneMask": "138****8888", "eventId": 2001, "eventTitle": "2026 国庆漫展", "totalAmount": 25600, "discountAmount": 0, "payAmount": 25600, "paidAmount": 25600, "refundedAmount": 0, "itemCount": 2, "ticketCount": 2, "status": "PAID", "payType": "WXPAY", "payTime": "2026-09-28 09:13:52", "expireTime": "2026-09-28 09:28:20", "closeTime": null, "createdAt": "2026-09-28 09:13:20" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "b5c6d7e8f90a1b2c"
+}
+```
+
+**错误码**：`40021`
+
+#### API-ORD-02 订单详情
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /order/{id}` |
+| 需求 | ADM-E02 |
+| 权限 | `adm:order:view` |
+| 说明 | 一次返回订单主信息 + 明细 + 支付流水 + 票券 + 退款记录 + 操作时间轴 |
+
+**Path 参数**：`id`（bigint，订单 ID）
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `order` | object | 订单主信息（含 `order_no`/`status`/`total_amount`/`pay_amount`/`paid_amount`/`refunded_amount`/`pay_time`/`expire_time`/`close_reason`/`admin_remark`/`user_remark` 等，字段同 `order` 表） |
+| `items` | array<object> | 订单明细（`order_item`：`ticket_type_name`/`session_name`/`ticket_category`/`unit_price`/`quantity`/`total_amount`/`ticket_count`/`refund_quantity`/`entry_limit_snapshot`） |
+| `payments` | array<object> | 支付流水（`payment_record`：`out_trade_no`/`transaction_id`/`amount`/`status`/`trade_state`/`callback_time`） |
+| `tickets` | array<object> | 票券列表（`ticket`：`ticket_no`/`status`/`used_count`/`entry_limit`/`realname_mask`/`first_verify_time`/`transfer_count`）—— **实名绑定在票级**（订单不绑实名，无订单级 `realname_id`） |
+| `refunds` | array<object> | 退款记录（`refund_apply`：`refund_no`/`status`/`apply_amount`/`actual_amount`/`reason_type`/`reason`/`first_review_time`/`final_review_time`/`refund_time`） |
+| `timeline` | array<object> | 状态流转时间轴（`[{time, event, operator, remark}]`） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "order": { "id": 60001, "orderNo": "MZ20260928000001", "userId": 30021, "eventId": 2001, "totalAmount": 25600, "discountAmount": 0, "payAmount": 25600, "paidAmount": 25600, "refundedAmount": 0, "status": "PAID", "payType": "WXPAY", "payTime": "2026-09-28 09:13:52", "expireTime": "2026-09-28 09:28:20", "closeTime": null, "closeReason": null, "contactName": "张三", "contactPhoneMask": "138****8888", "userRemark": null, "adminRemark": null, "createdAt": "2026-09-28 09:13:20" },
+    "items": [ { "id": 70001, "orderNo": "MZ20260928000001", "ticketTypeName": "单日普通票", "sessionName": "10月1日", "ticketCategory": "NORMAL", "unitPrice": 12800, "quantity": 2, "totalAmount": 25600, "ticketCount": 2, "refundQuantity": 0, "entryLimitSnapshot": 1 } ],
+    "payments": [ { "outTradeNo": "MZ20260928000001", "transactionId": "4200002000202609281234567890", "amount": 25600, "status": "SUCCESS", "tradeState": "SUCCESS", "callbackTime": "2026-09-28 09:13:52" } ],
+    "tickets": [ { "ticketNo": "T20260928000001", "status": "UNUSED", "usedCount": 0, "entryLimit": 1, "realnameMask": "张*", "firstVerifyTime": null, "transferCount": 0 } ],
+    "refunds": [],
+    "timeline": [ { "time": "2026-09-28 09:13:20", "event": "创建订单", "operator": "用户", "remark": "锁定库存" }, { "time": "2026-09-28 09:13:52", "event": "支付成功", "operator": "系统", "remark": "出票 2 张" } ]
+  },
+  "traceId": "c6d7e8f90a1b2c3d"
+}
+```
+
+**错误码**：`40050`
+
+#### API-ORD-03 关闭订单
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /order/{id}/close` |
+| 需求 | ADM-E03 |
+| 权限 | `adm:order:close` |
+| 前置条件 | 订单为 `PENDING_PAY`；**已支付订单不可通过此入口关闭**（须走退款流程） |
+| 业务规则 | BR 3.1.2（`PENDING_PAY → CLOSED`，管理端关单）、BR-STK-004（释放锁定库存）、BR-VAL-050 |
+| 幂等 | 幂等（已 `CLOSED` 直接返回成功） |
+| 并发 | 经 `OrderStateMachine.transit()`；释放库存经 `StockService` |
+| 副作用 | `status = CLOSED`、`close_time = now`、`close_reason`；释放锁定库存；写 `admin_operation_log` |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 是 | 关单原因（必填，留痕） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 订单 ID |
+| `status` | string | `CLOSED` |
+| `closeTime` | string | 关闭时间 |
+
+**请求示例**
+
+```json
+{ "reason": "异常订单，用户重复下单" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 60002, "status": "CLOSED", "closeTime": "2026-09-28 14:30:00" }, "traceId": "d7e8f90a1b2c3d4e" }
+```
+
+**错误码**：`40203`（已支付订单不可直接关闭）、`40221`（关单原因必填）、`40050`
+
+---
+
+### 5.6 `/refund/**` 退款审批（★ 全链路人工审批）
+
+> **状态机**（`refund_apply.status`，**七值**）：`APPLIED`（待初审）→ `FIRST_APPROVED`（待复核）→ `APPROVED` → `REFUNDING` → `REFUNDED`；`REFUNDING` 调用微信退款失败 → **`FAILED`（退款失败待人工）**，可重试回 `REFUNDING`，或由财务降级 `REJECTED`；任一审批环节均可 `REJECTED`。
+> **失败与人工**：`FAILED` 状态下失败明细记录在 `fail_reason` / `retry_count`，进入「**退款失败待处理**」视图（见 API-REF-01 `todoType = FAILED`）。
+> **并发**：审批接口对 `refund_apply.id` 加分布式锁 `biz:lock:refund:review:{refundId}` 防双批（BR-REF-010）。
+
+#### API-REF-01 退款待办列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /refund/list` |
+| 需求 | ADM-E04 |
+| 权限 | `adm:refund:view` |
+| 说明 | 「待我审批」：初审人看 `APPLIED`，复核人看 `FIRST_APPROVED`；「退款失败待处理」看 `FAILED`。数据源统一为 `refund_apply` 表（管理端直读共享库） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `status` | string | 否 | `APPLIED`/`FIRST_APPROVED`/`APPROVED`/`REFUNDING`/`REFUNDED`/`FAILED`/`REJECTED`；多个逗号分隔 |
+| `todoType` | string | 否 | `FIRST_REVIEW`（待初审，`status=APPLIED`）/ `FINAL_REVIEW`（待复核，`status=FIRST_APPROVED`）/ `RETRY`（待重试，`status=REFUNDING` 且 `retry_count < max`）/ **`FAILED`（退款失败待处理，`status=FAILED`）** |
+| `orderNo` | string | 否 | 订单号 |
+| `eventId` | bigint | 否 | 活动 |
+| `userId` | bigint | 否 | 申请用户 |
+| `reasonType` | string | 否 | 退款原因类型 |
+| `reviewerId` | bigint | 否 | 审批人（查历史） |
+| `startTime` / `endTime` | string | 否 | 申请时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `refund_apply`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 退款申请 ID |
+| `refundNo` | string | 退款单号 |
+| `orderId` / `orderNo` | bigint/string | 订单 |
+| `userId` / `userNo` | bigint/string | 申请用户 |
+| `eventId` / `eventTitle` | bigint/string | 活动 |
+| `applyAmount` | bigint | 申请退款金额（分） |
+| `actualAmount` | bigint | 实际退款金额（分，复核后确定） |
+| `reasonType` | string | 退款原因类型 |
+| `reason` | string | 申请原因 |
+| `status` | string | `refund_apply.status` |
+| `firstReviewerId` / `firstReviewTime` | bigint/string | 初审人/时间 |
+| `finalReviewerId` / `finalReviewTime` | bigint/string | 复核人/时间 |
+| `retryCount` | int | 重试次数 |
+| `failReason` | string | 失败原因 |
+| `applyTime` | string | 申请时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 88123, "refundNo": "RF20260928000123", "orderId": 60001, "orderNo": "MZ20260928000001", "userId": 30021, "userNo": "27435518445", "eventId": 2001, "eventTitle": "2026 国庆漫展", "applyAmount": 12800, "actualAmount": null, "reasonType": "CHANGE_PLAN", "reason": "行程有变，无法参加", "status": "APPLIED", "firstReviewerId": null, "firstReviewTime": null, "finalReviewerId": null, "finalReviewTime": null, "retryCount": 0, "failReason": null, "applyTime": "2026-09-28 10:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "e8f90a1b2c3d4e5f"
+}
+```
+
+**错误码**：`40021`
+
+#### API-REF-02 退款申请详情
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /refund/{id}` |
+| 需求 | ADM-E04 |
+| 权限 | `adm:refund:view` |
+
+**响应参数**：`refund_apply` 全字段（含 `evidenceUrls`、`firstReviewOpinion`、`finalReviewOpinion`、`outRefundNo`、`wxRefundId`、`wxRefundStatus`、`refundTime`、`retryCount`、`failReason`、`stockRollback`、`remark`）+ 关联订单摘要 + 关联票券列表（`ticket_no`/`status`/`used_count`/`realname_mask`）+ 审批时间轴。
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "id": 88123, "refundNo": "RF20260928000123", "orderId": 60001, "orderNo": "MZ20260928000001", "userId": 30021, "eventId": 2001, "applyAmount": 12800, "actualAmount": null, "reasonType": "CHANGE_PLAN", "reason": "行程有变，无法参加", "evidenceUrls": [], "status": "APPLIED", "firstReviewerId": null, "firstReviewTime": null, "firstReviewOpinion": null, "finalReviewerId": null, "finalReviewTime": null, "finalReviewOpinion": null, "outRefundNo": null, "wxRefundId": null, "wxRefundStatus": null, "refundTime": null, "failReason": null, "retryCount": 0, "stockRollback": false, "remark": null, "tickets": [ { "ticketNo": "T20260928000001", "status": "UNUSED", "usedCount": 0, "realnameMask": "张*" } ], "timeline": [ { "time": "2026-09-28 10:00:00", "event": "提交退款申请", "operator": "用户", "remark": null } ] },
+  "traceId": "f90a1b2c3d4e5f60"
+}
+```
+
+**错误码**：`40050`
+
+#### API-REF-03 客服 / 运营初审
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /refund/{id}/first-review` |
+| 需求 | **ADM-E04** |
+| 权限 | `adm:refund:first-review`（运营/客服/超管） |
+| 前置条件 | 申请 `status = APPLIED`；驳回必填 `opinion` |
+| 业务规则 | BR-REF-007 / 007b / 008；BR-VAL-031、BR-VAL-033 |
+| 幂等 | 幂等（非 `APPLIED` 状态返回 `40605` 或直接返回既有结果） |
+| 并发 | 加锁 `biz:lock:refund:review:{refundId}` |
+| 副作用 | 通过 → `FIRST_APPROVED`；驳回 → `REJECTED` 并**解冻票券**、推送订阅消息；写 `admin_operation_log`（前后值） |
+
+**Path 参数**：`id`（bigint，退款申请 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `approved` | boolean | 是 | `true` 通过 / `false` 驳回 |
+| `opinion` | string | 驳回时必填 | 审批意见（≤500） |
+
+**请求示例**
+
+```json
+{ "approved": true, "opinion": "符合退票规则，同意" }
+```
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 申请 ID |
+| `status` | string | 变更后状态（`FIRST_APPROVED` 或 `REJECTED`） |
+| `firstReviewerId` / `firstReviewTime` | bigint/string | 初审人/时间 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 88123, "status": "FIRST_APPROVED", "firstReviewerId": 1004, "firstReviewTime": "2026-09-28 11:00:00" }, "traceId": "0a1b2c3d4e5f6071" }
+```
+
+**错误码**：`40605`（当前状态不可初审）、`40607`（驳回原因必填）、`40612`（无可退票券）、`40021`
+
+#### API-REF-04 财务复核
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /refund/{id}/final-review` |
+| 需求 | **ADM-E04** |
+| 权限 | `adm:refund:final-review`（财务/超管） |
+| 前置条件 | 申请 `status ∈ {FIRST_APPROVED, REFUNDING}`；**初审人与复核人不得为同一账号**（BR-REF-007b，可配） |
+| 业务规则 | BR-REF-007 / 007b / 008 / 010；BR-VAL-032、BR-VAL-033 |
+| 幂等 | 幂等；重复复核同一单返回既有结果 |
+| 并发 | 加锁 `biz:lock:refund:review:{refundId}` |
+| 副作用 | 通过 → `APPROVED` 并**异步触发退款执行**（API-REF-05 内部调用 `RefundService`）；驳回 → `REJECTED` 并解冻票券；写 `admin_operation_log` |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `approved` | boolean | 是 | `true` 通过 / `false` 驳回 |
+| `opinion` | string | 驳回时必填 | 复核意见 |
+| `actualAmount` | bigint | 否 | 实际退款金额（分）；部分退款时必填，且 `≤ apply_amount`、`Σ已退+本次 ≤ pay_amount` |
+
+**请求示例**
+
+```json
+{ "approved": true, "opinion": "同意退款", "actualAmount": 12800 }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 88123, "status": "APPROVED", "finalReviewerId": 1002, "finalReviewTime": "2026-09-28 14:03:21" }, "traceId": "1b2c3d4e5f607182" }
+```
+
+**错误码**：`40606`（当前状态不可复核）、`40607`、`40608`（初审与复核为同一人）、`40611`（超退款上限）、`40021`
+
+#### API-REF-05 执行退款 / 失败重试
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /refund/{id}/retry` |
+| 需求 | ADM-E04 |
+| 权限 | `adm:refund:execute`（财务/超管） |
+| 前置条件 | 申请 `status ∈ {APPROVED, REFUNDING, FAILED}`；`retry_count < refund.max_retry`（默认 3） |
+| 业务规则 | BR-REF-018（幂等）、BR-REF-019（原路退回）、BR-REF-020（失败重试）、BR-REF-011（库存回滚）、BR-REF-022 |
+| 幂等 | **强制幂等**：以 `out_refund_no`（= `refund_no`）为幂等键，重复调用仅执行一次微信退款 API |
+| 并发 | 加锁 `biz:lock:refund:review:{refundId}` |
+| 副作用 | `status = REFUNDING`，触发 `RefundService` 调用微信退款；成功 → `REFUNDED`、票券置 **`VOIDED`（`void_reason = REFUND`）**、按 `refund_rollback_stock` 回滚库存、累计 `order.refunded_amount`、按 BR-REF-012 判定订单状态；失败 → **`status = FAILED`**、`retry_count += 1`、写 `fail_reason`、**超过阈值告警转人工** |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 否 | 手动重试说明（自动重试时为空） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 申请 ID |
+| `status` | string | `REFUNDING` / `REFUNDED` / `FAILED` |
+| `retryCount` | int | 当前重试次数 |
+| `failReason` | string | 失败原因（`FAILED` 时） |
+| `wxRefundId` | string | 微信退款单号（成功时） |
+| `refundTime` | string | 退款成功时间 |
+
+**响应示例（成功）**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 88123, "status": "REFUNDED", "retryCount": 0, "failReason": null, "wxRefundId": "5030000000202609280001", "refundTime": "2026-09-28 14:03:45" }, "traceId": "2c3d4e5f60718293" }
+```
+
+**响应示例（失败）**
+
+```json
+{ "code": 40609, "message": "退款执行失败：余额不足", "data": { "id": 88123, "status": "FAILED", "retryCount": 1, "failReason": "余额不足" }, "traceId": "2c3d4e5f60718294" }
+```
+
+**错误码**：`40609`（退款执行失败 → `FAILED`）、`40610`（重试超限 → `FAILED`）、`40605`/`40606`（状态不允许）、`40611`
+
+#### API-REF-06 退款失败人工终止
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /refund/{id}/fail-terminate` |
+| 需求 | ADM-E04 |
+| 权限 | `adm:refund:final-review`（财务/超管） |
+| 前置条件 | 申请 `status ∈ {FAILED, REFUNDING}`；必填原因 |
+| 业务规则 | `refund_apply.status` 七值裁决（`FAILED → REJECTED` 人工降级终止、`REFUNDING → REJECTED` 直接终止）、**D-05 方案②**（不做自动直退，退款失败需人工线下处理） |
+| 幂等 | 幂等 |
+| 副作用 | `status = REJECTED`；`fail_reason` 记录终止原因；**需人工线下处理退款**；写 `admin_operation_log` 与告警 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 是 | 终止原因（必填） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 88123, "status": "REJECTED" }, "traceId": "3d4e5f60718293a4" }
+```
+
+**错误码**：`40002`（未填原因）、`40605`（状态不允许）、`40021`
+
+---
+
+### 5.7 `/verify/**` 核销管理
+
+> **核心流程**：前端取码（摄像头/扫码枪/手工）→ 调 `POST /verify/scan`（或 `/manual`）→ 后端加锁 `biz:lock:ticket:verify:{ticketId}` → 校验（见附录 B 原因码）→ 事务内更新 `ticket` + 写 `verify_record` → 返回结果。
+> **不做离线核销**（硬约束 #9）：网络异常仅提示 + 手工输码兜底。
+> **多次入场**：普通票 `entry_limit = 1` 首次核销即 `USED`；VIP 票 `entry_limit = N`，`used_count` 累加至上限才 `USED`（BR-VER-005/006）。
+
+#### API-VER-01 扫码核销
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /verify/scan` |
+| 需求 | **ADM-G01 / ADM-G02** |
+| 权限 | `adm:verify:scan` |
+| 前置条件 | 核销员已选择当前场次（按天购票强校验）；票券码可解析且 HMAC 签名有效 |
+| 业务规则 | 核销校验清单（附录 B）、BR-VER-005/006/008/009/010 |
+| 幂等 | 非幂等（每次成功核销为一次入场）；**核销记录仅记成功核销**（`verify_record` 只记成功入场事实）；**核销失败不落 `verify_record`**，失败尝试与原因由 `admin_operation_log` 留痕（`result = FAIL` + `error_msg`） |
+| 并发 | Redisson 锁 `biz:lock:ticket:verify:{ticketId}`（等待 ≤ 2s，`verify.lock_wait_seconds`）+ `ticket.version` 乐观锁；锁失败 `40517` |
+| 副作用 | 事务内：`ticket.used_count += 1`、`used_at = now`、达上限则 `status = USED`；写 `verify_record`（`entry_seq`、`verify_method`、`verify_channel`、`verify_admin_id`、IP）；核销失败写 `admin_operation_log`（`result = FAIL`） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | 票券码（`ticket_no`）或二维码签名串（`qr_token`） |
+| `sessionId` | bigint | 是 | 当前核销场次 ID（核销员所选） |
+| `verifyMethod` | string | 是 | `CAMERA`（摄像头）/ `SCANNER`（扫码枪） |
+| `client` | string | 是 | `PC` / `MOBILE`（`verify_record.verify_channel`） |
+| `deviceInfo` | string | 否 | 设备 UA / 备注 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `success` | boolean | 核销是否成功 |
+| `ticketNo` | string | 票券码 |
+| `ticketTypeName` | string | 票种名 |
+| `sessionName` | string | 场次名 |
+| `ticketCategory` | string | 票种类别（`NORMAL`/`VIP`） |
+| `realnameMask` | string | 持票人姓名脱敏（供现场核对） |
+| `entrySeq` | int | 本次入场序号（第 N 次） |
+| `usedCount` | int | 当前累计入场次数 |
+| `entryLimit` | int | 入场次数上限 |
+| `remainingEntries` | int | 剩余可入场次数（`entry_limit - used_count`） |
+| `ticketStatus` | string | 核销后票券状态（`UNUSED`/`USED`） |
+| `verifyRecordId` | bigint | 核销记录 ID（撤销时使用） |
+| `verifyTime` | string | 核销时间 |
+| `message` | string | 结果提示（成功：「核销成功（第 {n}/{N} 次入场）」） |
+
+**请求示例**
+
+```json
+{ "code": "T20261001000001", "sessionId": 3001, "verifyMethod": "SCANNER", "client": "PC", "deviceInfo": "Chrome/128" }
+```
+
+**响应示例（普通票成功）**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "success": true, "ticketNo": "T20261001000001", "ticketTypeName": "单日普通票", "sessionName": "10月1日", "ticketCategory": "NORMAL", "realnameMask": "张*", "entrySeq": 1, "usedCount": 1, "entryLimit": 1, "remainingEntries": 0, "ticketStatus": "USED", "verifyRecordId": 880001, "verifyTime": "2026-10-01 09:32:11", "message": "核销成功" },
+  "traceId": "4e5f60718293a4b5"
+}
+```
+
+**响应示例（VIP 票第 2/3 次入场）**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "success": true, "ticketNo": "T20261001000099", "ticketTypeName": "三日 VIP 通票", "sessionName": "全场通用", "ticketCategory": "VIP", "realnameMask": "李*", "entrySeq": 2, "usedCount": 2, "entryLimit": 3, "remainingEntries": 1, "ticketStatus": "UNUSED", "verifyRecordId": 880002, "verifyTime": "2026-10-02 10:01:03", "message": "核销成功（第 2/3 次入场）" },
+  "traceId": "5f60718293a4b5c6"
+}
+```
+
+**响应示例（核销失败）**
+
+```json
+{ "code": 40513, "message": "该票券不属于本场次，请核对日期（票券场次：2026-10-02）", "data": { "success": false, "ticketNo": "T20261002000001" }, "traceId": "6f718293a4b5c6d7" }
+```
+
+**错误码**：`40501`~`40505`、`40509`（状态非法：含 `VOIDED` 已作废）、`40510`（码无效）、`40511`（票券不存在）、`40512`（退款中）、`40513`（跨场次）、`40514`（过期）、`40515`（未到入场时间）、`40516`（无本场次权限）、`40517`（核销中并发）
+
+#### API-VER-02 手工输码核销
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /verify/manual` |
+| 需求 | **ADM-G03** |
+| 权限 | `adm:verify:scan` |
+| 前置条件 | 同 API-VER-01 |
+| 业务规则 | 同上；`verify_method = MANUAL`，**记录显著标记「手工核销」**，报表可单独筛选（BR-VER-010） |
+| 幂等 / 并发 / 副作用 | 同 API-VER-01 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `ticketNo` | string | 是 | 手工输入的票券码（不再接受 `qr_token`） |
+| `sessionId` | bigint | 是 | 当前核销场次 |
+| `client` | string | 是 | `PC` / `MOBILE` |
+| `remark` | string | 否 | 手工核销说明 |
+
+**响应参数**：同 API-VER-01（`verifyMethod` 固定 `MANUAL`）。
+
+**请求示例**
+
+```json
+{ "ticketNo": "T20261001000002", "sessionId": 3001, "client": "MOBILE", "remark": "二维码破损，手工输码" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "success": true, "ticketNo": "T20261001000002", "ticketTypeName": "单日普通票", "sessionName": "10月1日", "ticketCategory": "NORMAL", "realnameMask": "王*", "entrySeq": 1, "usedCount": 1, "entryLimit": 1, "remainingEntries": 0, "ticketStatus": "USED", "verifyRecordId": 880010, "verifyTime": "2026-10-01 09:40:00", "message": "核销成功（手工核销）" }, "traceId": "718293a4b5c6d7e8" }
+```
+
+**错误码**：同 API-VER-01
+
+#### API-VER-03 核销记录
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /verify/records` |
+| 需求 | **ADM-G04 / ADM-G06** |
+| 权限 | `adm:verify:view` |
+| 说明 | 记录**不可删除**；**仅含成功核销**（`verify_record` 只记录成功核销的入场事实，核销失败不落此表）；支持已撤销核销单独筛选（`isRevoked = 1`）。**核销失败请从操作日志查询**（`admin_operation_log`，`result = FAIL` + `error_msg`） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `ticketNo` | string | 否 | 票券码 |
+| `eventId` | bigint | 否 | 活动 |
+| `sessionId` | bigint | 否 | 场次 |
+| `verifyAdminId` | bigint | 否 | 核销人 |
+| `verifyMethod` | string | 否 | `CAMERA`/`SCANNER`/`MANUAL` |
+| `isRevoked` | boolean | 否 | 是否已撤销 |
+| `startTime` / `endTime` | string | 否 | 核销时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `verify_record`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 核销记录 ID |
+| `ticketId` / `ticketNo` | bigint/string | 票券 |
+| `userId` | bigint | 持票人 |
+| `eventId` / `sessionId` | bigint | 活动 / 场次 |
+| `entrySeq` | int | 第几次入场 |
+| `verifyMethod` | string | 核销方式 |
+| `verifyChannel` | string | `PC` / `MOBILE` |
+| `verifyAdminId` / `verifyAdminName` | bigint/string | 核销人 |
+| `verifyTime` | string | 核销时间 |
+| `verifyIp` | string | 核销端 IP |
+| `isRevoked` | boolean | 是否已撤销 |
+| `revokeAdminName` / `revokeTime` / `revokeReason` | string | 撤销信息（已撤销时） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 880001, "ticketId": 55001, "ticketNo": "T20261001000001", "userId": 30021, "eventId": 2001, "sessionId": 3001, "entrySeq": 1, "verifyMethod": "SCANNER", "verifyChannel": "PC", "verifyAdminId": 1005, "verifyAdminName": "核销员A", "verifyTime": "2026-10-01 09:32:11", "verifyIp": "10.0.1.15", "isRevoked": false, "revokeAdminName": null, "revokeTime": null, "revokeReason": null } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "8293a4b5c6d7e8f9"
+}
+```
+
+**错误码**：`40021`
+
+#### API-VER-04 撤销核销（★ 仅超管 / 运营）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /verify/{id}/revoke` |
+| 需求 | **ADM-G05** |
+| 权限 | **`adm:verify:revoke`（仅超级管理员 / 运营；核销员无此权限）** |
+| 前置条件 | ①票券当前 `USED` 或 `used_count > 0`；②在可撤销窗口内（`verify.revoke_window_minutes` 默认 **720 分钟 / 12 小时**，`0` = 不限）；③票券未 `EXPIRED`（自然失效）且未 `VOIDED`（作废，含退款作废 `REFUND` 与管理端作废 `ADMIN_VOID`）；④该票券未发生转让 |
+| 业务规则 | **BR-VER-011 / 012 / 013**；BR-VAL-027、BR-VAL-028 |
+| 幂等 | 幂等（`used_count = 0` 时返回 `40506`） |
+| 并发 | 加锁 `biz:lock:ticket:verify:{ticketId}` |
+| 副作用 | `used_count -= 1`；原 `USED` 回 `UNUSED`；`verify_record` **追加** `is_revoked=1` / `revoke_admin_id` / `revoke_reason` / `revoke_time`（**不删除原记录**）；写 `admin_operation_log`（含前后值） |
+
+**Path 参数**：`id`（bigint，**核销记录 ID `verify_record.id`**）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reason` | string | 是 | 撤销原因（必填，≤500） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `verifyRecordId` | bigint | 核销记录 ID |
+| `ticketNo` | string | 票券码 |
+| `ticketStatus` | string | 撤销后票券状态（`UNUSED`） |
+| `usedCount` | int | 撤销后累计入场次数 |
+| `revokeTime` | string | 撤销时间 |
+
+**请求示例**
+
+```json
+{ "reason": "核销员误扫，现场核实后撤销" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "verifyRecordId": 880001, "ticketNo": "T20261001000001", "ticketStatus": "UNUSED", "usedCount": 0, "revokeTime": "2026-10-01 09:45:00" }, "traceId": "93a4b5c6d7e8f90a" }
+```
+
+**错误码**：**`40021`（核销员越权 → 403）**、`40506`（未处于已核销状态）、`40507`（超可撤销时间窗）、`40508`（票券已 `EXPIRED` 自然失效）、`40520`（票券已 `VOIDED` 作废）、`40518`（撤销原因必填）、`40050`
+
+---
+
+### 5.8 `/signup/**` 报名管理
+
+#### API-SIG-01 报名项目列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /signup/items` |
+| 需求 | ADM-H01 |
+| 权限 | `adm:signup:view` |
+
+**Query 参数**：`eventId`、`keyword`（项目名）、`status`（`DRAFT`/`NOT_STARTED`/`SIGNING`/`CLOSED`/`FINISHED`）、`pageNum`、`pageSize`
+
+**响应字段（`list` 元素，对应 `signup_item`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 报名项目 ID |
+| `eventId` / `eventTitle` | bigint/string | 所属活动 |
+| `name` | string | 项目名称 |
+| `coverUrl` | string | 项目封面 |
+| `requireRealname` / `requireMaterial` | boolean | 是否要求实名 / 资质材料 |
+| `quota` | int | 名额上限（`null` = 不限） |
+| `approvedCount` | int | 已通过数量 |
+| `signupStartTime` / `signupEndTime` | string | 报名起止时间 |
+| `checkinEnabled` | boolean | 是否启用现场签到 |
+| `status` | string | `signup_item.status` |
+| `sort` | int | 排序 |
+| `recordCount` | int | 报名总数（聚合，可空） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 9001, "eventId": 2001, "eventTitle": "2026 国庆漫展", "name": "COSER 自由行", "coverUrl": "https://oss.../s.jpg", "requireRealname": true, "requireMaterial": true, "quota": 300, "approvedCount": 128, "signupStartTime": "2026-09-01 00:00:00", "signupEndTime": "2026-09-25 23:59:59", "checkinEnabled": true, "status": "SIGNING", "sort": 1, "recordCount": 215 } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "a4b5c6d7e8f90a1b"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SIG-02 新增报名项目
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /signup/items` |
+| 需求 | ADM-H01 |
+| 权限 | `adm:signup:item` |
+| 前置条件 | `signup_start_time < signup_end_time`；`form_schema` 为合法 JSON |
+| 业务规则 | BR-SIG-003（名额）、BR-SIG-004（材料必填） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 是 | 所属活动 |
+| `name` | string | 是 | 项目名称（≤128） |
+| `coverUrl` | string | 否 | 项目封面 |
+| `description` | string | 否 | 项目说明 |
+| `formSchema` | object | 否 | **报名表单字段定义**（JSON：字段名/类型/必填/选项），C 端据此渲染 |
+| `requireRealname` | boolean | 否 | 是否要求实名，默认 `false` |
+| `requireMaterial` | boolean | 否 | 是否要求上传材料，默认 `false` |
+| `materialDesc` | string | 否 | 材料要求说明 |
+| `quota` | int | 否 | 名额上限（`null` = 不限） |
+| `signupStartTime` | string | 是 | 报名开始时间 |
+| `signupEndTime` | string | 是 | 报名截止时间 |
+| `checkinEnabled` | boolean | 否 | 是否启用现场签到，默认 `false` |
+| `sort` | int | 否 | 排序 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 9002, "status": "DRAFT" }, "traceId": "b5c6d7e8f90a1b2c" }
+```
+
+**错误码**：`40002`（时间/JSON 非法）
+
+#### API-SIG-03 编辑报名项目
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /signup/items/{id}` |
+| 需求 | ADM-H01 |
+| 权限 | `adm:signup:item` |
+| 前置条件 | 项目存在；**已有报名记录时不允许修改 `form_schema` 的必有项语义**（避免历史表单值失配） |
+| 并发 | 支持 `X-Idempotency-Key` |
+
+**Path 参数**：`id`（bigint）
+
+**请求体**：同 API-SIG-02 字段（`eventId` 不可改）
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "c6d7e8f90a1b2c3d" }
+```
+
+**错误码**：`40050`、`40002`
+
+#### API-SIG-04 删除报名项目
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /signup/items/{id}` |
+| 需求 | ADM-H01 |
+| 权限 | `adm:signup:item` |
+| 前置条件 | **无报名记录**（存在则拒绝，仅可关闭 `status = CLOSED`）；逻辑删除 |
+| 幂等 | 幂等 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": null, "traceId": "d7e8f90a1b2c3d4e" }
+```
+
+**错误码**：`40726`（已产生报名记录不可删除）、`40050`
+
+#### API-SIG-05 报名记录列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /signup/records` |
+| 需求 | ADM-H02 |
+| 权限 | `adm:signup:view` |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `signupItemId` | bigint | 否 | 报名项目 |
+| `eventId` | bigint | 否 | 活动 |
+| `status` | string | 否 | `PENDING`/`APPROVED`/`RETURNED`/`REJECTED` |
+| `keyword` | string | 否 | 报名单号/姓名脱敏/表单关键字 |
+| `checkedIn` | boolean | 否 | 是否已签到 |
+| `startTime` / `endTime` | string | 否 | 提交时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应参数（含状态角标）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `counts.pending` / `counts.approved` / `counts.returned` / `counts.rejected` | int | 各状态数量（角标用） |
+| `list` | array<object> | 报名记录列表 |
+
+**`list` 元素字段（对应 `signup_record`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 报名记录 ID |
+| `signupNo` | string | 报名单号 |
+| `signupItemId` / `signupItemName` | bigint/string | 报名项目 |
+| `eventId` | bigint | 活动 |
+| `userId` / `userNo` | bigint/string | 报名用户 |
+| `realnameMask` | string | 姓名脱敏 |
+| `status` | string | `signup_record.status` |
+| `auditorName` / `auditTime` | string | 审核人 / 时间 |
+| `auditOpinion` | string | 审核意见 |
+| `returnCount` | int | 退回重提次数 |
+| `checkedIn` | boolean | 是否已签到 |
+| `checkinTime` | string | 签到时间 |
+| `appliedTime` | string | 提交时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "counts": { "pending": 12, "approved": 128, "returned": 6, "rejected": 9 },
+    "list": [ { "id": 30001, "signupNo": "SG20260901000001", "signupItemId": 9001, "signupItemName": "COSER 自由行", "eventId": 2001, "userId": 30022, "userNo": "27435518446", "realnameMask": "李*", "status": "PENDING", "auditorName": null, "auditTime": null, "auditOpinion": null, "returnCount": 0, "checkedIn": false, "checkinTime": null, "appliedTime": "2026-09-10 15:20:00" } ],
+    "pageNum": 1, "pageSize": 20, "total": 155
+  },
+  "traceId": "e8f90a1b2c3d4e5f"
+}
+```
+
+**错误码**：`40021`
+
+#### API-SIG-06 报名记录详情
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /signup/records/{id}` |
+| 需求 | ADM-H02 / H03 |
+| 权限 | `adm:signup:view` |
+
+**响应参数**：`signup_record` 全字段（含 `formData` 表单提交值、`realnameMask`、审核信息、签到信息、`notifyStatus`）+ 报名项目定义摘要（`formSchema`）+ 材料数量。
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "id": 30001, "signupNo": "SG20260901000001", "signupItemId": 9001, "eventId": 2001, "userId": 30022, "realnameId": 9002, "realnameMask": "李*", "formData": { "coserName": "小樱", "roleName": "木之本樱", "socialLink": "https://weibo.com/xxx" }, "status": "PENDING", "auditorId": null, "auditorName": null, "auditTime": null, "auditOpinion": null, "returnCount": 0, "checkedIn": false, "checkinTime": null, "checkinAdminId": null, "checkinType": null, "notifyStatus": "NOT_SENT", "materialCount": 2, "item": { "id": 9001, "name": "COSER 自由行", "requireRealname": true, "requireMaterial": true, "formSchema": { "fields": [] } }, "appliedTime": "2026-09-10 15:20:00" },
+  "traceId": "f90a1b2c3d4e5f60"
+}
+```
+
+**错误码**：`40050`
+
+#### API-SIG-07 报名审核（通过 / 退回 / 未通过）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /signup/records/{id}/audit` |
+| 需求 | **ADM-H03** |
+| 权限 | `adm:signup:audit`（审核员/超管/运营受限） |
+| 前置条件 | 记录 `status = PENDING`；**退回 / 未通过必填 `opinion`** |
+| 业务规则 | BR-SIG-007；BR 3.4.2；BR-VAL-039、`40721`、`40722` |
+| 幂等 | 幂等（非 `PENDING` 返回 `40705`/`40722`） |
+| 副作用 | 写 `auditor_id`/`auditor_name`/`audit_time`/`audit_opinion`；`APPROVED` 时 `approved_count += 1`（达 `quota` 自动停收）；触发订阅消息推送（`notify_status`，由 C 端 `signup-notify` 任务承接）；写 `admin_operation_log` |
+
+**Path 参数**：`id`（bigint，报名记录 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `decision` | string | 是 | `APPROVED`（通过）/ `RETURNED`（退回）/ `REJECTED`（未通过） |
+| `opinion` | string | 退回/未通过必填 | 审核意见（≤500） |
+
+**请求示例**
+
+```json
+{ "decision": "RETURNED", "opinion": "请补充清晰的 cos 作品图，角色名与照片不符" }
+```
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 报名记录 ID |
+| `status` | string | 变更后状态 |
+| `auditorName` / `auditTime` | string | 审核人 / 时间 |
+| `notifyStatus` | string | 订阅消息推送状态（`NOT_SENT`/`SENT`/`FAILED`） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 30001, "status": "RETURNED", "auditorName": "审核员小王", "auditTime": "2026-09-11 10:00:00", "notifyStatus": "NOT_SENT" }, "traceId": "0a1b2c3d4e5f6071" }
+```
+
+**错误码**：`40705`（已退回等待重提）、`40721`（审核意见必填）、`40722`（当前状态不可审核）、`40050`
+
+#### API-SIG-08 资质材料列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /signup/records/{id}/materials` |
+| 需求 | ADM-H04 |
+| 权限 | `adm:signup:view` |
+| 说明 | 返回的是 **OSS 签名 URL**（有效期 ≤ 30 分钟），**禁止裸链公开**（ADM-H04） |
+
+**响应字段（`list` 元素，对应 `signup_material`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 材料 ID |
+| `materialType` | string | `ID_CARD`/`PHOTO`/`WORK_PROOF`/`PORTFOLIO`/`OTHER` |
+| `materialName` | string | 材料名称 |
+| `fileUrl` | string | 签名后的可访问 URL |
+| `fileName` | string | 原始文件名 |
+| `fileSize` | bigint | 文件大小（字节） |
+| `fileType` | string | `IMAGE`/`PDF`/`DOC`/`OTHER` |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 40001, "materialType": "PHOTO", "materialName": "cos 作品 1", "fileUrl": "https://oss.../material/1.jpg?sign=xxx&expires=1800", "fileName": "cos1.jpg", "fileSize": 204800, "fileType": "IMAGE" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "1b2c3d4e5f607182"
+}
+```
+
+**错误码**：`40050`
+
+#### API-SIG-09 材料下载
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /signup/materials/{materialId}/download` |
+| 需求 | ADM-H04 |
+| 权限 | `adm:signup:material:download` |
+| 前置条件 | 仅审核员及以上可访问 |
+| 幂等 | 幂等；**每次下载写 `admin_operation_log`（操作人/对象/IP/时间）** |
+| 说明 | 返回 `302` 重定向到 OSS 签名 URL，或返回签名 URL（`data.downloadUrl`） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `downloadUrl` | string | OSS 签名下载地址（有效期 ≤ 30 分钟） |
+| `expiresIn` | int | 有效期（秒） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "downloadUrl": "https://oss.../material/1.jpg?sign=xxx&expires=1800", "expiresIn": 1800 }, "traceId": "2c3d4e5f60718293" }
+```
+
+**错误码**：`40050`、`40021`（无下载权限）
+
+---
+
+### 5.9 `/message/**` 留言管理
+
+#### API-MSG-01 留言列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /message/list` |
+| 需求 | ADM-I01 |
+| 权限 | `adm:message:view` |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动 |
+| `userId` | bigint | 否 | 发布用户 |
+| `keyword` | string | 否 | 留言内容关键字 |
+| `status` | string | 否 | `PENDING`/`VISIBLE`/`HIDDEN`/`DELETED` |
+| `hitSensitive` | boolean | 否 | 是否命中拦截词 |
+| `reportOnly` | boolean | 否 | `true` 仅看被举报留言（按 `report_count` 倒序） |
+| `startTime` / `endTime` | string | 否 | 发布时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `message`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 留言 ID |
+| `eventId` / `eventTitle` | bigint/string | 所属活动 |
+| `userId` / `userNo` / `nickname` | bigint/string | 发布用户 |
+| `content` | string | 留言内容 |
+| `images` | array<string> | 图片 URL 数组 |
+| `hitSensitive` | boolean | 是否命中拦截词 |
+| `sensitiveWords` | string | 命中的拦截词（逗号分隔） |
+| `interceptType` | string | `NONE`/`REJECT`/`REVIEW`/`REPLACE` |
+| `status` | string | `message.status` |
+| `reportCount` | int | 举报次数 |
+| `isTop` | boolean | 是否置顶 |
+| `replyContent` | string | 官方回复内容 |
+| `publishTime` | string | 发布时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 50001, "eventId": 2001, "eventTitle": "2026 国庆漫展", "userId": 30023, "userNo": "27435518447", "nickname": "小可", "content": "这次场地好大，期待！", "images": [], "hitSensitive": false, "sensitiveWords": null, "interceptType": "NONE", "status": "PENDING", "reportCount": 0, "isTop": false, "replyContent": null, "publishTime": "2026-09-20 18:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "3d4e5f60718293a4"
+}
+```
+
+**错误码**：`40021`
+
+#### API-MSG-02 留言审核（通过 / 隐藏 / 删除）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /message/{id}/audit` |
+| 需求 | **ADM-I02** |
+| 权限 | `adm:message:audit`（审核员/超管） |
+| 前置条件 | 留言存在；**隐藏/删除必填 `opinion`** |
+| 业务规则 | BR-MSG-006（`VISIBLE`/`HIDDEN`/`DELETED`）；BR-VAL-041 |
+| 幂等 | 幂等（重复同状态操作返回 `40811`） |
+| 副作用 | 更新 `status`/`auditor_id`/`audit_time`/`audit_opinion`；`DELETED` 为**逻辑删除**（`deleted = 1`）；写 `admin_operation_log` |
+
+**Path 参数**：`id`（bigint，留言 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `action` | string | 是 | `PASS`（通过 → `VISIBLE`）/ `HIDE`（隐藏 → `HIDDEN`）/ `DELETE`（删除 → `DELETED`） |
+| `opinion` | string | 隐藏/删除必填 | 审核意见 |
+
+**请求示例**
+
+```json
+{ "action": "HIDE", "opinion": "疑似含交易引流内容，先隐藏待核" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "id": 50001, "status": "HIDDEN" }, "traceId": "4e5f60718293a4b5" }
+```
+
+**错误码**：`40811`（已终态不可重复操作）、`40812`（审核意见必填）、`40050`
+
+#### API-MSG-03 留言批量审核
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /message/batch-audit` |
+| 需求 | ADM-I02 |
+| 权限 | `adm:message:audit` |
+| 前置条件 | 单次 ≤ 100 条 |
+| 幂等 | 幂等（逐条幂等） |
+| 说明 | **逐条返回结果，部分失败不影响成功项**（同 ADM-D06 批量口径） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `ids` | array<bigint> | 是 | 留言 ID 列表（≤100） |
+| `action` | string | 是 | `PASS` / `HIDE` / `DELETE` |
+| `opinion` | string | 隐藏/删除必填 | 统一审核意见 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `successCount` | int | 成功条数 |
+| `failCount` | int | 失败条数 |
+| `failList` | array<object> | `[{id, code, message}]` |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "successCount": 3, "failCount": 1, "failList": [ { "id": 50005, "code": 40050, "message": "数据不存在或已被删除" } ] }, "traceId": "5f60718293a4b5c6" }
+```
+
+**错误码**：`41023`（部分失败时仍返回 0 码，明细在 `failList`）、`40812`
+
+---
+
+### 5.10 `/user/**` 用户与实名管理
+
+#### API-USER-01 C 端用户列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /user/list` |
+| 需求 | ADM-J01 |
+| 权限 | `adm:user:view` |
+| 说明 | 昵称模糊查询；**手机号、实名一律脱敏**（`phone_mask` / `real_name_mask`） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `keyword` | string | 否 | 昵称模糊 / 用户展示号精确 |
+| `phone` | string | 否 | 手机号（精确，服务端 HMAC 后按 `phone_hash` 检索） |
+| `status` | string | 否 | `NORMAL` / `BANNED` / `CANCELLED` |
+| `realnameVerified` | boolean | 否 | 是否已实名 |
+| `startTime` / `endTime` | string | 否 | 注册时间范围 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应字段（`list` 元素，对应 `user`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 用户 ID |
+| `userNo` | string | 用户展示 ID（`27435518445`） |
+| `nickname` | string | 昵称 |
+| `avatarUrl` | string | 头像 |
+| `phoneMask` | string | 手机号（脱敏） |
+| `status` | string | `user.status` |
+| `banReason` | string | 封禁原因 |
+| `banUntil` | string | 封禁到期时间（`null` = 永久） |
+| `realnameVerified` | boolean | 是否已实名 |
+| `orderCount` / `ticketCount` / `signupCount` | int | 订单 / 票券 / 报名数（聚合） |
+| `registerTime` | string | 注册时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 30021, "userNo": "27435518445", "nickname": "阿宅", "avatarUrl": "https://wx.../a.png", "phoneMask": "138****8888", "status": "NORMAL", "banReason": null, "banUntil": null, "realnameVerified": true, "orderCount": 3, "ticketCount": 4, "signupCount": 1, "registerTime": "2026-08-01 12:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "60718293a4b5c6d7"
+}
+```
+
+**错误码**：`40021`
+
+#### API-USER-07 用户实名列表（脱敏）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /user/{id}/realnames` |
+| 需求 | ADM-J01 / J03 |
+| 权限 | `adm:user:realname:view`（超管 / 财务） |
+| 说明 | 默认**脱敏**返回；运营、审核员、核销员、只读观察者**永久不可见**（BR-RN-011）。明文查看走 API-USER-03 |
+
+**Path 参数**：`id`（bigint，用户 ID）
+
+**响应字段（`list` 元素，对应 `realname`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 实名 ID |
+| `realNameMask` | string | 姓名脱敏（`张*`） |
+| `idType` | string | 证件类型 |
+| `idCardMask` | string | 证件号脱敏（`110***********1234`） |
+| `verifyStatus` | string | `UNVERIFIED`/`VERIFIED`/`FAILED` |
+| `isDefault` | boolean | 是否默认 |
+| `lastUsedAt` | string | 最近使用时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 9001, "realNameMask": "张*", "idType": "ID_CARD", "idCardMask": "110***********1234", "verifyStatus": "VERIFIED", "isDefault": true, "lastUsedAt": "2026-09-28 09:13:20" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "718293a4b5c6d7e8"
+}
+```
+
+**错误码**：`40021`、`40050`
+
+#### API-USER-03 实名明文查看（★ 二次授权 + 审计）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /user/{id}/realname/reveal` |
+| 需求 | **ADM-J03** |
+| 权限 | **`adm:user:realname:reveal`（仅超级管理员 / 财务）** |
+| 前置条件 | ①当前账号有该权限；②**二次授权**：`password` 为当前管理员登录密码，BCrypt 校验通过；③实名记录存在 |
+| 业务规则 | **BR-RN-011**；BR-VAL-054 |
+| 幂等 | 非幂等（**单次授权仅当次有效**，不缓存、不写 JWT） |
+| 副作用 | **必写实名访问审计**（操作人、时间、IP、查看对象，ADM-J06，**不可篡改/删除**）；写 `admin_operation_log`（`action = 查看实名明文`） |
+| 安全 | 响应**不落任何缓存**；日志中不记录明文 |
+
+**Path 参数**：`id`（bigint，用户 ID）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `realnameId` | bigint | 是 | 目标实名记录 ID |
+| `password` | string | 是 | 当前管理员登录密码（二次授权） |
+| `reason` | string | 是 | 查看原因（合规留痕，如「客服核实退票人身份」） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `realnameId` | bigint | 实名 ID |
+| `realName` | string | **明文姓名** |
+| `idType` | string | 证件类型 |
+| `idCardNo` | string | **明文证件号** |
+| `verifyStatus` | string | 校验状态 |
+| `revealExpireSeconds` | int | 本次明文可见时长（前端自动遮蔽，默认 60 秒） |
+
+**请求示例**
+
+```json
+{ "realnameId": 9001, "password": "MyPwd@2026", "reason": "客服核实退票申请人身份" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "realnameId": 9001, "realName": "张三", "idType": "ID_CARD", "idCardNo": "110101199001011234", "verifyStatus": "VERIFIED", "revealExpireSeconds": 60 }, "traceId": "8293a4b5c6d7e8f9" }
+```
+
+**错误码**：**`40121`（无权限 / 未二次授权 → 403）**、`40122`（二次授权密码错误）、`40050`
+
+---
+
+### 5.11 `/report/**` 报表与对账
+
+> 口径统一见 `BUSINESS-RULES.md` 6.5/6.6 与本文档**附录 C**；统一按 `Asia/Shanghai` 自然日归集。
+> 报表查询走**只读事务**（`@Transactional(readOnly = true)`），避免拖慢交易库。
+
+#### API-RPT-01 销售日报
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /report/sales` |
+| 需求 | **ADM-M01** |
+| 权限 | `adm:report:sales` |
+| 业务规则 | BR 6.6（销售额/订单量/退款额/净收入口径） |
+| 说明 | 支持按日区间；可按活动/票种下钻；日报由 `report-precompute`（每日 04:00）预计算，实时数据走实时查询，两者口径**必须一致** |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `startDate` / `endDate` | string | 是 | 统计日期区间 `yyyy-MM-dd`（按**支付成功日**归集） |
+| `eventId` | bigint | 否 | 活动 |
+| `ticketTypeId` | bigint | 否 | 票种（下钻） |
+| `granularity` | string | 否 | `DAY`（默认）/ `MONTH` |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `summary.salesAmount` | bigint | 销售额 GMV（分，支付成功口径） |
+| `summary.orderCount` | int | 支付订单量 |
+| `summary.placeOrderCount` | int | 下单量（含未支付） |
+| `summary.payRate` | decimal | 支付转化率（下单量 0 → `null`） |
+| `summary.refundAmount` | bigint | 退款额（分，按退款成功日归集） |
+| `summary.netIncome` | bigint | 净收入（分） |
+| `summary.ticketCount` | int | 票种销量 |
+| `list` | array<object> | 明细行：`[{date, salesAmount, orderCount, refundAmount, netIncome}]` |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "summary": { "salesAmount": 12800000, "orderCount": 500, "placeOrderCount": 560, "payRate": 0.8929, "refundAmount": 128000, "netIncome": 12672000, "ticketCount": 520 },
+    "list": [ { "date": "2026-10-01", "salesAmount": 12800000, "orderCount": 500, "refundAmount": 128000, "netIncome": 12672000 } ]
+  },
+  "traceId": "93a4b5c6d7e8f90a"
+}
+```
+
+**错误码**：`40002`（日期格式/区间非法）、`40021`
+
+#### API-RPT-02 核销报表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /report/verify` |
+| 需求 | **ADM-M04** |
+| 权限 | `adm:report:verify` |
+| 业务规则 | BR 6.5（核销率 / 入场人次口径） |
+| 说明 | **撤销的核销不计入**（`revoke_time IS NULL`）；**已撤销核销**（`is_revoked = 1`）可单独导出（`verify_record` 仅含成功核销，无失败记录；核销失败见 `admin_operation_log`）。**核销失败次数**（票券不存在 / 已核销 / 已作废 / 场次不匹配等）**不代表入场事实**，故不落 `verify_record`；如需统计，从 `admin_operation_log` 聚合（`module = 核销管理` 且 `result = FAIL`，按 `error_msg` 分类） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动 |
+| `sessionId` | bigint | 否 | 场次 |
+| `startTime` / `endTime` | string | 否 | 核销时间范围 |
+| `groupBy` | string | 否 | `SESSION`（默认）/ `VERIFIER`（核销人工作量）/ `HOUR`（时段） |
+| `abnormalOnly` | boolean | 否 | 仅已撤销核销明细（`is_revoked = 1`） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `summary.verifyCount` | int | 核销票券数（不含撤销） |
+| `summary.entryCount` | int | 入场人次（VIP 多次核销，人次 > 票券数） |
+| `summary.verifyRate` | decimal | 核销率 = 已核销 / (已出票 − 已作废（`VOIDED`）票券) |
+| `summary.abnormalCount` | int | 已撤销核销数（`is_revoked = 1`） |
+| `list` | array<object> | 分组明细：`[{groupKey, groupName, verifyCount, entryCount, abnormalCount}]` |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "summary": { "verifyCount": 4820, "entryCount": 4895, "verifyRate": 0.5793, "abnormalCount": 12 }, "list": [ { "groupKey": "3001", "groupName": "10月1日", "verifyCount": 2600, "entryCount": 2640, "abnormalCount": 5 } ] },
+  "traceId": "a4b5c6d7e8f90a1b"
+}
+```
+
+**错误码**：`40021`
+
+#### API-RPT-03 微信支付对账结果
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /report/reconcile` |
+| 需求 | **ADM-M05** |
+| 权限 | `adm:report:reconcile` |
+| 业务规则 | BR-PAY-010（支付流水）、BR 7.2（对账日终核对差异单） |
+| 说明 | 对账结果**只读留档**；按日幂等（同日重复对账覆盖结果） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reconcileDate` | string | 是 | 对账日期 `yyyy-MM-dd` |
+| `diffOnly` | boolean | 否 | `true` 仅返回差异单 |
+| `pageNum` / `pageSize` | int | 否 | 分页 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `summary.platformAmount` | bigint | 平台支付流水金额合计（分） |
+| `summary.wxAmount` | bigint | 微信对账单金额合计（分） |
+| `summary.platformCount` / `summary.wxCount` | int | 笔数 |
+| `summary.diffCount` | int | 差异单数量 |
+| `diffList` | array<object> | 差异明细：`[{outTradeNo, transactionId, platformAmount, wxAmount, diffType, status}]`；`diffType ∈ {PLATFORM_ONLY（平台有微信无）, WX_ONLY（微信有平台无）, AMOUNT_MISMATCH（金额不符）, STATE_MISMATCH（状态不符）}` |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "summary": { "platformAmount": 12800000, "wxAmount": 12800000, "platformCount": 500, "wxCount": 500, "diffCount": 1 }, "diffList": [ { "outTradeNo": "MZ20260928000099", "transactionId": "4200002000202609281234000000", "platformAmount": 12800, "wxAmount": 12800, "diffType": "STATE_MISMATCH", "status": "平台 PAID / 微信 REFUND" } ], "pageNum": 1, "pageSize": 20, "total": 1 },
+  "traceId": "b5c6d7e8f90a1b2c"
+}
+```
+
+**错误码**：`40002`、`40021`
+
+#### API-RPT-04 手动触发对账 / 上传对账单
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /report/reconcile/trigger` |
+| 需求 | ADM-M05 |
+| 权限 | `adm:report:reconcile` |
+| 前置条件 | 对账日期已过（通常为 T-1） |
+| 幂等 | **按对账日期幂等**（同日重复触发覆盖结果） |
+| 副作用 | 拉取/解析微信对账单，与 `payment_record` 比对，输出差异单并留档；写 `admin_operation_log` |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reconcileDate` | string | 是 | 对账日期 `yyyy-MM-dd` |
+| `billFileUrl` | string | 否 | 手动上传的对账单文件 URL（不传则服务端自动下载） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "reconcileDate": "2026-09-27", "diffCount": 0, "status": "DONE" }, "traceId": "c6d7e8f90a1b2c3d" }
+```
+
+**错误码**：`40071`（对账文件解析失败）、`40002`
+
+#### API-RPT-05 通用报表导出（异步 + 水印 + 限流）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /report/export` |
+| 需求 | **ADM-M06** |
+| 权限 | `adm:report:export`（**只读观察者无此权限 → 403 `40022`**） |
+| 前置条件 | 同账号**并发导出 ≤ 1**；导出类型受权限约束 |
+| 幂等 | 幂等（相同参数 5 分钟内返回同一 `taskId`） |
+| 副作用 | 生成异步导出任务；文件带**操作人水印**（账号 + 导出时间）；写 `admin_operation_log`（筛选条件 + 行数） |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `exportType` | string | 是 | `ORDER`（订单）/ `SIGNUP`（报名）/ `VERIFY`（核销）/ `SALES`（销售日报）/ `SESSION`（场次）/ `REFUND`（退款）/ `USER`（用户，不含实名明文）/ `REDEEM_CODE`（兑换码） |
+| `params` | object | 否 | 对应列表接口的筛选参数（与各列表 Query 一致） |
+| `fileName` | string | 否 | 自定义文件名（默认按类型 + 时间生成） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `taskId` | string | 导出任务 ID |
+| `taskStatus` | string | `QUEUED` / `RUNNING` / `SUCCESS` / `FAILED` |
+| `estimatedRows` | int | 预估行数（`null` = 未知） |
+| `async` | boolean | 是否异步（超过 `report.async_export_threshold` 为 `true`） |
+
+**请求示例**
+
+```json
+{ "exportType": "ORDER", "params": { "eventId": 2001, "status": "PAID", "startTime": "2026-10-01 00:00:00", "endTime": "2026-10-07 23:59:59" }, "fileName": "国庆订单明细" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "taskId": "EXP20260928140001", "taskStatus": "QUEUED", "estimatedRows": 12800, "async": true }, "traceId": "d7e8f90a1b2c3d4e" }
+```
+
+**错误码**：`40022`（只读账号禁导出 → 403）、`40040`（并发导出超限）、`40002`
+
+#### API-RPT-06 查询导出任务状态与下载地址
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /report/export-tasks/{taskId}` |
+| 需求 | ADM-M06 |
+| 权限 | `adm:report:export` |
+| 前置条件 | 任务属于当前账号（或超管） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `taskId` | string | 任务 ID |
+| `taskStatus` | string | `QUEUED`/`RUNNING`/`SUCCESS`/`FAILED` |
+| `exportType` | string | 导出类型 |
+| `rowCount` | int | 实际行数 |
+| `downloadUrl` | string | **OSS 签名下载地址**（成功时，有效期 ≤30 分钟） |
+| `expiresIn` | int | 有效期（秒） |
+| `failReason` | string | 失败原因 |
+| `createdAt` / `finishedAt` | string | 创建 / 完成时间 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "taskId": "EXP20260928140001", "taskStatus": "SUCCESS", "exportType": "ORDER", "rowCount": 12800, "downloadUrl": "https://oss.../export/EXP20260928140001.xlsx?sign=xxx", "expiresIn": 1800, "failReason": null, "createdAt": "2026-09-28 14:00:01", "finishedAt": "2026-09-28 14:00:35" }, "traceId": "e8f90a1b2c3d4e5f" }
+```
+
+**错误码**：`40070`（任务不存在或已过期）
+
+---
+
+### 5.12 `/cms/**` 内容与配置（P0 部分）
+
+#### API-CMS-10 协议文案列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /cms/agreements` |
+| 需求 | **ADM-L04** |
+| 权限 | `adm:cms:config:view` |
+| 说明 | 读取 `cms_config` 中 `config_group = AGREEMENT` 的配置（用户协议 / 隐私政策等），含版本号 |
+
+**Query 参数**：`configKey`（可选，精确查询单个）、`status`
+
+**响应字段（`list` 元素，对应 `cms_config`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` | bigint | 配置 ID |
+| `configKey` | string | 配置键（如 `agreement.user`） |
+| `configName` | string | 配置中文名 |
+| `configGroup` | string | 固定 `AGREEMENT` |
+| `content` | string | 富文本 HTML |
+| `contentType` | string | `RICH_TEXT` |
+| `versionNo` | string | 版本号（协议类必填） |
+| `effectiveTime` | string | 生效时间 |
+| `status` | string | `ENABLED` / `DISABLED` |
+| `updatedAt` | string | 更新时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "id": 7001, "configKey": "agreement.user", "configName": "用户协议", "configGroup": "AGREEMENT", "content": "<p>用户协议正文...</p>", "contentType": "RICH_TEXT", "versionNo": "v1.2", "effectiveTime": "2026-09-01 00:00:00", "status": "ENABLED", "updatedAt": "2026-09-01 09:00:00" } ], "total": 1, "pageNum": 1, "pageSize": 20 },
+  "traceId": "f90a1b2c3d4e5f60"
+}
+```
+
+**错误码**：`40021`
+
+#### API-CMS-11 协议文案保存与版本管理
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `PUT /cms/agreements/{configKey}` |
+| 需求 | **ADM-L04** |
+| 权限 | `adm:cms:agreement:edit` |
+| 前置条件 | `configKey` 已存在（协议类配置由系统初始化）；`versionNo` 与 `effectiveTime` 必填 |
+| 幂等 | 幂等（全量覆盖）；**协议更新后记录新版本号与生效时间**，C 端可查看当前版本 |
+| 副作用 | 更新 `cms_config`；刷新 Redis 配置缓存；写 `admin_operation_log`（含前后值） |
+
+**Path 参数**：`configKey`（string，如 `agreement.user`）
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `content` | string | 是 | 富文本 HTML |
+| `versionNo` | string | 是 | 版本号（如 `v1.3`） |
+| `effectiveTime` | string | 是 | 生效时间 |
+| `status` | string | 否 | `ENABLED` / `DISABLED`，默认 `ENABLED` |
+
+**请求示例**
+
+```json
+{ "content": "<p>用户协议正文（新版本）...</p>", "versionNo": "v1.3", "effectiveTime": "2026-10-01 00:00:00", "status": "ENABLED" }
+```
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "configKey": "agreement.user", "versionNo": "v1.3", "effectiveTime": "2026-10-01 00:00:00" }, "traceId": "0a1b2c3d4e5f6071" }
+```
+
+**错误码**：`40050`（配置键不存在）、`40002`
+
+---
+
+### 5.13 `/dashboard/**` 数据看板
+
+> 口径与报表**必须一致**（ADM-B01 验收要点）；空数据展示空态，不显示 0 值假数据。
+
+#### API-DASH-01 实时销售概览
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /dashboard/overview` |
+| 需求 | **ADM-B01** |
+| 权限 | `adm:dashboard:view` |
+| 业务规则 | BR 6.5 / 6.6（核销率、销售额、支付订单量、报名数口径） |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动 |
+| `sessionId` | bigint | 否 | 场次 |
+| `startTime` / `endTime` | string | 否 | 时间范围 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `salesAmount` | bigint | 销售额（分） |
+| `orderCount` | int | 订单量（支付口径） |
+| `paidOrderCount` | int | 支付订单量 |
+| `ticketCount` | int | 票种销量 |
+| `verifyRate` | decimal | 核销率 = 已核销 / (已出票 − 已作废（`VOIDED`）票券)（BR 6.5 推荐口径） |
+| `signupCount` | int | 报名数 |
+| `verifyCount` | int | 核销票券数 |
+| `checkedInCount` | int | 已签到人数 |
+| `updatedAt` | string | 数据刷新时间 |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "salesAmount": 12800000, "orderCount": 500, "paidOrderCount": 500, "ticketCount": 520, "verifyRate": 0.5793, "signupCount": 155, "verifyCount": 4820, "checkedInCount": 96, "updatedAt": "2026-10-01 12:00:00" },
+  "traceId": "1b2c3d4e5f607182"
+}
+```
+
+**错误码**：`40021`
+
+#### API-DASH-02 销售趋势
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /dashboard/sales-trend` |
+| 需求 | **ADM-B02** |
+| 权限 | `adm:dashboard:view` |
+| 说明 | 支持时/日/自定义粒度；空数据显示空态 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动 |
+| `startTime` / `endTime` | string | 是 | 时间区间 |
+| `granularity` | string | 否 | `HOUR`（默认）/ `DAY` |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `list` | array<object> | `[{time, salesAmount, orderCount}]`（`salesAmount` 单位：分） |
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": { "list": [ { "time": "2026-10-01 09:00", "salesAmount": 1280000, "orderCount": 50 }, { "time": "2026-10-01 10:00", "salesAmount": 2560000, "orderCount": 100 } ] },
+  "traceId": "2c3d4e5f60718293"
+}
+```
+
+**错误码**：`40002`、`40021`
+
+---
+
+### 5.14 `/common/**` 支撑接口
+
+#### API-COM-01 通用文件上传
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /common/upload` |
+| 需求 | ADM-C03 / L01 / H04（支撑接口） |
+| 权限 | 已登录（各类业务上传复用） |
+| 前置条件 | 大小 ≤ `upload.max_size_mb`（默认 10MB）；格式白名单（`jpg/jpeg/png/pdf`，富文本图片额外支持 `gif/webp`） |
+| 幂等 | 非幂等（每次返回新 URL） |
+| 说明 | 文件走 OSS/MinIO，库内只存相对 key 或 URL；返回可直接回填到活动封面/富文本/Banner/材料字段 |
+
+**请求（`multipart/form-data`）**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `file` | file | 是 | 上传文件 |
+| `bizType` | string | 否 | 业务类型（如 `EVENT_COVER`/`RICH_TEXT`/`BANNER`/`SIGNUP_MATERIAL`），用于分目录 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `url` | string | 可访问 URL（图片可直接展示） |
+| `objectKey` | string | OSS object key |
+| `fileName` | string | 原始文件名 |
+| `fileSize` | bigint | 文件大小（字节） |
+| `fileType` | string | `IMAGE`/`PDF`/`DOC`/`OTHER` |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "url": "https://oss.../event/cover/xxx.jpg", "objectKey": "event/cover/xxx.jpg", "fileName": "cover.jpg", "fileSize": 204800, "fileType": "IMAGE" }, "traceId": "3d4e5f60718293a4" }
+```
+
+**错误码**：`40030`（上传失败）、`40031`（大小超限）、`40032`（格式不支持）
+
+---
+
+## 6. P1 / P2 接口清单（仅列清单，不展开字段）
+
+> 字段/请求响应体设计沿用第 5 章同类接口的结构风格；错误码引用第 3 章。P1/P2 接口的**权限标识已在第 4 章标注**，实现时按表落库 `admin_menu`。
+
+### 6.1 P1 接口
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 优先级 | 主要错误码 |
+|---|---|---|---|---|---|---|
+| API-AUTH-06 | GET | `/auth/login-logs` | 本人登录记录 | ADM-A06 | P1 | 40001 |
+| API-SYS-19 | GET | `/system/login-logs` | 登录日志列表（成功/失败、IP、UA、失败原因、异常标记） | ADM-A06 | P1 | 40021 |
+| API-SYS-20 | GET | `/system/dicts` | 字典类型列表 | ADM-A07 | P1 | 40021 |
+| API-SYS-21 | GET | `/system/dicts/{dictCode}/items` | 字典项列表 | ADM-A07 | P1 | 40021 |
+| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/{id}/items` | 字典类型/项 CRUD（内置不可删） | ADM-A07 | P1 | 40068、40069 |
+| API-EVT-12 | POST | `/event/{id}/submit-review` | 提交活动内部审核 | ADM-C07 | P1 | 41024、41011 |
+| API-EVT-13 | POST | `/event/{id}/review` | 活动审核（通过→上架 / 驳回→草稿） | ADM-C07 | P1 | 41025、41020 |
+| API-TT-09 | PUT | `/ticket-type/{id}/sort` | 票种排序调整 | ADM-D06 | P1 | 40050 |
+| API-TT-10 | POST | `/ticket-type/batch` | 批量开售/停售/改价/排序（逐条返回明细） | ADM-D06 | P1 | 41023 |
+| API-ORD-04 | POST | `/order/export` | 订单明细导出（异步 + 水印） | ADM-E05 | P1 | 40022、40040 |
+| API-ORD-05 | GET | `/order/reconcile` | 订单与支付流水比对差异单 | ADM-E06 | P1 | 40021 |
+| API-VER-05 | GET | `/verify/workbench` | 核销员工作台（今日核销数/场次进度） | ADM-G / 移动端 | P1 | 40021 |
+| API-SIG-10 | POST | `/signup/records/batch-audit` | 批量审核（统一意见，逐条返回） | ADM-H05 | P1 | 41023、40721 |
+| API-SIG-11 | POST | `/signup/records/export` | 报名记录导出（异步 + 水印） | ADM-H06 | P1 | 40022、40040 |
+| API-SIG-12 | GET | `/signup/checkins` | 现场签到记录列表 | ADM-H07 | P1 | 40021 |
+| API-SIG-13 | POST | `/signup/records/{id}/checkin` | 手工补签（必填原因，留痕） | ADM-H07 | P1 | 40724、40701、40723 |
+| API-MSG-04 | GET | `/message/sensitive-words` | 敏感词列表 | ADM-I03 | P1 | 40021 |
+| API-MSG-05 | POST | `/message/sensitive-words` | 新增/批量导入敏感词（立即刷新缓存） | ADM-I03 | P1 | 40813 |
+| API-MSG-06 | PUT | `/message/sensitive-words/{id}/status` | 启用/停用敏感词 | ADM-I03 | P1 | 40050 |
+| API-MSG-07 | GET | `/message/reports` | 举报列表（按举报量排序） | ADM-I04 | P1 | 40021 |
+| API-MSG-08 | POST | `/message/reports/{id}/handle` | 举报处置（忽略/隐藏留言/封禁用户） | ADM-I04 | P1 | 40815 |
+| API-USER-02 | GET | `/user/{id}` | 用户详情概览（订单/票券/报名统计） | ADM-J02 | P1 | 40050 |
+| API-USER-04 | POST | `/user/{id}/ban` | 封禁/解封（必填原因，留痕） | ADM-J04 | P1 | 40050 |
+| API-USER-06 | GET | `/user/realname-audit` | 实名访问审计报表（不可篡改） | ADM-J06 | P1 | 40021 |
+| API-MKT-01 | GET | `/marketing/coupons` | 优惠券模板列表 | ADM-K01 | P1 | 40021 |
+| API-MKT-02 | POST | `/marketing/coupons` | 新增/编辑优惠券模板 | ADM-K01 | P1 | 40002 |
+| API-MKT-03 | PUT | `/marketing/coupons/{id}/status` | 启用/停用模板 | ADM-K01 | P1 | 40050 |
+| API-MKT-04 | POST | `/marketing/coupons/grant` | 定向/批量发放（幂等） | ADM-K02 | P1 | 40002 |
+| API-MKT-05 | GET | `/marketing/coupons/grants` | 发放记录 | ADM-K02 | P1 | 40021 |
+| API-MKT-06 | GET | `/marketing/redeem-codes` | 兑换码批次列表 | ADM-K03/K04 | P1 | 40021 |
+| API-MKT-07 | POST | `/marketing/redeem-codes/generate` | 批量生成兑换码（码值唯一不可猜） | ADM-K03 | P1 | 40002 |
+| API-MKT-08 | POST | `/marketing/redeem-codes/export` | 兑换码导出（水印） | ADM-K03 | P1 | 40022、40040 |
+| API-MKT-09 | PUT | `/marketing/redeem-codes/{id}/invalid` | 作废未使用兑换码 | ADM-K04 | P1 | 40050 |
+| API-RPT-07 | GET | `/report/sessions` | 场次报表（售票/入场/核销率/上座率） | ADM-M02 | P1 | 40021 |
+| API-RPT-08 | GET | `/report/refunds` | 退款报表（笔数/金额/原因/时效） | ADM-M03 | P1 | 40021 |
+| API-CMS-01 | GET | `/cms/banners` | Banner 列表 | ADM-C06/L01 | P1 | 40021 |
+| API-CMS-02 | POST | `/cms/banners` | 新增 Banner | ADM-C06/L01 | P1 | 40002 |
+| API-CMS-03 | PUT | `/cms/banners/{id}` | 编辑 Banner | ADM-C06/L01 | P1 | 40050 |
+| API-CMS-04 | DELETE | `/cms/banners/{id}` | 删除 Banner | ADM-C06/L01 | P1 | 40050 |
+| API-CMS-05 | PUT | `/cms/banners/{id}/status` | Banner 上/下线 | ADM-C06/L01 | P1 | 40050 |
+| API-CMS-06 | GET | `/cms/notices` | 公告列表 | ADM-L02 | P1 | 40021 |
+| API-CMS-07 | POST | `/cms/notices` | 新增/编辑公告（生效时段、置顶） | ADM-L02 | P1 | 40002 |
+| API-CMS-08 | GET | `/cms/configs` | 配置列表（按分组） | ADM-L03 | P1 | 40021 |
+| API-CMS-09 | PUT | `/cms/configs/{configKey}` | 保存配置（客服等） | ADM-L03 | P1 | 40050 |
+| API-DASH-03 | GET | `/dashboard/top-ticket-types` | TOP 票种排行 | ADM-B03 | P1 | 40021 |
+| API-DASH-04 | GET | `/dashboard/session-distribution` | 票种销量与场次分布 | ADM-B04 | P1 | 40021 |
+| API-DASH-05 | GET | `/dashboard/signup-verify` | 报名与核销统计 | ADM-B05 | P1 | 40021 |
+| API-DASH-06 | GET | `/dashboard/patrol` | 移动端巡场看板（今日销售额/核销率/入场趋势/待办数） | ADM-B06 | P1 | 40021 |
+| API-COM-02 | GET | `/common/messages` | 站内消息 / 待办角标 | ADM 顶部栏 | P1 | 40021 |
+| API-COM-03 | GET | `/common/export-tasks` | 导出任务中心列表 | ADM-M06 | P1 | 40021 |
+
+### 6.2 P2 接口
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 优先级 | 说明 |
+|---|---|---|---|---|---|---|
+| API-EVT-14 | POST | `/event/{id}/copy` | 活动复制（含场次/票种配置，新活动为草稿） | ADM-C05 | P2 | 库存与开售时间**不复制或按规则重置**（待确认） |
+| API-TT-11 | GET | `/ticket-type/{id}/stats` | 单票种销售统计 | ADM-D07 | P2 | 口径与报表一致 |
+| API-ORD-06 | POST | `/order/{id}/remark` | 追加客服内部备注（追加不覆盖） | ADM-E07 | P2 | 写入 `order.admin_remark` |
+| API-MSG-09 | POST | `/message/{id}/reply` | 官方回复留言 | ADM-I05 | P2 | C 端展示官方标识 |
+| API-MSG-10 | POST | `/message/{id}/top` | 置顶/取消置顶 | ADM-I05 | P2 | 同一活动内唯一 |
+| API-USER-05 | POST | `/user/export` | 用户导出（**不含实名明文**） | ADM-J05 | P2 | 水印 + 留痕 |
+| API-CMS-12 | GET/POST | `/cms/audit-rules` | 内容审核规则（敏感词命中动作） | ADM-L06 | P2 | 与 ADM-I03 词库联动 |
+
+> **本期不实现**：ADM-K05「积分规则配置」（产品决策 #6：本期不做积分）。契约中**不含任何积分接口**，请勿在 `admin_menu` 初始化脚本中创建积分相关权限点。
+
+---
+
+## 7. 权限与角色矩阵
+
+> 角色来源 `PRD-admin.md` 3.2 与 `BUSINESS-RULES.md` 8.2：**超级管理员 / 运营 / 审核员 / 财务 / 核销员 / 只读观察者**。
+> 图例：`●` 可用（读写）　`◐` 受限（仅读 / 受限操作）　`—` 不可用（后端 403）。
+> **硬性约束**：①撤销核销仅超管与运营可用；②核销员仅可见「核销管理」菜单；③只读观察者无任何写操作与导出；④运营/审核员永久不可见实名明文；⑤**活动审核（`/event/{id}/review`）仅超级管理员可用** —— 运营可建活动、配场次票种并提交审核，但不能自行审批上架（`adm:event:review` 不授予运营，见 `BUSINESS-RULES.md` §10.1 第 29 项裁决）。
+
+### 7.1 角色 × 接口组矩阵
+
+| 接口组（前缀） | 超级管理员 | 运营 | 审核员 | 财务 | 核销员 | 只读观察者 |
+|---|:--:|:--:|:--:|:--:|:--:|:--:|
+| `/auth/**`（登录/改密/profile） | ● | ● | ● | ● | ● | ● |
+| `/system/admins`、`/system/roles`、`/system/menus` | ● | — | — | — | — | — |
+| `/system/op-logs`、`/system/login-logs` | ● | — | — | — | — | ◐ |
+| `/system/dicts` | ● | — | — | — | — | ◐ |
+| `/event/**`（活动 CRUD/上下架/场次） | ● | ● | — | — | — | ◐ |
+| `/event/{id}/review`（活动审核） | ● | **—** | — | — | — | — |
+| `/ticket-type/**`（票种 CRUD/价格） | ● | ● | — | ◐（价格只读） | — | ◐ |
+| `/ticket-type/{id}/stock-adjust`（库存调整） | ● | ● | — | — | — | — |
+| `/ticket-type/stock-logs`（库存流水） | ● | ● | — | ◐ | — | ◐ |
+| `/order/list`、`/order/{id}`（订单查询/详情） | ● | ◐ | — | ● | — | ◐ |
+| `/order/{id}/close`（关单） | ● | ● | — | — | — | — |
+| `/order/export`（订单导出） | ● | ● | — | ● | — | **—** |
+| `/refund/list`、`/refund/{id}`（退款查询） | ● | ◐ | — | ● | — | ◐ |
+| `/refund/{id}/first-review`（退款初审） | ● | ● | — | ● | — | — |
+| `/refund/{id}/final-review`（**退款复核**） | ● | **—** | — | ● | — | — |
+| `/refund/{id}/retry`、`/fail-terminate`（退款执行/终止） | ● | — | — | ● | — | — |
+| `/verify/scan`、`/verify/manual`（扫码/手工核销） | ● | — | — | — | ● | — |
+| `/verify/records`（核销记录） | ● | ◐ | — | — | ● | ◐ |
+| **`/verify/{id}/revoke`（撤销核销）** | **●** | **●** | — | — | **—** | — |
+| `/signup/items`（报名项目 CRUD） | ● | ◐ | — | — | — | ◐ |
+| `/signup/records`（报名查询） | ● | ◐ | ● | — | — | ◐ |
+| `/signup/records/{id}/audit`、`batch-audit`（报名审核） | ● | ◐ | ● | — | — | — |
+| `/signup/.../materials`、`/download`（材料查看/下载） | ● | ◐ | ● | — | — | — |
+| `/signup/records/{id}/checkin`（签到/补签） | ● | ◐ | ● | — | — | — |
+| `/signup/records/export`（报名导出） | ● | ● | ● | — | — | **—** |
+| `/message/list`（留言查询） | ● | ◐ | ● | — | — | ◐ |
+| `/message/{id}/audit`、`batch-audit`（留言审核） | ● | ◐ | ● | — | — | — |
+| `/message/sensitive-words`（敏感词库） | ● | ● | ◐ | — | — | ◐ |
+| `/message/reports/{id}/handle`（举报处置） | ● | ◐ | ● | — | — | — |
+| `/message/{id}/reply`、`/top`（回复/置顶） | ● | ● | ● | — | — | — |
+| `/user/list`（用户查询） | ● | ◐ | ◐ | ◐ | — | ◐ |
+| `/user/{id}/realnames`（**实名脱敏查看**） | ● | **—** | **—** | ● | — | **—** |
+| **`/user/{id}/realname/reveal`（实名明文查看）** | **●（需二次授权）** | **—** | **—** | **●（需二次授权）** | **—** | **—** |
+| `/user/{id}/ban`（封禁/解封） | ● | ◐ | — | — | — | — |
+| `/user/export`（用户导出） | ● | ● | — | ● | — | **—** |
+| `/user/realname-audit`（实名访问审计） | ● | — | — | ● | — | ◐ |
+| `/marketing/**`（营销资产） | ● | ● | — | ◐ | — | ◐ |
+| `/report/sales`、`/report/verify`（销售/核销报表） | ● | ◐ | — | ● | ◐（巡场看板） | ◐ |
+| `/report/sessions`、`/report/refunds` | ● | ◐ | — | ● | — | ◐ |
+| `/report/reconcile`（支付对账） | ● | — | — | ● | — | ◐ |
+| `/report/export`（**报表导出**） | ● | ● | — | ● | — | **—** |
+| `/cms/**`（Banner/公告/客服/协议） | ● | ● | ◐（敏感词库） | — | — | ◐ |
+| `/dashboard/overview`、`sales-trend` | ● | ● | ◐ | ◐ | ◐ | ◐ |
+| `/dashboard/patrol`（巡场看板） | ● | ● | ◐ | ◐ | ● | ◐ |
+| `/common/upload`、`messages`、`export-tasks` | ● | ● | ● | ● | ● | ◐ |
+
+### 7.2 关键权限标识清单（`adm:{模块}:{动作}`）
+
+> 共 **84 个权限标识**，全部初始化进 `admin_menu`（`menu_type = BUTTON`，`perm_code` 唯一）。
+
+| 模块 | 权限标识 |
+|---|---|
+| system | `adm:system:admin:list`、`adm:system:admin:create`、`adm:system:admin:update`、`adm:system:admin:status`、`adm:system:admin:password`、`adm:system:admin:role`、`adm:system:role:list`、`adm:system:role:create`、`adm:system:role:update`、`adm:system:role:delete`、`adm:system:role:menu`、`adm:system:menu:list`、`adm:system:menu:create`、`adm:system:menu:update`、`adm:system:menu:delete`、`adm:system:log:view`、`adm:system:dict:view`、`adm:system:dict:edit` |
+| event | `adm:event:view`、`adm:event:create`、`adm:event:update`、`adm:event:delete`、`adm:event:publish`、`adm:event:session`、`adm:event:copy`、`adm:event:review` |
+| tickettype | `adm:tickettype:view`、`adm:tickettype:create`、`adm:tickettype:update`、`adm:tickettype:status`、`adm:tickettype:stock`、`adm:tickettype:bind`、`adm:tickettype:sort`、`adm:tickettype:batch` |
+| order | `adm:order:view`、`adm:order:close`、`adm:order:export`、`adm:order:remark`、`adm:order:reconcile` |
+| refund | `adm:refund:view`、`adm:refund:first-review`、`adm:refund:final-review`、`adm:refund:execute` |
+| verify | `adm:verify:scan`、`adm:verify:view`、`adm:verify:revoke` |
+| signup | `adm:signup:view`、`adm:signup:item`、`adm:signup:audit`、`adm:signup:material:download`、`adm:signup:checkin`、`adm:signup:export` |
+| message | `adm:message:view`、`adm:message:audit`、`adm:message:sensitive`、`adm:message:report`、`adm:message:reply` |
+| user | `adm:user:view`、`adm:user:realname:view`、`adm:user:realname:reveal`、`adm:user:ban`、`adm:user:export`、`adm:user:realname:audit` |
+| marketing | `adm:marketing:coupon:view`、`adm:marketing:coupon:edit`、`adm:marketing:coupon:grant`、`adm:marketing:redeem:view`、`adm:marketing:redeem:generate`、`adm:marketing:redeem:export` |
+| report | `adm:report:sales`、`adm:report:session`、`adm:report:refund`、`adm:report:verify`、`adm:report:reconcile`、`adm:report:export` |
+| cms | `adm:cms:banner:view`、`adm:cms:banner:edit`、`adm:cms:notice:view`、`adm:cms:notice:edit`、`adm:cms:config:view`、`adm:cms:config:edit`、`adm:cms:agreement:edit` |
+| dashboard | `adm:dashboard:view`、`adm:dashboard:patrol` |
+
+> **⚠️ 编号口径**：上表与第 4 章「权限」列一一对应；同一权限标识在多个接口复用（如 `adm:event:view` 同时用于活动列表与详情）。合计去重后 **84** 个。
+
+### 7.3 预置角色的权限包（初始化建议）
+
+| 角色编码 | 角色 | 权限包（要点） |
+|---|---|---|
+| `SUPER_ADMIN` | 超级管理员 | `is_super = 1`，鉴权链直接放行全部（不查 `perms`）；拥有含 `adm:verify:revoke`、`adm:user:realname:reveal` 的全部权限 |
+| `OPERATOR` | 运营 | `adm:event:*`（**不含 `adm:event:review`** —— 活动审核仅超管可用，运营可建活动与提交审核）、`adm:tickettype:*`、`adm:order:close`、`adm:order:export`、`adm:refund:first-review`、`adm:verify:revoke`、`adm:signup:*`（受限）、`adm:message:*`、`adm:marketing:*`、`adm:cms:*`、`adm:report:sales`、`adm:report:verify`、`adm:dashboard:*`；**不含** `adm:refund:final-review`、`adm:user:realname:view/reveal`、`adm:system:*` |
+| `AUDITOR` | 审核员 | `adm:signup:view/item/audit/material:download/checkin`、`adm:message:view/audit/report`、`adm:message:sensitive`（受限）、`adm:user:view`、`adm:dashboard:view`；**不含**实名查看/明文 |
+| `FINANCE` | 财务 | `adm:order:view/export`、`adm:refund:view/first-review/final-review/execute`、`adm:report:sales/session/refund/verify/reconcile/export`、`adm:tickettype:view`、`adm:user:view/realname:view/realname:reveal`、`adm:user:realname:audit`；**不含**活动/票种写操作、`adm:verify:revoke` |
+| `VERIFIER` | 核销员 | 仅 `adm:verify:scan`、`adm:verify:view`、`adm:dashboard:patrol`；**无 `adm:verify:revoke`**；菜单级仅可见「核销管理」 |
+| `VIEWER` | 只读观察者 | 各业务模块 `*:view` 只读权限 + `adm:dashboard:view`；**无任何写权限、无任何导出权限**（`adm:*:export` 全部不授予） |
+
+### 7.4 需二次确认 / 二次授权的接口（安全强化）
+
+| 接口 | 强化措施 |
+|---|---|
+| `POST /verify/{id}/revoke` | 独立权限点 `adm:verify:revoke`（核销员无）+ 必填撤销原因 + 前端二次确认弹窗 |
+| `POST /user/{id}/realname/reveal` | **二次授权**（重新输入登录密码）+ 独立权限点 + 必填查看原因 + **实名访问审计** |
+| `POST /order/{id}/close` | 必填关单原因 + 前端二次确认（危险操作红色主按钮） |
+| `POST /ticket-type/{id}/stock-adjust` | 必填调整原因 + 强制幂等键 + 前后值流水 |
+| `POST /refund/{id}/retry`、`/fail-terminate` | 财务权限 + 必填原因（终止）+ 告警 |
+| `POST /report/export`、`/order/export`、`/signup/records/export`、`/user/export` | 并发限流 + 操作人水印 + 只读观察者禁导出 |
+
+---
+
+## 8. 附录
+
+### 附录 A 枚举值对照表（管理端涉及，唯一口径 = `DATA-MODEL.md` 第 6 章）
+
+| 枚举组 | 取值（中文名） |
+|---|---|
+| `admin_user.status` | `ENABLED` 启用 / `DISABLED` 停用 / `LOCKED` 已锁定 |
+| `admin_role.data_scope` | `ALL` 全部数据（本期唯一取值） |
+| `admin_menu.menu_type` | `DIR` 目录 / `MENU` 菜单 / `BUTTON` 按钮权限点 |
+| `common.enable_status` | `ENABLED` 启用 / `DISABLED` 停用 |
+| `admin_operation_log.result` | `SUCCESS` 成功 / `FAIL` 失败 |
+| `admin_login_log.login_type` | `LOGIN` 登录 / `LOGOUT` 登出 |
+| `admin_login_log.result` | `SUCCESS` 成功 / `FAIL` 失败 |
+| `event.status` | `DRAFT` 草稿 / `PENDING_REVIEW` 待上架 / `ON_SALE` 已上架 / `OFF_SHELF` 已下架 / `FINISHED` 已结束 |
+| `event.event_type` | `TICKET` 售票 / `SIGNUP` 报名 / `MIXED` 售票+报名 |
+| `event_session.status` | `ENABLED` 启用 / `DISABLED` 停用 |
+| `event_session.checkin_rule` | `DATE_MATCH` 按日期匹配 / `TIME_WINDOW` 按时间窗 / `ANY_TIME` 不限时段 |
+| `ticket_type.status` | `DRAFT` 草稿 / `ON_SALE` 已开售 / `OFF_SHELF` 已停售 / `SOLD_OUT` 已售罄 |
+| `ticket_type.category` | `NORMAL` 普通 / `VIP` 贵宾（**仅二值** —— 媒体 / 嘉宾等持证人走 `pass` 通道、系统不为其发票） |
+| `ticket_type.session_bind_type` | `EVENT_WIDE` 全场通用 / `SINGLE_SESSION` 单场次 |
+| `ticket_type.limit_scope` | `PER_EVENT` 按活动 / `PER_SESSION` 按场次 / `PER_TICKET_TYPE` 按票种 |
+| `stock_adjust_log.adjust_type` | `INCREASE` 增 / `DECREASE` 减 / `SET` 设置 / `LOCK` 锁定 / `UNLOCK` 释放 / `SELL` 售出 / `ROLLBACK` 回滚 |
+| `stock_adjust_log.source` | `MANUAL` 手动 / `ORDER` 下单 / `PAY` 支付 / `CANCEL` 关单释放 / `REFUND` 退款回滚 / `SYSTEM` 系统 |
+| `order.status` | `PENDING_PAY` 待支付 / `PAID` 已支付 / `CLOSED` 已关闭 / `REFUND_APPLYING` 退款处理中 / `REFUNDED` 已退款 / `COMPLETED` 已完成 |
+| `order.pay_type` | `WXPAY` 微信支付（本期唯一） |
+| `order.source` | `MINIAPP` 微信小程序（本期唯一） |
+| `payment_record.status` | `PENDING`/`SUCCESS`/`FAIL`/`CLOSED`/`PARTIAL_REFUND`/`REFUNDED` |
+| `refund_apply.status`（**七值**） | `APPLIED` 待初审 / `FIRST_APPROVED` 待复核 / `APPROVED` 复核通过 / `REFUNDING` 退款中 / `REFUNDED` 已退款 / **`FAILED` 退款失败待人工**（可重试回 `REFUNDING`，或由财务降级 `REJECTED`）/ `REJECTED` 已驳回 |
+| `refund_apply.reason_type` | `CHANGE_PLAN` 行程有变 / `BUY_MISTAKE` 买错 / `EVENT_CHANGE` 活动变更 / `DUPLICATE` 重复购买 / `OTHER` 其他 |
+| `ticket.status`（**六值**） | `UNUSED` 待使用 / `USED` 已使用 / `EXPIRED` **已失效（自然失效：场次有效期届满）** / `TRANSFERRING` 转让中 / `TRANSFERRED` 已转让 / **`VOIDED` 已作废（强制终止，原因见 `void_reason`）** |
+| `ticket.void_reason` | `REFUND` 退款导致作废 / `ADMIN_VOID` 管理端人工作废（仅当 `ticket.status = VOIDED` 时非空） |
+| `ticket.source` | `PURCHASE`/`GIFT`/`TRANSFER`/`REDEEM`/`COMPENSATE` |
+| `verify_record.verify_method` | `CAMERA` 摄像头 / `SCANNER` 扫码枪 / `MANUAL` 手工输码 |
+| `verify_record.client` | `PC` / `MOBILE` |
+| `signup_item.status` | `DRAFT` 草稿 / `NOT_STARTED` 未开始 / `SIGNING` 报名中 / `CLOSED` 已结束 / `FINISHED` 已完结 |
+| `signup_record.status` | `PENDING` 申请中 / `APPROVED` 已通过 / `RETURNED` 已退回 / `REJECTED` 未通过 |
+| `signup_record.checkin_type` | `SELF` 自助 / `ADMIN` 手工补签 |
+| `signup_record.notify_status` | `NOT_SENT` / `SENT` / `FAILED` |
+| `signup_material.material_type` | `ID_CARD`/`PHOTO`/`WORK_PROOF`/`PORTFOLIO`/`OTHER` |
+| `signup_material.file_type` | `IMAGE`/`PDF`/`DOC`/`OTHER` |
+| `message.status` | `PENDING` 待审核 / `VISIBLE` 已展示 / `HIDDEN` 已隐藏 / `DELETED` 已删除 |
+| `message.intercept_type` | `NONE` / `REJECT` / `REVIEW` / `REPLACE` |
+| `message_report.status` | `PENDING` 待处理 / `ACCEPTED` 已处置 / `IGNORED` 已忽略 |
+| `message_report.reason_type` | `TRADE` 交易内容 / `AD` 广告 / `ABUSE` 辱骂 / `PORN` 色情 / `FRAUD` 诈骗 / `OTHER` |
+| `user.status` | `NORMAL` 正常 / `BANNED` 已封禁 / `CANCELLED` 已注销 |
+| `pass.type` | `COSER_FREE` COSER 自由行 / `OFFICIAL_PHOTOGRAPHER` 官方摄影师 / `STAFF` 工作人员与志愿者（不区分）/ `EXHIBITOR` 摊位摊主与参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体（七类**一律免门票**；其中五类由主办方直接发放，`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 走审核） |
+| `pass.status`（**独立三值**） | `UNUSED` 待使用 / `EXPIRED` 已失效 / **`VOIDED` 已作废**（通行证**不可转让**，故不含 `TRANSFERRING`/`TRANSFERRED`；**核验不改状态**，故不含 `USED`） |
+| `pass_apply.audit_status` | `PENDING`/`APPROVED`/`RETURNED`/`REJECTED` |
+| `transfer_record.status` | `PENDING` 待领取 / `CLAIMED` 已领取 / `CANCELLED` 已取消 / `EXPIRED` 已过期 |
+| `banner.position` | `HOME_TOP`/`EVENT_DETAIL`/`SIGNUP_TOP` |
+| `banner.jump_type` | `EVENT`/`URL`/`PAGE`/`NONE` |
+| `banner.status` | `ONLINE` / `OFFLINE` |
+| `cms_config.group` | `AGREEMENT`/`CUSTOMER_SERVICE`/`PAGE`/`ANNOUNCEMENT`/`PAY` |
+| `cms_config.content_type` | `TEXT`/`RICH_TEXT`/`JSON` |
+| `cms_config.status` | `ENABLED`/`DISABLED` |
+| `refund_apply` / `ticket` 枚举裁决口径 | `refund_apply.status` 为**七值**（含 `FAILED` 退款失败待人工，独立状态）；`ticket.status` 为**六值**（含 `VOIDED` 已作废），`EXPIRED` 仅表示**自然失效**、`VOIDED` 表示**强制终止**（原因见 `void_reason`），二者为不同筛选值 |
+
+### 附录 B 扫码核销调用流程与失败原因码清单
+
+#### B.1 调用流程
+
+```mermaid
+sequenceDiagram
+    participant U as 核销员（PC/移动端）
+    participant F as 前端核销页
+    participant A as manzhan-api-admin
+    participant R as Redis（biz:lock）
+    participant DB as MySQL
+
+    U->>F: 打开核销页，选择当前场次
+    U->>F: 扫码（摄像头/扫码枪）或手工输码
+    F->>A: POST /verify/scan {code, sessionId, verifyMethod, client}
+    A->>A: 解析码 + HMAC 签名校验
+    alt 签名无效
+        A-->>F: 40510「票券码无效」
+    else 签名有效
+        A->>DB: 查 ticket（按 ticket_no / qr_token）
+        alt 不存在
+            A-->>F: 40511「票券不存在」
+        else 存在
+            A->>R: tryLock biz:lock:ticket:verify:{ticketId}（等待≤2s）
+            alt 获取锁失败
+                A-->>F: 40517「该票券正在核销中」
+            else 获取锁成功
+                A->>A: 校验清单（状态/退款/转让/场次/有效期/入场时间）
+                alt 校验失败
+                    A->>DB: 写 admin_operation_log(result=FAIL, error_msg)（核销失败不落 verify_record）
+                    A-->>F: 405xx（见 B.2）
+                else 校验通过
+                    A->>DB: 事务：ticket.used_count+1 / used_at / 达上限置 USED ; insert verify_record(entry_seq)
+                    A-->>F: code=0 {success:true, used_count, entry_limit, remainingEntries}
+                    F->>U: 大字绿底「核销成功」+ 音效
+                end
+            end
+        end
+    end
+    Note over A,DB: 撤销核销：POST /verify/{id}/revoke（仅超管/运营）
+```
+
+#### B.2 核销失败原因码清单（核销失败由 `admin_operation_log` 留痕，不落 `verify_record`）
+
+| 顺序 | 校验项 | 失败原因码 | 文案 |
+|---|---|---|---|
+| 1 | 码可解析 + 签名校验 | `40510` | 票券码无效，请确认后重试 |
+| 2 | 票券存在 | `40511` | 票券不存在，请确认票券码是否正确 |
+| 3 | 票券状态有效（`UNUSED`） | `40501` | 该票券已于 {时间} 核销（`USED`） |
+| 3 | 同上 | `40502` | 该票券已失效，无法核销（`EXPIRED` 自然失效） |
+| 3 | 同上 | `40503` | 该票券正在转让中，暂不可核销（`TRANSFERRING`） |
+| 3 | 同上 | `40504` | 该票券已退款作废，无法核销（`VOIDED` + `void_reason = REFUND`） |
+| 3 | 同上 | `40509` | 该票券已作废，无法核销（`VOIDED` + `void_reason = ADMIN_VOID`） |
+| 3 | 同上 | `40505` | 该票券已转让，请核销受让人的新票券（`TRANSFERRED`） |
+| 4 | 未在退款流程中 | `40512` | 该票券退款处理中，暂不可核销 |
+| 6 | 场次日期匹配 | `40513` | 该票券不属于本场次，请核对日期（票券场次：{date}） |
+| 7 | 未过有效期 | `40514` | 该票券已过期（有效期至 {time}），无法核销 |
+| 8 | 未提前入场 | `40515` | 尚未到入场时间，请于 {time} 后入场 |
+| 10 | 核销员场次权限 | `40516` | 您无本场次核销权限 |
+| — | 并发锁 | `40517` | 该票券正在核销中，请稍后重试 |
+| — | 网络/弱网 | 无（前端提示） | 网络异常，核销未提交，请重试或使用手工输码 |
+
+> **离线说明**：核销**不做离线降级**（硬约束 #9）；网络异常时前端明确提示，引导重试或改用**手工输码**（仍需联网）。
+
+### 附录 C 报表与对账的数据口径
+
+| 指标 | 口径公式 | 备注 |
+|---|---|---|
+| 销售额 GMV | `Σ order.pay_amount`，`status ∈ {PAID, COMPLETED, REFUND_APPLYING, REFUNDED}`（按支付成功时间归集） | `PENDING_PAY`/`CLOSED` 不计入 |
+| 下单量 | `COUNT(order)`（含未支付） | 转化率分母 |
+| 支付订单量 | `COUNT(order WHERE status NOT IN (PENDING_PAY, CLOSED))` | — |
+| 支付转化率 | `支付订单量 / 下单量` | 分母 0 → 展示 `—` |
+| 退款额 | `Σ refund_apply.actual_amount`，`status = REFUNDED`，**按退款成功日归集** | 跨月场景以此为准（D-13） |
+| 净收入 | `销售额 − 退款额` | — |
+| 出票量 / 售出票数 | `COUNT(ticket WHERE source ∈ {PURCHASE, GIFT, TRANSFER, REDEEM})`（**不含 `source = COMPENSATE`**） | 补发票券（`source = COMPENSATE`）系原票作废后的**重建**，**非新增销售**，故**不计入「售出票数」**；报表统计出票量时须按 `ticket.source` 区分口径 |
+| 核销率（推荐口径） | `已核销票券数 / (已出票券数 − 已作废（VOIDED）票券数)` | 撤销核销不计入（`revoke_time IS NULL`）；`EXPIRED`（自然失效）保留在分母（D-12） |
+| 入场人次 | `COUNT(verify_record WHERE is_revoked = 0)`（`verify_record` 仅含成功核销，无需再按状态过滤） | VIP 多次入场时人次 > 票券数 |
+| 核销失败次数（可选指标） | 从 `admin_operation_log` 聚合（`module = 核销管理` 且 `result = FAIL`，按 `error_msg` 分类） | **核销失败次数**（票券不存在 / 已核销 / 已作废 / 场次不匹配等）**不代表入场事实**，故不落 `verify_record`；本指标衡量「现场顺畅度」，与入场人次口径分离 |
+| 上座率 | `已售 / event_session.capacity` | `capacity` 缺失显示「待配置」 |
+| 报名数 | 提交总数；审核通过率 = `APPROVED / (APPROVED+RETURNED+REJECTED)` | — |
+| 签到率 | `COUNT(checked_in=1 AND status=APPROVED) / COUNT(status=APPROVED)` | 分母 0 → `—` |
+| 对账口径 | 平台 `payment_record(SUCCESS)` 与微信对账单逐笔比对，按 `out_trade_no`/`transaction_id` 匹配 | 差异类型见 API-RPT-03 |
+| 统计时区 | 全部按 `Asia/Shanghai` 自然日/自然时归集（BR 7.6） | 跨日按**支付成功时间**归属 |
+| 实时看板 vs 日报 | 看板实时查询（含当日未闭合）；日报预计算（每日 04:00） | **两者口径必须一致**（ADM-B01） |
+
+### 附录 D 操作日志 `before_value` / `after_value` 记录规范
+
+| 项 | 规范 |
+|---|---|
+| 触发范围 | **全部写接口**（POST/PUT/DELETE）自动记录；查询接口不记录 |
+| `before_value` | 操作前**关键字段**快照 JSON（非全表字段）。字段集由各接口的「影响字段」确定 |
+| `after_value` | 操作后**关键字段**快照 JSON，结构与 `before_value` 对齐 |
+| 单据状态类 | 记录 `{"status":"..."}`，如退款复核 `{"status":"FIRST_APPROVED"}` → `{"status":"APPROVED"}` |
+| 库存类 | 记录 `{"totalStock":30000,"soldStock":5200,"availableStock":24770}` 前后值 |
+| 编辑类 | 仅记录**变更字段**的前后值；未变更字段可省略 |
+| 敏感字段 | 身份证/手机号/密码**一律脱敏或省略**（如 `"phone":"138****8888"`），**禁止明文落库** |
+| 大对象 | 富文本/JSON 大字段只记录**摘要**（如 `"detailRich":"<changed, len=2048>"`），避免日志膨胀 |
+| 空值语义 | 「新增」时 `before_value = null`；「删除」时 `after_value = null` |
+| 约束 | 日志**仅追加、不可修改、不可删除**；每月 1 日归档 6 个月前冷数据（`admin-log-archive`） |
+
+**示例（退款复核通过）**
+
+```json
+{
+  "before_value": { "status": "FIRST_APPROVED" },
+  "after_value": { "status": "APPROVED", "finalReviewerId": 1002, "finalReviewTime": "2026-09-28 14:03:21" }
+}
+```
+
+**示例（库存调整）**
+
+```json
+{
+  "before_value": { "totalStock": 30000, "lockedStock": 30, "availableStock": 24770 },
+  "after_value": { "totalStock": 30500, "lockedStock": 30, "availableStock": 25270 }
+}
+```
+
+---
+
+## 9. ADM P0 需求覆盖清单
+
+> 共 **43** 条 P0 需求，全部被第 4/5 章接口覆盖。
+
+| 需求编号 | 需求名称 | 覆盖接口 |
+|---|---|---|
+| ADM-A01 | 管理员登录 | API-AUTH-01/02/03/04 |
+| ADM-A02 | 管理员账号管理 | API-SYS-01~06、API-AUTH-05 |
+| ADM-A03 | 角色管理 | API-SYS-07~12 |
+| ADM-A04 | 菜单 / 权限管理 | API-SYS-13~16、API-AUTH-04 |
+| ADM-A05 | 操作日志 | API-SYS-17/18 |
+| ADM-B01 | 实时销售概览 | API-DASH-01 |
+| ADM-B02 | 销售趋势图 | API-DASH-02 |
+| ADM-C01 | 活动列表与 CRUD | API-EVT-01~05 |
+| ADM-C02 | 活动上下架 | API-EVT-06/07 |
+| ADM-C03 | 封面与富文本详情编辑 | API-EVT-03/04 + API-COM-01（上传） |
+| ADM-C04 | 场次 / 日期管理 | API-EVT-08~11 |
+| ADM-D01 | 票种 CRUD | API-TT-01~05 |
+| ADM-D02 | 价格与开售 / 停售时间 | API-TT-03/04/05 |
+| ADM-D03 | 库存管理与调整流水 | API-TT-06/07 |
+| ADM-D04 | 限购规则 | API-TT-03/04（`limit_*` 字段） |
+| ADM-D05 | 场次绑定 | API-TT-08 |
+| ADM-E01 | 订单列表与多条件查询 | API-ORD-01 |
+| ADM-E02 | 订单详情 | API-ORD-02 |
+| ADM-E03 | 关闭订单 | API-ORD-03 |
+| ADM-E04 | 退款审批流（初审→复核→原路退回） | API-REF-01~06 |
+| ADM-F01 | 票券列表与查询 | 见 §10 待补说明（**P0 缺口，见下**） |
+| ADM-F02 | 票券详情与状态查看 | 见 §10 待补说明（**P0 缺口**） |
+| ADM-F03 | 票券补发 | 见 §10 待补说明（**P0 缺口**） |
+| ADM-F04 | 票券作废 | 见 §10 待补说明（**P0 缺口**） |
+| ADM-G01 | 扫码核销页（PC） | API-VER-01 |
+| ADM-G02 | 移动端核销页 | API-VER-01（`client = MOBILE`） |
+| ADM-G03 | 手工输码核销 | API-VER-02 |
+| ADM-G04 | 核销记录 | API-VER-03 |
+| ADM-G05 | 撤销核销 | API-VER-04 |
+| ADM-G06 | 异常核销处理 | API-VER-01/02（错误码；失败留痕 `admin_operation_log`）+ API-VER-03（`isRevoked` 筛选）+ API-VER-04（撤销核销） |
+| ADM-H01 | 报名项目 CRUD | API-SIG-01~04 |
+| ADM-H02 | 报名记录列表与筛选 | API-SIG-05/06 |
+| ADM-H03 | 报名审核 | API-SIG-07 |
+| ADM-H04 | 资质材料查看与下载 | API-SIG-08/09 |
+| ADM-I01 | 留言列表 | API-MSG-01 |
+| ADM-I02 | 留言审核 | API-MSG-02/03 |
+| ADM-J01 | C 端用户列表 | API-USER-01 |
+| ADM-J03 | 实名信息脱敏查看（二次授权） | API-USER-07（脱敏）+ API-USER-03（明文） |
+| ADM-L04 | 协议文案 | API-CMS-10/11 |
+| ADM-M01 | 销售日报 | API-RPT-01 |
+| ADM-M04 | 核销报表 | API-RPT-02 |
+| ADM-M05 | 微信支付对账单下载 | API-RPT-03/04 |
+| ADM-M06 | 报表导出与水印 | API-RPT-05/06 |
+
+### 9.1 P0 缺口说明（ADM-F 票券管理）
+
+> **ADM-F01 ~ F04（票券列表 / 详情 / 补发 / 作废）为 P0 需求，但本契约第 4 章未单列 `/ticket/**` 分组**（原始任务给定 13 个分组未含 `/ticket/**`）。为**闭合 P0 覆盖**，在此补充约定（实现时按 `/api/admin/ticket/**` 落库）：
+>
+> | 建议编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+> |---|---|---|---|---|---|---|
+> | API-TKT-01 | GET | `/ticket/list` | 票券列表（票券码/用户/活动/场次/状态/时间）；**状态筛选含独立两项：「已失效」`status = EXPIRED`、「已作废」`status = VOIDED`**（另有 待使用/已使用/转让中/已转让） | ADM-F01 | `adm:ticket:view` | P0 |
+> | API-TKT-02 | GET | `/ticket/{id}` | 票券详情（票券码、二维码预览、核销记录、转让记录、`void_reason`） | ADM-F02 | `adm:ticket:view` | P0 |
+> | API-TKT-03 | POST | `/ticket/{id}/reissue` | 票券补发（**事务内两步原子操作**）：**① 原票置 `VOIDED`**（`void_reason = ADMIN_VOID`，原因必填，写 `admin_operation_log`）→ **② 新建补发票券**（`source = COMPENSATE`，`qr_version = 原票 + 1`，`transfer_count = 0`，继承原票的 `realname_id` / `session_id` / `ticket_type_id`）。**第 ① 步作废后原票生成列 `dedup_key` 转 `NULL`，额度自动释放，故第 ② 步插入新票不会撞 `uk_ticket_identity`** —— 「先作废、后补发」是「一证一票 + 补发即新建」两个设计的**自然推论，不是额外约束**，无需特判。**前置状态：仅 `UNUSED`（待使用）可补发**（`USED` 已核销不可作废、`TRANSFERRING` 转让中、`EXPIRED`/`VOIDED` 无补发意义），不满足则拒绝（`40521`）。**不设补发次数上限**（每次均作废前一张并留操作日志，天然可追溯）| ADM-F03 | `adm:ticket:reissue` | P0 |
+> | API-TKT-04 | POST | `/ticket/{id}/void` | 票券作废（**`status = VOIDED`** + `void_reason = ADMIN_VOID`，二次确认 + 必填原因）；**作废后生成列 `dedup_key` 转 `NULL`，即释放该证件在该场次该票种类别的额度，用户可重新购买**（与「退票（`VOIDED`）后可再购」同一机制） | ADM-F04 | `adm:ticket:void` | P0 |
+> | API-TKT-05 | GET | `/ticket/{id}/transfers` | 转让记录查看（**票券**转让；通行证不可转让，无对应接口） | ADM-F05 | `adm:ticket:view` | P1 |
+>
+> 关键口径：①**已核销（`USED`）票券不可作废**；②作废为**独立状态 `VOIDED`**（`ticket.status` 六值），**不再映射为 `EXPIRED`**；`EXPIRED` 仅表示场次有效期届满的**自然失效**，两者在列表筛选与统计中为不同取值；③作废**默认不回滚库存**（BR-STK-011 ④）；④补发写 `admin_operation_log`，同一票券同一时刻仅一个有效码；⑤作废动作的日志 `after_value` 记录 `status = VOIDED`。
+> 对应权限标识追加 3 个：`adm:ticket:view`、`adm:ticket:reissue`、`adm:ticket:void`（合计权限标识变为 **87** 个）。
+
+### 9.2 个别 P0 未单列或需确认的说明
+
+| 需求 | 说明 |
+|---|---|
+| ADM-F01~F04 | 已在上表 §9.1 补充，**建议在正式评审时把 `/ticket/**` 提升为第 14 个业务分组** |
+| ADM-K05（P2） | 「积分规则配置」按产品决策 #6 **本期不做积分**，契约中**不提供任何接口**（非缺口，属主动排除） |
+| ADM-A06 / A07（P1） | 登录日志、数据字典为 P1，仅列清单（§6.1），未在第 5 章展开 |
+| ADM-C05（P2） | 活动复制为 P2，仅列清单（§6.2） |
+
+---
+
+## 10. 需用户确认的点（写文档时所做的合理假设）
+
+| # | 事项 | 本文档采用 | 需确认 |
+|---|---|---|---|
+| 1 | **`/ticket/**` 是否独立分组** | 因原始分组未含，补在 §9.1；权限标识 +3 | 是否提升为正式分组并补字段级展开 |
+| 2 | 票种「一票种多场次」绑定 | 采用 `session_id` 单值 + `session_bind_type`；接口预留 `sessionIds` 数组扩展点 | 一期是否需要多场次绑定 |
+| 3 | 退款失败状态 | **已裁决**：`refund_apply.status` 为**七值**，`FAILED`（退款失败待人工）为独立状态；可重试回 `REFUNDING`，或由财务降级 `REJECTED` | 已对齐（原 D-03 冲突关闭） |
+| 4 | 票券作废状态 | **已裁决**：`ticket.status` 为**六值**，作废为独立 `VOIDED`；`EXPIRED` 仅表示自然失效 | 已对齐（原 D-16 冲突关闭） |
+| 5 | 撤销核销时间窗 | **已裁决（2026-09-29）：720 分钟 = 12 小时**（0=不限） | 已关闭 |
+| 6 | 退款免复核直通 | `refund.auto_approve_amount` 默认 **0**（关闭直通） | 是否设小额直通阈值 |
+| 7 | 库存回滚 | 由 `ticket_type.refund_rollback_stock` 决定，默认 `true`（D-06） | 展会类是否改为不回滚 |
+| 8 | 导出阈值 / 限流 | 异步阈值 10000 行；同账号并发导出 ≤ 1 | 阈值与并发数是否调整 |
+| 9 | 统一响应体 | `{code,message,data,traceId}` + 分页 `{list,total,pageNum,pageSize}` | 需与 C 端契约作者最终对齐（已发协调消息） |
+| 10 | 活动取消自动全额直退 | 本期不做（D-05 方案②） | 是否需自动直退能力 |
+| 11 | 公告与 Banner 配置键 | 复用 `cms_config` / `banner` 表，未新增实体 | 公告是否需独立表 |
+| 12 | 数据字典 P1 | 接口仅列清单，未展开字段 | 是否把字典提前到 P0 |
+
+---
+
+> 文档结束。本契约基线冻结后，由后端按第 4/5/9 章落 `admin_menu`（含 87 个权限标识）、Controller 与 DTO；前端按第 2/4/7 章实现 Axios 拦截器、`v-permission` 指令与角色菜单；测试按第 3/5 章错误码与附录 B/C/D 编写用例。
+
+
+
+
+
+
+
+
+
+
+
+

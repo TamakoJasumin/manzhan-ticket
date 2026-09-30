@@ -1,0 +1,2 @@
+com.manzhan.common.redis.RedisConfig
+com.manzhan.common.web.WebAutoConfiguration

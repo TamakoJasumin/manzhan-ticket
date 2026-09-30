@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.manzhan</groupId>
+    <artifactId>manzhan-ticket</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>manzhan-api-admin</artifactId>
+  <packaging>jar</packaging>
+  <name>manzhan-api-admin</name>
+  <description>管理端服务（端口 8081）：RBAC、活动票种、订单退款审批、核销、报名审核、报表对账</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.manzhan</groupId>
+      <artifactId>manzhan-common</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.manzhan</groupId>
+      <artifactId>manzhan-domain</artifactId>
+    </dependency>
+
+    <!-- ===== Web ===== -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+
+    <!-- ===== 接口文档 ===== -->
+    <dependency>
+      <groupId>com.baizhukui</groupId>
+      <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
+    </dependency>
+
+    <!--
+      ===== Spring Security（仅管理端）=====
+      管理端走「账号 + 密码 + 图形验证码」的 JWT 体系；C 端走微信登录、令牌密钥不同。
+      两套鉴权链物理隔离：C 端 pom 不引入本依赖（见 ARCHITECTURE.md §4）。
+    -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+
+    <!-- 操作日志切面（ADM-A05：管理端每个写接口必留痕）依赖 AspectJ -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-aop</artifactId>
+    </dependency>
+
+    <!--
+      ===== Flyway（仅管理端持有）=====
+      迁移脚本本身放在 manzhan-common 的 resources/db/migration，
+      此处只引入执行能力。C 端不引入 Flyway，从物理上杜绝重复迁移。
+    -->
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-mysql</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>

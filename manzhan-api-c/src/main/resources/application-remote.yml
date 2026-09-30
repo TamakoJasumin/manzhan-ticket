@@ -1,0 +1,42 @@
+# =====================================================================
+# remote profile（C 端）：连接远程 / 预发库，用于联调
+#
+# 历史说明：原文档中的 profile 名为 druid，但该名字是「连接池」语义，
+#           与它实际承担的「远程库环境」职责无关，容易长期误导，
+#           故统一改名为 remote（连接池已确定为 Spring Boot 默认的 HikariCP）。
+#
+# 与 prod 的区别：remote 仍开放接口文档、允许 SQL 日志开关；prod 强制关闭两者。
+# 纪律：只准出现 ${ENV_VAR} 占位符，不准出现明文密码。
+# =====================================================================
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      pool-name: manzhan-c-pool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      connection-init-sql: "SET time_zone = '+08:00'"
+
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: 0
+      timeout: 3000ms
+
+mybatis-plus:
+  configuration:
+    # 远程联调默认关闭 SQL 日志，需要时临时改为 StdOutImpl
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+logging:
+  level:
+    com.manzhan: info

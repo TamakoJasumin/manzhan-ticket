@@ -1,0 +1,37 @@
+package com.manzhan.api.admin.config;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * 管理端 JWT 配置（{@code jwt.admin.*}）。
+ *
+ * <p><b>密钥必须与 C 端不同</b>：{@code jwt.admin.secret} ≠ {@code jwt.c.secret}，
+ * 这是「双体系令牌互不通用」的唯一保障（ARCHITECTURE.md §4）。
+ * 密钥通过环境变量注入，严禁入库。
+ *
+ * <p>HS256 要求密钥至少 256 bit（32 字节），短于该长度 jjwt 会抛 {@code WeakKeyException}。
+ */
+@Getter
+@Setter
+@Validated
+@ConfigurationProperties(prefix = "jwt.admin")
+public class AdminJwtProperties {
+
+    /**
+     * 签名密钥（≥32 字节）。生产环境用环境变量 {@code JWT_ADMIN_SECRET} 注入。
+     *
+     * <p>{@code @NotBlank} 让「忘了配密钥」在**启动期就失败**，
+     * 而不是等到第一次登录才抛 {@code WeakKeyException} —— 后者会被误当成业务故障排查。
+     */
+    @NotBlank(message = "必须配置 jwt.admin.secret（生产环境用环境变量 JWT_ADMIN_SECRET 注入）")
+    private String secret;
+
+    /** 令牌有效期（秒），契约默认 7200（2 小时，对应 admin.session_timeout_hours）。 */
+    @Positive(message = "jwt.admin.ttl-seconds 必须为正数")
+    private long ttlSeconds = 7200L;
+}

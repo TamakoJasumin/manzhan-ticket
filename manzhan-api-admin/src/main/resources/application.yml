@@ -1,0 +1,60 @@
+# =====================================================================
+# 漫展票务 · 管理端服务（manzhan-api-admin）
+# 端口 8081 ｜ 面向运营 / 审核 / 财务 / 核销人员
+#
+# 【本应用是数据库迁移的唯一执行方】
+# 迁移脚本放在 manzhan-common/src/main/resources/db/migration/，
+# 由本应用执行；C 端不引入 Flyway 依赖，从物理上杜绝双进程重复迁移。
+# =====================================================================
+
+spring:
+  application:
+    name: manzhan-api-admin
+
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+  config:
+    # 公共配置来自 manzhan-common 的 resources/application-shared.yml
+    # 【刻意不加 optional:】缺失即启动失败是预期行为，用于暴露打包问题。
+    import: classpath:application-shared.yml
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # baseline-on-migrate 与 baseline-version 必须成对出现：
+    #   只写 baseline-on-migrate: true 时，Spring Boot 的默认 baseline-version 是 1，
+    #   若库非空且无 flyway_schema_history，Flyway 会插入一条 version=1 的基线记录，
+    #   然后【跳过 V1__init_schema.sql】——典型的「迁移没执行也不报错」事故。
+    #   显式设 baseline-version=0 后：空库正常执行 V1；已手工建表的库也会照样执行 V1。
+    baseline-on-migrate: true
+    baseline-version: 0
+    validate-on-migrate: true
+    out-of-order: false
+    # 生产铁律：禁止 flyway clean 清库
+    clean-disabled: true
+    encoding: UTF-8
+    table: flyway_schema_history
+
+server:
+  port: 8081
+  # 只监听本机；管理端绝不对公网直开，经 Nginx + IP 白名单暴露（ARCHITECTURE.md §3）
+  address: 127.0.0.1
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+jwt:
+  admin:
+    # ===== 双体系隔离的关键：本密钥必须与 C 端的 jwt.c.secret 不同 =====
+    # 两者不同 => 管理端令牌拿去调 C 端接口必然验签失败（ARCHITECTURE.md §4）。
+    # 【刻意不设默认值】未配置时启动即失败，避免「没配密钥却以为在跑」。
+    # 生产/远程环境用环境变量 JWT_ADMIN_SECRET 注入，严禁入库。
+    # 本地开发在 application-local.yml 中覆盖（该文件被 gitignore 忽略）。
+    secret: ${JWT_ADMIN_SECRET}
+    ttl-seconds: 7200
+
+## 说明
+## - 接口路径前缀为 /api/admin/**，白名单仅 /api/admin/auth/captcha 与 /login
+## - 首次启动即会建表并灌入种子数据（14 模块目录 + 34 菜单 + 87 权限点）

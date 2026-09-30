@@ -1,0 +1,92 @@
+package com.manzhan.domain.admin.error;
+
+import com.manzhan.common.core.ErrorCode;
+
+/**
+ * 管理端鉴权错误码（号段 {@code 400xx}，见 docs/API-CONTRACT-ADMIN.md §3.1）。
+ *
+ * <p>HTTP 状态严格对齐契约：
+ * <ul>
+ *   <li>{@code 40011} / {@code 40012} / {@code 40015} → 400</li>
+ *   <li>{@code 40013} 账号锁定 → <b>423</b>（Locked）</li>
+ *   <li>{@code 40014} 账号停用 → <b>403</b></li>
+ * </ul>
+ */
+public enum AdminErrorCode implements ErrorCode {
+
+    /** 400：图形验证码不匹配或超时（BR-VAL-051） */
+    CAPTCHA_INVALID(40011, "验证码错误或已过期", 400),
+
+    /** 400：账号不存在或 BCrypt 校验失败（BR-VAL-051） */
+    BAD_CREDENTIALS(40012, "账号或密码错误", 400),
+
+    /** 423：连续登录失败达阈值锁定（BR-VAL-052） */
+    ACCOUNT_LOCKED(40013, "账号已锁定，请 {0} 分钟后重试", 423),
+
+    /** 403：账号已停用 */
+    ACCOUNT_DISABLED(40014, "账号已停用，请联系管理员", 403),
+
+    /** 400：令牌与 Redis 中的会话不一致（被顶号 / 已强制失效） */
+    SESSION_INVALID(40015, "账号已被多人登录或会话失效，请重新登录", 400),
+
+    /** 400：新密码复杂度不足（≥8 位且含字母与数字） */
+    WEAK_PASSWORD(40002, "新密码至少 8 位，且需同时包含字母与数字", 400),
+
+    /** 400：登录账号已存在（SYS-02，uk_admin_user.username 冲突） */
+    USERNAME_EXISTS(40063, "登录账号已存在", 400),
+
+    /** 400：不允许对超级管理员 / 当前登录者本人执行该操作（SYS-04/05/06） */
+    SUPER_ADMIN_PROTECTED(40064, "不允许对超级管理员或当前登录账号执行该操作", 400),
+
+    /** 400：角色编码或角色名称已存在（SYS-08/09） */
+    ROLE_DUPLICATED(40060, "角色编码或角色名称已存在", 400),
+
+    /** 400：角色已被账号引用，无法删除（SYS-10） */
+    ROLE_IN_USE(40061, "角色已被账号引用，无法删除", 400),
+
+    /** 400：系统内置角色不可删除 / 不可改权限（SYS-10/12） */
+    ROLE_SYSTEM_PROTECTED(40062, "系统内置角色不可删除或修改权限", 400),
+
+    /** 400：权限标识已存在（SYS-14/15，uk_admin_menu_perm） */
+    PERM_CODE_EXISTS(40065, "权限标识已存在", 400),
+
+    /** 400：存在子节点，无法删除（SYS-16） */
+    MENU_HAS_CHILDREN(40066, "存在子节点，请先删除子节点", 400),
+
+    /** 400：菜单被角色引用，无法删除（SYS-16） */
+    MENU_IN_USE(40067, "菜单已被角色引用，请先解除绑定", 400),
+
+    /** 400：系统内置字典禁止删除/停用（ADM-A07） */
+    DICT_SYSTEM_PROTECTED(40068, "系统内置字典不可删除或停用", 400),
+
+    /** 400：字典编码或字典项取值已存在（uk_dict_type_code / uk_dict_data_code_value） */
+    DICT_DUPLICATED(40069, "字典编码或字典项取值已存在", 400),
+
+    /** 400：字典类型下存在字典项，无法删除 */
+    DICT_IN_USE(40070, "字典类型下存在字典项，请先删除字典项", 400);
+
+    private final int code;
+    private final String message;
+    private final int httpStatus;
+
+    AdminErrorCode(int code, String message, int httpStatus) {
+        this.code = code;
+        this.message = message;
+        this.httpStatus = httpStatus;
+    }
+
+    @Override
+    public int code() {
+        return code;
+    }
+
+    @Override
+    public String message() {
+        return message;
+    }
+
+    @Override
+    public int httpStatus() {
+        return httpStatus;
+    }
+}

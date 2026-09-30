@@ -1,0 +1,264 @@
+package com.manzhan.domain.user.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.manzhan.common.core.PageQuery;
+import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.domain.admin.entity.AdminOperationLog;
+import com.manzhan.domain.admin.mapper.AdminOperationLogMapper;
+import com.manzhan.domain.admin.model.RealnameAuditItem;
+import com.manzhan.domain.order.entity.Order;
+import com.manzhan.domain.order.mapper.OrderMapper;
+import com.manzhan.domain.signup.entity.SignupRecord;
+import com.manzhan.domain.signup.mapper.SignupRecordMapper;
+import com.manzhan.domain.ticket.entity.Ticket;
+import com.manzhan.domain.ticket.mapper.TicketMapper;
+import com.manzhan.domain.user.entity.Realname;
+import com.manzhan.domain.user.entity.User;
+import com.manzhan.domain.user.mapper.RealnameMapper;
+import com.manzhan.domain.user.mapper.UserMapper;
+import com.manzhan.domain.user.model.RealnameMaskView;
+import com.manzhan.domain.user.model.UserProfileDetail;
+import com.manzhan.domain.user.model.UserStatsView;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * C 端用户管理领域服务（USER-01 ~ USER-04 / USER-06 / USER-07，ADM-J01 ~ J04 / J06）。
+ *
+ * <p><b>实名明文查看（USER-03）</b>：设计为「二次授权 + 强审计」接口；
+ * 明文解密依赖 AES 密钥（未配置），当前实现：写审计操作日志（由切面记录）后
+ * 抛出明确提示——密钥配置与解密服务落地后改为返回明文。
+ *
+ * <p><b>封禁（USER-04）</b>：NORMAL ↔ BANNED；封禁即时生效（C 端 JWT 短有效期，
+ * 长期拦截依赖登录时 status 校验，见 C 端鉴权）。
+ *
+ * <p><b>用户详情（USER-02）的三个刻意设计</b>：
+ * <ol>
+ *   <li><b>用户只查必要列</b>：{@link User} 里带着 openid / 手机号密文等字段，
+ *       用 {@code LambdaQueryWrapper#select} 显式限定列，
+ *       既避免密文随详情出网，也顺带规避实体字段与实际列名的映射差异。</li>
+ *   <li><b>实名走脱敏投影</b>：查出来的 {@link Realname} 在服务内转换成
+ *       {@link RealnameMaskView}，密文不越过服务边界。</li>
+ *   <li><b>统计用 count 聚合</b>：只读不加锁，且自动排除逻辑删除记录。</li>
+ * </ol>
+ *
+ * <p><b>实名访问审计（USER-06）</b>：数据来源 {@code admin_operation_log}
+ * （仅追加、不可删除，符合契约「审计记录不可篡改」）。实名明文查看动作由
+ * {@code UserAdminController#reveal} 上的
+ * {@code @OperationLog(module = "用户管理", action = "实名明文查看", targetType = "realname")}
+ * 自动留痕，因此只需筛选同一组取值。
+ * （本组方法原位于 {@code UserProfileService} 与 {@code RealnameAuditService}，
+ * 为收口合并而移入本类，逻辑未变。）
+ */
+@Service
+public class UserAdminService {
+
+    /**
+     * 审计目标类型 —— 必须与 {@code UserAdminController#reveal} 的
+     * {@code @OperationLog(targetType = ...)} 取值完全一致，否则查不到任何记录。
+     */
+    public static final String AUDIT_TARGET_TYPE = "realname";
+
+    /** 被审计的动作名 —— 同上，与 controller 里的中文动作名对齐。 */
+    public static final String AUDIT_ACTION = "实名明文查看";
+
+    private final UserMapper userMapper;
+    private final RealnameMapper realnameMapper;
+    private final OrderMapper orderMapper;
+    private final TicketMapper ticketMapper;
+    private final SignupRecordMapper signupRecordMapper;
+    private final AdminOperationLogMapper operationLogMapper;
+
+    public UserAdminService(UserMapper userMapper, RealnameMapper realnameMapper,
+                            OrderMapper orderMapper, TicketMapper ticketMapper,
+                            SignupRecordMapper signupRecordMapper,
+                            AdminOperationLogMapper operationLogMapper) {
+        this.userMapper = userMapper;
+        this.realnameMapper = realnameMapper;
+        this.orderMapper = orderMapper;
+        this.ticketMapper = ticketMapper;
+        this.signupRecordMapper = signupRecordMapper;
+        this.operationLogMapper = operationLogMapper;
+    }
+
+    /** USER-01：用户分页（keyword 匹配 userNo/nickname；status 精确）。 */
+    public Page<User> pageUsers(String keyword, String status, PageQuery query) {
+        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.and(w -> w.like(User::getUserNo, keyword)
+                    .or().like(User::getNickname, keyword));
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(User::getStatus, status);
+        }
+        wrapper.orderByDesc(User::getCreatedAt).orderByDesc(User::getId);
+        return userMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+    }
+
+    public User requireUser(Long id) {
+        User user = userMapper.selectById(id);
+        if (user == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        return user;
+    }
+
+    /** USER-07：某用户的实名列表（脱敏）。 */
+    public List<Realname> realnamesOf(Long userId) {
+        requireUser(userId);
+        return realnameMapper.selectList(
+                new LambdaQueryWrapper<Realname>().eq(Realname::getUserId, userId));
+    }
+
+    /** USER-04：封禁 / 解封（NORMAL ↔ BANNED；幂等）。 */
+    @Transactional
+    public User ban(Long operatorId, Long id, boolean ban, String reason) {
+        User user = requireUser(id);
+        if (ban) {
+            if (user.getStatus() != null && User.STATUS_BANNED.equals(user.getStatus())) {
+                return user; // 幂等
+            }
+            user.setStatus(User.STATUS_BANNED);
+            user.setBanReason(reason);
+            user.setBanUntil(null); // 永久（限期内解封待运营参数，本期不做时限）
+        } else {
+            if (!User.STATUS_BANNED.equals(user.getStatus())) {
+                return user; // 幂等
+            }
+            user.setStatus(User.STATUS_NORMAL);
+            user.setBanReason(null);
+            user.setBanUntil(null);
+        }
+        user.setUpdatedBy(operatorId);
+        userMapper.updateById(user);
+        return user;
+    }
+
+    /**
+     * USER-03：实名明文查看（二次授权 + 审计由 @OperationLog 记录）。
+     * 解密服务未接入（AES 密钥未配置），当前明确提示；落地后返回明文。
+     */
+    public Realname revealRealname(Long operatorId, Long userId, Long realnameId) {
+        requireUser(userId);
+        Realname realname = realnameMapper.selectById(realnameId);
+        if (realname == null || !realname.getUserId().equals(userId)) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        // 审计留痕：@OperationLog 已记录（recordParams=false，不含明文）；
+        // 解密密钥落地前无法还原明文，明确告知而非静默失败。
+        throw new BizException(40002, "实名解密服务尚未接入（AES 密钥未配置），本次查看已留审计记录");
+    }
+
+    /**
+     * USER-02：用户详情概览（基本信息 + 脱敏实名 + 三类统计）。
+     *
+     * @param userId user.id
+     * @throws BizException 记录不存在时抛 {@code 40050}
+     */
+    public UserProfileDetail profile(Long userId) {
+        User user = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                .eq(User::getId, userId)
+                .select(User::getId, User::getUserNo, User::getNickname, User::getAvatarUrl,
+                        User::getPhoneMask, User::getStatus, User::getBanReason,
+                        User::getBanUntil, User::getCreatedAt));
+        if (user == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        List<RealnameMaskView> realnames = realnameMapper.selectList(
+                        new LambdaQueryWrapper<Realname>()
+                                .eq(Realname::getUserId, userId)
+                                .orderByDesc(Realname::getIsDefault)
+                                .orderByDesc(Realname::getCreatedAt))
+                .stream()
+                .map(RealnameMaskView::of)
+                .toList();
+        return new UserProfileDetail(
+                user.getId(), user.getUserNo(), user.getNickname(), user.getAvatarUrl(),
+                user.getPhoneMask(), user.getStatus(), user.getBanReason(), user.getBanUntil(),
+                user.getCreatedAt(), realnames, statsOf(userId));
+    }
+
+    /**
+     * 订单 / 票券 / 报名三类计数。
+     *
+     * <p>「有效票」口径：状态为 UNUSED（已付你可入门），既不含已核销 / 已过期，也不含作废票。
+     */
+    public UserStatsView statsOf(Long userId) {
+        long orderCount = orderMapper.selectCount(
+                new LambdaQueryWrapper<Order>().eq(Order::getUserId, userId));
+        long paidOrderCount = orderMapper.selectCount(
+                new LambdaQueryWrapper<Order>()
+                        .eq(Order::getUserId, userId)
+                        .in(Order::getStatus, Order.STATUS_PAID, Order.STATUS_REFUND_APPLYING,
+                                Order.STATUS_REFUNDED, Order.STATUS_COMPLETED));
+        long ticketCount = ticketMapper.selectCount(
+                new LambdaQueryWrapper<Ticket>().eq(Ticket::getUserId, userId));
+        long validTicketCount = ticketMapper.selectCount(
+                new LambdaQueryWrapper<Ticket>()
+                        .eq(Ticket::getUserId, userId)
+                        .eq(Ticket::getStatus, Ticket.STATUS_UNUSED));
+        long signupCount = signupRecordMapper.selectCount(
+                new LambdaQueryWrapper<SignupRecord>().eq(SignupRecord::getUserId, userId));
+        long approvedSignupCount = signupRecordMapper.selectCount(
+                new LambdaQueryWrapper<SignupRecord>()
+                        .eq(SignupRecord::getUserId, userId)
+                        .eq(SignupRecord::getStatus, SignupRecord.STATUS_APPROVED));
+        return new UserStatsView(orderCount, paidOrderCount, ticketCount, validTicketCount,
+                signupCount, approvedSignupCount);
+    }
+
+    /**
+     * USER-06：实名访问审计分页。
+     *
+     * @param adminUsername 操作人账号（模糊）
+     * @param operatorId    操作人 admin_user.id（精确）
+     * @param targetId      被查看对象主键（切面回填 target_id 后可用，现阶段多为空）
+     * @param result        结果：SUCCESS / FAIL
+     * @param startTime     操作时间下界（闭区间）
+     * @param endTime       操作时间上界（闭区间）
+     */
+    public Page<AdminOperationLog> pageAudits(String adminUsername, Long operatorId,
+                                              String targetId, String result,
+                                              LocalDateTime startTime, LocalDateTime endTime,
+                                              PageQuery query) {
+        LambdaQueryWrapper<AdminOperationLog> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(AdminOperationLog::getTargetType, AUDIT_TARGET_TYPE)
+                .eq(AdminOperationLog::getAction, AUDIT_ACTION);
+        if (adminUsername != null && !adminUsername.isBlank()) {
+            wrapper.like(AdminOperationLog::getAdminUsername, adminUsername.trim());
+        }
+        if (operatorId != null) {
+            wrapper.eq(AdminOperationLog::getAdminUserId, operatorId);
+        }
+        if (targetId != null && !targetId.isBlank()) {
+            wrapper.eq(AdminOperationLog::getTargetId, targetId.trim());
+        }
+        if (result != null && !result.isBlank()) {
+            wrapper.eq(AdminOperationLog::getResult, result.trim());
+        }
+        if (startTime != null) {
+            wrapper.ge(AdminOperationLog::getOperateTime, startTime);
+        }
+        if (endTime != null) {
+            wrapper.le(AdminOperationLog::getOperateTime, endTime);
+        }
+        wrapper.orderByDesc(AdminOperationLog::getOperateTime)
+                .orderByDesc(AdminOperationLog::getId);
+        return operationLogMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+    }
+
+    /** 换成安全投影：丢掉 request_params 等可能含敏感值的 TEXT 列。 */
+    public List<RealnameAuditItem> toItems(List<AdminOperationLog> records) {
+        if (records == null || records.isEmpty()) {
+            return List.of();
+        }
+        return records.stream().map(RealnameAuditItem::of).toList();
+    }
+}

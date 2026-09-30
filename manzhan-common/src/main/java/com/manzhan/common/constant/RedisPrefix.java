@@ -1,0 +1,68 @@
+package com.manzhan.common.constant;
+
+/**
+ * Redis key 前缀规范（见 docs/ARCHITECTURE.md §7）。
+ *
+ * <p>两个应用共用同一个 Redis 实例，key 必须带前缀，避免误删他方缓存：
+ * <ul>
+ *   <li>{@code c:} —— 仅 C 端读写</li>
+ *   <li>{@code admin:} —— 仅管理端读写</li>
+ *   <li>{@code biz:} —— 双方共用（同一份业务数据），只允许通过 manzhan-domain 内的工具类读写，<b>禁止在 Controller 里裸写</b></li>
+ *   <li>{@code biz:lock:} —— 分布式锁专用前缀（统一用 Redisson）</li>
+ * </ul>
+ */
+public final class RedisPrefix {
+
+    /** 仅 C 端 */
+    public static final String C = "c:";
+
+    /** 仅管理端 */
+    public static final String ADMIN = "admin:";
+
+    /** 双方共用 */
+    public static final String BIZ = "biz:";
+
+    /** 分布式锁（所有锁 key 一律以此开头） */
+    public static final String BIZ_LOCK = "biz:lock:";
+
+    // ==================== 管理端常用 key ====================
+
+    /** 管理端令牌：admin:token:{adminId} */
+    public static final String ADMIN_TOKEN = ADMIN + "token:";
+
+    /** 图形验证码：admin:captcha:{uuid} */
+    public static final String ADMIN_CAPTCHA = ADMIN + "captcha:";
+
+    /** 登录失败计数：admin:login:fail:{account} */
+    public static final String ADMIN_LOGIN_FAIL = ADMIN + "login:fail:";
+
+    // ==================== 业务共用 key ====================
+
+    /** 票种库存：biz:stock:ticket_type:{id} */
+    public static final String BIZ_STOCK_TICKET_TYPE = BIZ + "stock:ticket_type:";
+
+    private RedisPrefix() {
+    }
+
+    public static String c(String suffix) {
+        return C + suffix;
+    }
+
+    public static String admin(String suffix) {
+        return ADMIN + suffix;
+    }
+
+    public static String biz(String suffix) {
+        return BIZ + suffix;
+    }
+
+    /** 业务锁：biz:lock:{name} */
+    public static String lock(String name) {
+        return BIZ_LOCK + name;
+    }
+
+    /** 定时任务锁：biz:lock:job:{jobName}（见 ARCHITECTURE.md §8） */
+    public static String jobLock(String jobName) {
+        return BIZ_LOCK + "job:" + jobName;
+    }
+}

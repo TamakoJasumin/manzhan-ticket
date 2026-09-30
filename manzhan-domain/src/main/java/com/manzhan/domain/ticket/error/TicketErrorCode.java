@@ -1,0 +1,94 @@
+package com.manzhan.domain.ticket.error;
+
+import com.manzhan.common.core.ErrorCode;
+
+/**
+ * 票券 / 核销错误码（号段 {@code 405xx}，见契约 §3 与附录 B 核销失败原因码清单）。
+ */
+public enum TicketErrorCode implements ErrorCode {
+
+    /** 200：该票券已核销（USED 且达上限） */
+    ALREADY_USED(40501, "该票券已核销", 200),
+
+    /** 200：票券已失效（EXPIRED 自然失效） */
+    TICKET_EXPIRED(40502, "该票券已失效，无法核销", 200),
+
+    /** 200：票券转让中 */
+    TRANSFERRING(40503, "该票券正在转让中，暂不可核销", 200),
+
+    /** 200：票券已退款作废 */
+    VOIDED_BY_REFUND(40504, "该票券已退款作废，无法核销", 200),
+
+    /** 200：票券已转让 */
+    TRANSFERRED(40505, "该票券已转让，请核销受让人的新票券", 200),
+
+    /** 200：无可撤销的核销次数 */
+    NOTHING_TO_REVOKE(40506, "该票券无可撤销的核销记录", 200),
+
+    /** 200：超过可撤销时间窗口（与角色无关，BR-VER-012） */
+    REVOKE_WINDOW_EXCEEDED(40507, "已超过可撤销时间范围（12 小时），请改用作废 + 补发处理", 200),
+
+    /** 200：票券已失效，无法撤销 */
+    REVOKE_TICKET_EXPIRED(40508, "该票券已失效，无法撤销", 200),
+
+    /** 200：票券已管理端作废 */
+    VOIDED_BY_ADMIN(40509, "该票券已作废，无法核销", 200),
+
+    /** 200：票券码无效 */
+    CODE_INVALID(40510, "票券码无效，请确认后重试", 200),
+
+    /** 200：票券不存在 */
+    TICKET_NOT_FOUND(40511, "票券不存在，请确认票券码是否正确", 200),
+
+    /** 200：退款处理中 */
+    IN_REFUND_PROCESS(40512, "该票券退款处理中，暂不可核销", 200),
+
+    /** 200：票券不属于本场次 */
+    SESSION_MISMATCH(40513, "该票券不属于本场次，请核对日期", 200),
+
+    /** 200：已过有效期 */
+    PAST_EXPIRE_TIME(40514, "该票券已过期，无法核销", 200),
+
+    /** 200：未到入场时间 */
+    NOT_YET_OPEN(40515, "尚未到入场时间", 200),
+
+    /** 200：无本场次核销权限（核销员绑定场次的权限模型落地前仅超管/运营放行） */
+    NO_SESSION_PERMISSION(40516, "您无本场次核销权限", 200),
+
+    /** 200：核销并发锁获取失败 */
+    VERIFY_LOCK_FAILED(40517, "该票券正在核销中，请稍后重试", 200),
+
+    /** 400：撤销原因必填 */
+    REVOKE_REASON_REQUIRED(40518, "请填写撤销原因", 400),
+
+    /** 400：撤销原因/作废原因必填（作废场景） */
+    VOID_REASON_REQUIRED(40519, "请填写作废原因", 400),
+
+    /** 400：补发前置状态不满足（仅 UNUSED 可补发） */
+    REISSUE_NOT_ALLOWED(40521, "仅待使用（UNUSED）状态的票券可补发", 400);
+
+    private final int code;
+    private final String message;
+    private final int httpStatus;
+
+    TicketErrorCode(int code, String message, int httpStatus) {
+        this.code = code;
+        this.message = message;
+        this.httpStatus = httpStatus;
+    }
+
+    @Override
+    public int code() {
+        return code;
+    }
+
+    @Override
+    public String message() {
+        return message;
+    }
+
+    @Override
+    public int httpStatus() {
+        return httpStatus;
+    }
+}

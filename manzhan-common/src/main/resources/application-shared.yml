@@ -1,0 +1,87 @@
+# =====================================================================
+# manzhan-common / application-shared.yml
+#
+# 公共配置：只放「C 端与管理端完全一致」的项，由两个应用通过
+#   spring.config.import: classpath:application-shared.yml
+# 显式引入。
+#
+# 命名说明：不叫 application-common.yml —— 那个名字恰好匹配 Spring Boot 的
+#   application-{profile}.yml 模式，一旦有人误设 SPRING_PROFILES_ACTIVE=...,common
+#   会导致重复加载，故改名为 application-shared.yml。
+#
+# 【禁止放入】spring.datasource.* / spring.data.redis.*：两个应用、多个 profile
+#   的连接目标不同，混进公共配置会造成「改一处炸两处」。
+# =====================================================================
+
+spring:
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+    # 刻意不设 default-property-inclusion: non_null。
+    # 契约（API-CONTRACT-ADMIN.md §2.2）的响应示例中 `"data": null` 是显式出现的，
+    # 若排除 null，前端拿到的响应体将与契约不一致（缺字段）。
+    serialization:
+      write-dates-as-timestamps: false
+      fail-on-empty-beans: false
+  mvc:
+    # 未匹配到处理器时抛异常，交给 GlobalExceptionHandler 输出统一响应体
+    throw-exception-if-no-handler-found: true
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      # 雪花 ID，对应契约中 BIGINT UNSIGNED 主键
+      id-type: assign_id
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+      table-underline: true
+
+management:
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # 健康检查需要看到 db / redis 组件明细，便于确认连通性；
+      # 生产环境在 application-prod.yml 覆盖为 never。
+      show-details: always
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-}] %logger{36} - %msg%n"
+
+manzhan:
+  job:
+    # 定时任务总开关。本地调试时保持 false，避免误触发。
+    # 注意：任务归属与分布式锁要求见 docs/ARCHITECTURE.md §8。
+    enabled: false
+  admin:
+    session-timeout-hours: 2
+    captcha-ttl-minutes: 5
+    login-fail-lock: 5
+    login-fail-lock-minutes: 15
+  # ===== 已冻结的业务参数（依据 docs/BUSINESS-RULES.md §10.1）=====
+  # 只放「全局开关 / 全局数值」型参数；逐行取值的参数（如 ticket_type.limit_scope）
+  # 属于表字段，不在此处配置。
+  biz:
+    event:
+      # §10.1 第 29 项（已裁决）：活动上架强制走内部审核。
+      # 运营可建活动、配场次票种并提交审核，但 adm:event:review 只授予超管。
+      # 消费时点：检查点 2。置 false 时 publish 允许从 DRAFT 免审直上（审核功能仍保留）。
+      audit-required: true
+    verify:
+      # §10.1 第 16 项（已裁决 720 = 12 小时，0 表示不限）：核销后可撤销的时间窗口。
+      # 该窗口是接口级前置校验、与角色无关，超窗后只能走「作废 + 补发」。消费时点：检查点 4。
+      revoke-window-minutes: 720
+    pass:
+      # §10.1 第 38 项（已裁决 true）：通行证持有人免门票。
+      # 范围是「全部七类持证人」（STAFF / EXHIBITOR / PARTNER / GUEST / PRESS / COSER_FREE / OFFICIAL_PHOTOGRAPHER），
+      # 不按类型细分。原键名 staff-exempt-ticket 已更名为 exempt-ticket，以匹配扩大的语义范围。
+      # 免票形态：凭实体通行证入场，电子通行证只做「人证一致性核验」。消费时点：检查点 3/4。
+      exempt-ticket: true

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.manzhan</groupId>
+    <artifactId>manzhan-ticket</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>manzhan-domain</artifactId>
+  <packaging>jar</packaging>
+  <name>manzhan-domain</name>
+  <description>领域模块：Entity、Mapper、领域服务（业务规则唯一实现，禁止引入 Web / Security 依赖）</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.manzhan</groupId>
+      <artifactId>manzhan-common</artifactId>
+    </dependency>
+
+    <!-- ===== MyBatis-Plus ===== -->
+    <dependency>
+      <groupId>com.baomidou</groupId>
+      <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.baomidou</groupId>
+      <artifactId>mybatis-plus-jsqlparser</artifactId>
+    </dependency>
+
+    <!--
+      ===== 数据库驱动（两个应用均通过本模块获得） =====
+
+      MySQL Connector/J：生产/远程环境（MySQL 8.x）使用
+      MariaDB Java Client：本地开发环境使用（本机 3306 实际由 MariaDB 12.1 提供服务）
+      两个驱动同时存在不冲突，由各 profile 的 spring.datasource.url / driver-class-name 决定实际使用哪个。
+    -->
+    <dependency>
+      <groupId>com.mysql</groupId>
+      <artifactId>mysql-connector-j</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.mariadb.jdbc</groupId>
+      <artifactId>mariadb-java-client</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!--
+      口令哈希（BCrypt）。
+      注意：这是 spring-security-crypto 的「加密工具包」，不含任何 Web/Security 过滤链，
+      也不会把 spring-boot-starter-security 带进来，因此不违反本模块的依赖闸门（见下方 enforcer 配置）。
+      管理端 admin_user.password 的 BCrypt 校验与 C 端相关哈希均依赖它。
+    -->
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-crypto</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <skip>true</skip>
+        </configuration>
+      </plugin>
+
+      <!--
+        硬闸：manzhan-domain 必须保持纯业务内核。
+        把 ARCHITECTURE.md §2.2 的口头纪律变成构建期失败，而不是靠 Code Review 记得住。
+        验证命令（期望依赖树为空）：
+          mvn -pl manzhan-domain -am dependency:tree \
+            -Dincludes=org.springframework:spring-web*,org.springframework.boot:spring-boot-starter-web
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>${maven-enforcer-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>forbid-web-dependencies-in-domain</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <excludes>
+                    <exclude>org.springframework.boot:spring-boot-starter-web</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-security</exclude>
+                    <exclude>org.springframework.boot:spring-boot-starter-tomcat</exclude>
+                    <exclude>org.springframework:spring-webmvc</exclude>
+                    <exclude>org.springframework:spring-web</exclude>
+                    <exclude>jakarta.servlet:jakarta.servlet-api</exclude>
+                  </excludes>
+                  <message>
+                    manzhan-domain 必须保持纯业务内核：禁止引入 Web / Security / Servlet 依赖（见 docs/ARCHITECTURE.md §2.2）。
+                    若确需 Web 能力，请放到 manzhan-api-c / manzhan-api-admin。
+                  </message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

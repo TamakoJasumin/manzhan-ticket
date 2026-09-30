@@ -1,0 +1,55 @@
+# =====================================================================
+# local profile 模板（C 端）
+#
+# 用法：复制本文件为 application-local.yml 后填入本机凭据。
+#   cp application-local.yml.example application-local.yml
+#
+# 为什么必须复制：application-local.yml 被 .gitignore 忽略（可能含明文密码），
+# 不存在时应用会以「Failed to configure a DataSource」启动失败。
+#
+# 本机环境实测说明：
+#   3306 端口实际由 MariaDB 12.1 提供服务（MySQL 8.0.45 已安装但从未初始化），
+#   因此 local 使用 MariaDB 驱动 + jdbc:mariadb:// 协议；
+#   dev / remote / prod 仍按项目技术栈使用 MySQL 8 + jdbc:mysql://。
+# =====================================================================
+
+spring:
+  datasource:
+    driver-class-name: org.mariadb.jdbc.Driver
+    # LocalDateTime ↔ DATETIME 为直接映射，不需要在 URL 上做时区协商；
+    # 会话时区统一由下方 connection-init-sql 设为 +08:00。
+    url: jdbc:mariadb://127.0.0.1:3306/manzhan_ticket
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    hikari:
+      pool-name: manzhan-c-pool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      # 数值偏移而非时区名：Windows 版 MySQL/MariaDB 通常未加载时区表，用 'Asia/Shanghai' 会报错
+      connection-init-sql: "SET time_zone = '+08:00'"
+
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      # 【刻意不写 password 键】
+      # 本机 Redis 未设密码。若写成 `password: ${REDIS_PASSWORD:}`，Spring Boot 会解析为
+      # 空字符串（而非 null），Redisson 据此认为「需要认证」并发送 AUTH，Redis 会直接返回：
+      #   ERR AUTH <password> called without any password configured for the default user
+      # 从而启动失败。因此无密码时必须整行省略。
+      # 若你的 Redis 有密码，请通过环境变量 SPRING_DATA_REDIS_PASSWORD 注入。
+      # 两个应用共用同一 Redis 实例，靠 key 前缀隔离（c: / admin: / biz:），不要靠 database 隔离
+      database: 0
+      timeout: 3000ms
+
+# 本地开发打开 SQL 日志，便于核对 MyBatis-Plus 生成的语句
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.manzhan: debug

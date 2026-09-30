@@ -1,0 +1,371 @@
+package com.manzhan.domain.event.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.manzhan.common.core.PageQuery;
+import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.domain.event.entity.Event;
+import com.manzhan.domain.event.entity.EventSession;
+import com.manzhan.domain.event.entity.TicketType;
+import com.manzhan.domain.event.error.EventErrorCode;
+import com.manzhan.domain.event.mapper.EventMapper;
+import com.manzhan.domain.event.mapper.EventSessionMapper;
+import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 活动与场次领域服务（EVT-01 ~ EVT-11，ADM-C01 ~ C04）。
+ *
+ * <p><b>审核链路</b>：EVT-12（送审）/ EVT-13（审核）已落地于本服务的
+ * {@link #submitReview} / {@link #review}（ADM-C07）。业务参数 {@code event.audit_required=true}
+ * 且 `adm:event:review` 仅超管持有（见 V3 迁移），故「运营送审 → 超管审批」成立。
+ *
+ * <p><b>待办（非本批次）</b>：直连 {@link #publish} 的 EVT-06 尚未强制
+ * 「PENDING_REVIEW 已审核通过」前置校验，运营理论上仍可绕过审核直达 ON_SALE；
+ * 该收口属于 EVT-06（P0）的改动，落地面见 {@link #publish} 上方注释。
+ *
+ * <p>订单引用校验：订单模块（EVT-05 的「无关联订单」）尚未落地，当前仅校验票种；
+ * order 模块落地后须补齐。
+ */
+@Service
+public class EventService {
+
+    private final EventMapper eventMapper;
+    private final EventSessionMapper eventSessionMapper;
+    private final TicketTypeMapper ticketTypeMapper;
+
+    public EventService(EventMapper eventMapper,
+                        EventSessionMapper eventSessionMapper,
+                        TicketTypeMapper ticketTypeMapper) {
+        this.eventMapper = eventMapper;
+        this.eventSessionMapper = eventSessionMapper;
+        this.ticketTypeMapper = ticketTypeMapper;
+    }
+
+    // ==================== 活动（EVT-01 ~ EVT-07） ====================
+
+    /** EVT-01：活动分页（keyword 模糊标题；status/eventType/city 精确）。 */
+    public Page<Event> pageEvents(String keyword, String status, String eventType,
+                                  String city, PageQuery query) {
+        LambdaQueryWrapper<Event> wrapper = new LambdaQueryWrapper<>();
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(Event::getTitle, keyword);
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(Event::getStatus, status);
+        }
+        if (eventType != null && !eventType.isBlank()) {
+            wrapper.eq(Event::getEventType, eventType);
+        }
+        if (city != null && !city.isBlank()) {
+            wrapper.eq(Event::getCity, city);
+        }
+        wrapper.orderByDesc(Event::getSort).orderByDesc(Event::getId);
+        return eventMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+    }
+
+    public Event requireEvent(Long id) {
+        Event event = eventMapper.selectById(id);
+        if (event == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        return event;
+    }
+
+    /** EVT-03：新增活动（DRAFT）。end_time 必须 > start_time。 */
+    @Transactional
+    public Long createEvent(Long operatorId, Event event) {
+        validateTimeRange(event.getStartTime(), event.getEndTime());
+        event.setStatus(Event.STATUS_DRAFT);
+        event.setViewCount(0);
+        if (event.getSort() == null) {
+            event.setSort(0);
+        }
+        event.setCreatedBy(operatorId);
+        event.setUpdatedBy(operatorId);
+        eventMapper.insert(event);
+        return event.getId();
+    }
+
+    /** EVT-04：编辑活动。FINISHED 不可编辑（终态）；乐观锁。 */
+    @Transactional
+    public void updateEvent(Long operatorId, Long id, Event patch, Long version) {
+        Event event = requireEvent(id);
+        if (Event.STATUS_FINISHED.equals(event.getStatus())) {
+            throw new BizException(EventErrorCode.STATUS_NOT_ALLOWED);
+        }
+        LocalDateTime start = patch.getStartTime() != null ? patch.getStartTime() : event.getStartTime();
+        LocalDateTime end = patch.getEndTime() != null ? patch.getEndTime() : event.getEndTime();
+        validateTimeRange(start, end);
+        patch.setId(id);
+        patch.setStatus(null); // 状态只能走 publish / off-shelf
+        patch.setVersion(version);
+        patch.setUpdatedBy(operatorId);
+        if (eventMapper.updateById(patch) == 0) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+    }
+
+    /** EVT-05：删除活动。有票种即拒绝（订单校验待 order 模块落地后补齐）；幂等。 */
+    @Transactional
+    public void deleteEvent(Long id) {
+        Event event = eventMapper.selectById(id);
+        if (event == null) {
+            return; // 幂等：重复删除直接成功
+        }
+        Long ttCount = ticketTypeMapper.selectCount(
+                new LambdaQueryWrapper<TicketType>().eq(TicketType::getEventId, id));
+        if (ttCount != null && ttCount > 0) {
+            throw new BizException(EventErrorCode.EVENT_IN_USE);
+        }
+        // TODO order 模块落地后：存在关联订单同样拒绝（41016）
+        eventMapper.deleteById(id); // 逻辑删除；场次随活动仅逻辑保留（无物理级联）
+    }
+
+    /** EVT-06：上架。至少 1 场次 + 1 票种；幂等；审核门槛见类注释。 */
+    @Transactional
+    public Event publish(Long id) {
+        Event event = requireEvent(id);
+        if (Event.STATUS_ON_SALE.equals(event.getStatus())) {
+            return event; // 幂等
+        }
+        if (!Event.STATUS_DRAFT.equals(event.getStatus())
+                && !Event.STATUS_OFF_SHELF.equals(event.getStatus())
+                && !Event.STATUS_PENDING_REVIEW.equals(event.getStatus())) {
+            throw new BizException(EventErrorCode.STATUS_NOT_ALLOWED);
+        }
+        if (Event.STATUS_OFF_SHELF.equals(event.getStatus())
+                && event.getEndTime() != null
+                && event.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new BizException(EventErrorCode.STATUS_NOT_ALLOWED);
+        }
+        requirePublishableParts(id); // 41011：至少 1 个启用场次 + 1 个未停售票种
+        event.setStatus(Event.STATUS_ON_SALE);
+        event.setPublishTime(LocalDateTime.now());
+        event.setOffShelfTime(null);
+        eventMapper.updateById(event);
+        return event;
+    }
+
+    /** EVT-07：下架。仅 ON_SALE 可下架；reason 必填留痕。 */
+    @Transactional
+    public Event offShelf(Long id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BizException(40002, "下架原因必填");
+        }
+        Event event = requireEvent(id);
+        if (!Event.STATUS_ON_SALE.equals(event.getStatus())) {
+            throw new BizException(EventErrorCode.STATUS_NOT_ALLOWED);
+        }
+        event.setStatus(Event.STATUS_OFF_SHELF);
+        event.setOffShelfTime(LocalDateTime.now());
+        event.setRemark(appendReason(event.getRemark(), "【下架】" + reason));
+        eventMapper.updateById(event);
+        return event;
+    }
+
+    // ==================== 场次（EVT-08 ~ EVT-11） ====================
+
+    /** EVT-08：场次列表（sort 升序）。 */
+    public List<EventSession> listSessions(Long eventId) {
+        requireEvent(eventId);
+        return eventSessionMapper.selectList(
+                new LambdaQueryWrapper<EventSession>()
+                        .eq(EventSession::getEventId, eventId)
+                        .orderByAsc(EventSession::getSort)
+                        .orderByAsc(EventSession::getId));
+    }
+
+    /** EVT-09：新增场次。(event_id, session_date, session_name) 唯一。 */
+    @Transactional
+    public Long createSession(Long operatorId, Long eventId, EventSession session) {
+        requireEvent(eventId);
+        session.setEventId(eventId);
+        validateSession(session, null);
+        if (session.getStatus() == null || session.getStatus().isBlank()) {
+            session.setStatus(EventSession.STATUS_ENABLED);
+        }
+        if (session.getSort() == null) {
+            session.setSort(0);
+        }
+        if (session.getEntryLimitDefault() == null) {
+            session.setEntryLimitDefault(1);
+        }
+        session.setCreatedBy(operatorId);
+        session.setUpdatedBy(operatorId);
+        eventSessionMapper.insert(session);
+        return session.getId();
+    }
+
+    /** EVT-10：编辑场次（乐观锁）。 */
+    @Transactional
+    public void updateSession(Long operatorId, Long sessionId, EventSession patch, Long version) {
+        EventSession session = requireSession(sessionId);
+        patch.setId(sessionId);
+        patch.setEventId(session.getEventId());
+        validateSession(patch, sessionId);
+        patch.setVersion(version);
+        patch.setUpdatedBy(operatorId);
+        if (eventSessionMapper.updateById(patch) == 0) {
+            throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+    }
+
+    /** EVT-11：删除场次。有票种绑定即拒绝；无引用物理语义的逻辑删除。 */
+    @Transactional
+    public void deleteSession(Long sessionId) {
+        EventSession session = requireSession(sessionId);
+        Long bound = ticketTypeMapper.selectCount(
+                new LambdaQueryWrapper<TicketType>().eq(TicketType::getSessionId, sessionId));
+        if (bound != null && bound > 0) {
+            throw new BizException(EventErrorCode.EVENT_IN_USE);
+        }
+        eventSessionMapper.deleteById(sessionId); // 逻辑删除
+    }
+
+    // ==================== 活动审核（EVT-12 / EVT-13，ADM-C07） ====================
+
+    /**
+     * EVT-12：提交内部审核。仅 {@code DRAFT} 可提交（非 DRAFT → 41024）；
+     * 且必须已具备上架的最小配置（≥1 启用场次 + ≥1 未停售票种，否则 41011），
+     * 避免把残缺稿推给审核人。提交后进入 {@code PENDING_REVIEW}。
+     *
+     * <p><b>幂等</b>：已处于 {@code PENDING_REVIEW} 的活动直接返回当前对象。
+     *
+     * <p><b>留痕取舍</b>：{@code event} 表没有审核专用列（不擅自改 DDL），
+     * 因此审核过程写入 {@code event.remark} 追加行，完整链路以
+     * {@code admin_operation_log}（写接口强制挂 @OperationLog）为准。
+     */
+    @Transactional
+    public Event submitReview(Long operatorId, Long id, String remark) {
+        Event event = requireEvent(id);
+        if (Event.STATUS_PENDING_REVIEW.equals(event.getStatus())) {
+            return event; // 幂等
+        }
+        if (!Event.STATUS_DRAFT.equals(event.getStatus())) {
+            throw new BizException(EventErrorCode.REVIEW_STATUS_NOT_ALLOWED);
+        }
+        requirePublishableParts(id);
+        event.setStatus(Event.STATUS_PENDING_REVIEW);
+        event.setRemark(appendReason(event.getRemark(), reviewRemark("提交审核", operatorId, remark)));
+        event.setUpdatedBy(operatorId);
+        eventMapper.updateById(event);
+        return event;
+    }
+
+    /**
+     * EVT-13：活动审核（仅超管，权限见 V3 迁移说明）。
+     *
+     * <p>通过 → {@code ON_SALE}（走与 EVT-06 相同的配置校验，41011）并记录上架时间；
+     * 驳回 → 退回 {@code DRAFT}，且 {@code opinion} 必填（41025）。
+     * 非 {@code PENDING_REVIEW} 状态不可审核（41020）。
+     */
+    @Transactional
+    public Event review(Long operatorId, Long id, boolean approved, String opinion) {
+        Event event = requireEvent(id);
+        if (!Event.STATUS_PENDING_REVIEW.equals(event.getStatus())) {
+            throw new BizException(EventErrorCode.STATUS_NOT_ALLOWED);
+        }
+        if (approved) {
+            requirePublishableParts(id);
+            event.setStatus(Event.STATUS_ON_SALE);
+            event.setPublishTime(LocalDateTime.now());
+            event.setOffShelfTime(null);
+            event.setRemark(appendReason(event.getRemark(), reviewRemark("审核通过", operatorId, opinion)));
+        } else {
+            if (opinion == null || opinion.isBlank()) {
+                throw new BizException(EventErrorCode.REVIEW_REJECT_REASON_REQUIRED);
+            }
+            event.setStatus(Event.STATUS_DRAFT);
+            event.setRemark(appendReason(event.getRemark(), reviewRemark("审核驳回", operatorId, opinion)));
+        }
+        event.setUpdatedBy(operatorId);
+        eventMapper.updateById(event);
+        return event;
+    }
+
+    // ==================== 内部工具 ====================
+
+    /** 上架前置：至少 1 个启用场次 + 1 个未停售票种（41011）。 */
+    private void requirePublishableParts(Long eventId) {
+        Long sessionCount = eventSessionMapper.selectCount(
+                new LambdaQueryWrapper<EventSession>()
+                        .eq(EventSession::getEventId, eventId)
+                        .eq(EventSession::getStatus, EventSession.STATUS_ENABLED));
+        Long ttCount = ticketTypeMapper.selectCount(
+                new LambdaQueryWrapper<TicketType>()
+                        .eq(TicketType::getEventId, eventId)
+                        .ne(TicketType::getStatus, TicketType.STATUS_OFF_SHELF));
+        if (sessionCount == null || sessionCount < 1 || ttCount == null || ttCount < 1) {
+            throw new BizException(EventErrorCode.PUBLISH_MISSING_PARTS);
+        }
+    }
+
+    private void validateTimeRange(LocalDateTime start, LocalDateTime end) {
+        if (start == null || end == null || !end.isAfter(start)) {
+            throw new BizException(EventErrorCode.SESSION_INVALID);
+        }
+    }
+
+    private EventSession requireSession(Long sessionId) {
+        EventSession session = eventSessionMapper.selectById(sessionId);
+        if (session == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        return session;
+    }
+
+    private void validateSession(EventSession session, Long excludeId) {
+        if (session.getSessionName() == null || session.getSessionName().isBlank()
+                || session.getSessionDate() == null) {
+            throw new BizException(EventErrorCode.SESSION_INVALID);
+        }
+        // (event_id, session_date, session_name) 唯一
+        Long dup = eventSessionMapper.selectCount(
+                new LambdaQueryWrapper<EventSession>()
+                        .eq(EventSession::getEventId, session.getEventId())
+                        .eq(EventSession::getSessionDate, session.getSessionDate())
+                        .eq(EventSession::getSessionName, session.getSessionName())
+                        .ne(excludeId != null, EventSession::getId, excludeId));
+        if (dup != null && dup > 0) {
+            throw new BizException(EventErrorCode.SESSION_INVALID);
+        }
+        // 起止时间（可空；填了就必须 end > start）
+        if (session.getStartTime() != null && session.getEndTime() != null
+                && !session.getEndTime().isAfter(session.getStartTime())) {
+            throw new BizException(EventErrorCode.SESSION_INVALID);
+        }
+        // TIME_WINDOW 必须配检票时间窗
+        if (EventSession.RULE_TIME_WINDOW.equals(session.getCheckinRule())
+                && (session.getCheckinStartTime() == null || session.getCheckinEndTime() == null)) {
+            throw new BizException(EventErrorCode.SESSION_INVALID);
+        }
+    }
+
+    private String appendReason(String remark, String entry) {
+        return remark == null || remark.isBlank() ? entry : remark + "\n" + entry;
+    }
+
+    /**
+     * 审核留痕文案（{@code event} 无审核专用列，故落到 remark）。
+     * 形如：{@code 【提交审核】2026-09-29 10:11:12 by 1001：意见}。
+     */
+    private String reviewRemark(String stage, Long operatorId, String opinion) {
+        String head = "【" + stage + "】" + LocalDateTime.now() + " by " + operatorId;
+        return opinion == null || opinion.isBlank() ? head : head + "：" + opinion;
+    }
+
+    /** 供 TicketTypeService 使用的日期归属查询（场次日期列表）。 */
+    public List<LocalDate> sessionDatesOf(Long eventId) {
+        return eventSessionMapper.selectList(
+                        new LambdaQueryWrapper<EventSession>().eq(EventSession::getEventId, eventId))
+                .stream().map(EventSession::getSessionDate).toList();
+    }
+}

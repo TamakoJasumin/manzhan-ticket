@@ -1,0 +1,490 @@
+package com.manzhan.domain.order.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.manzhan.common.core.PageQuery;
+import com.manzhan.common.core.PageResult;
+import com.manzhan.common.constant.GlobalConstants;
+import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.domain.event.entity.StockAdjustLog;
+import com.manzhan.domain.event.entity.TicketType;
+import com.manzhan.domain.event.mapper.StockAdjustLogMapper;
+import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import com.manzhan.domain.order.entity.Order;
+import com.manzhan.domain.order.entity.OrderItem;
+import com.manzhan.domain.order.entity.PaymentRecord;
+import com.manzhan.domain.order.entity.RefundApply;
+import com.manzhan.domain.order.error.OrderErrorCode;
+import com.manzhan.domain.order.mapper.OrderItemMapper;
+import com.manzhan.domain.order.mapper.OrderMapper;
+import com.manzhan.domain.order.mapper.PaymentRecordMapper;
+import com.manzhan.domain.order.mapper.RefundApplyMapper;
+import com.manzhan.domain.ticket.entity.Ticket;
+import com.manzhan.domain.ticket.mapper.TicketMapper;
+import com.manzhan.domain.user.entity.User;
+import com.manzhan.domain.user.mapper.UserMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+/**
+ * 订单查询与管理（ORD-01 ~ ORD-05，ADM-E01 ~ E03/E05/E06/E07）。
+ *
+ * <p>ORD-04（导出）的<b>取数</b>也收敛在此（{@link #listForExport} / {@link #itemsByOrderIds}）：
+ * 原先为避开跨批次写冲突单独开过影子服务，现已合并进本类（行为不变）。
+ *
+ * <p><b>读取策略</b>：共享单库，管理端经 manzhan-domain Service 直读（契约 §4.5 说明）。
+ * 列表的昵称/脱敏手机号由 user 表批量回填（phone 检索需 HMAC，待密钥配置落地，TODO）。
+ *
+ * <p><b>关单释放库存</b>（BR-STK-004）：PENDING_PAY → CLOSED 时按明细数量
+ * 释放 ticket_type.locked_stock，并写 stock_adjust_log（UNLOCK / CANCEL 来源）。
+ */
+@Service
+public class OrderService {
+
+    /** ORD-05 差异类型：订单已支付但无支付成功流水 */
+    public static final String DIFF_ORDER_WITHOUT_PAYMENT = "ORDER_WITHOUT_PAYMENT";
+
+    /** ORD-05 差异类型：订单实付金额与流水累计金额不一致 */
+    public static final String DIFF_AMOUNT_MISMATCH = "AMOUNT_MISMATCH";
+
+    /** ORD-04 单次导出行数上限（超出引导用户缩小筛选范围，防止打爆内存与 CSV 体积） */
+    private static final long MAX_EXPORT_ROWS = 20000L;
+
+    /** ORD-04 明细批量查询的分段大小：避免 IN 子句过长（MySQL max_allowed_packet / 参数上限） */
+    private static final int CHUNK_SIZE = 500;
+
+    /** ORD-05 差异类型：有支付成功流水但订单缺失 / 尚未支付 */
+    public static final String DIFF_PAYMENT_WITHOUT_ORDER = "PAYMENT_WITHOUT_ORDER";
+
+    /** 支付流水「支付成功」状态（payment_record.status） */
+    private static final String PAY_STATUS_SUCCESS = "SUCCESS";
+
+    /** 计入对账的订单状态：均发生过真实收款（含退款与已完成） */
+    private static final List<String> PAID_ORDER_STATUSES = List.of(
+            Order.STATUS_PAID, Order.STATUS_REFUND_APPLYING, Order.STATUS_REFUNDED,
+            Order.STATUS_COMPLETED);
+
+    /** ORD-05 单次对账允许的最大时间跨度（天），防止无界扫描 */
+    private static final long MAX_RECONCILE_DAYS = 31L;
+
+    private final OrderMapper orderMapper;
+    private final OrderItemMapper orderItemMapper;
+    private final PaymentRecordMapper paymentRecordMapper;
+    private final RefundApplyMapper refundApplyMapper;
+    private final TicketMapper ticketMapper;
+    private final UserMapper userMapper;
+    private final TicketTypeMapper ticketTypeMapper;
+    private final StockAdjustLogMapper stockAdjustLogMapper;
+
+    public OrderService(OrderMapper orderMapper,
+                        OrderItemMapper orderItemMapper,
+                        PaymentRecordMapper paymentRecordMapper,
+                        RefundApplyMapper refundApplyMapper,
+                        TicketMapper ticketMapper,
+                        UserMapper userMapper,
+                        TicketTypeMapper ticketTypeMapper,
+                        StockAdjustLogMapper stockAdjustLogMapper) {
+        this.orderMapper = orderMapper;
+        this.orderItemMapper = orderItemMapper;
+        this.paymentRecordMapper = paymentRecordMapper;
+        this.refundApplyMapper = refundApplyMapper;
+        this.ticketMapper = ticketMapper;
+        this.userMapper = userMapper;
+        this.ticketTypeMapper = ticketTypeMapper;
+        this.stockAdjustLogMapper = stockAdjustLogMapper;
+    }
+
+    // ==================== 查询（ORD-01/02） ====================
+
+    /** ORD-01：订单分页（多条件）。 */
+    public Page<Order> pageOrders(String orderNo, Long userId, Long eventId, String status,
+                                  String payType, LocalDateTime startTime, LocalDateTime endTime,
+                                  Long minAmount, Long maxAmount, PageQuery query) {
+        LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<>();
+        if (orderNo != null && !orderNo.isBlank()) {
+            wrapper.eq(Order::getOrderNo, orderNo);
+        }
+        if (userId != null) {
+            wrapper.eq(Order::getUserId, userId);
+        }
+        if (eventId != null) {
+            wrapper.eq(Order::getEventId, eventId);
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(Order::getStatus, status);
+        }
+        if (payType != null && !payType.isBlank()) {
+            wrapper.eq(Order::getPayType, payType);
+        }
+        if (startTime != null) {
+            wrapper.ge(Order::getCreatedAt, startTime);
+        }
+        if (endTime != null) {
+            wrapper.le(Order::getCreatedAt, endTime);
+        }
+        if (minAmount != null) {
+            wrapper.ge(Order::getPayAmount, minAmount);
+        }
+        if (maxAmount != null) {
+            wrapper.le(Order::getPayAmount, maxAmount);
+        }
+        wrapper.orderByDesc(Order::getCreatedAt).orderByDesc(Order::getId);
+        return orderMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+    }
+
+    /** 批量回填用户昵称 / 脱敏手机号，key = userId。 */
+    public Map<Long, User> usersByIds(List<Long> userIds) {
+        List<Long> distinct = userIds.stream().distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        return userMapper.selectBatchIds(distinct).stream()
+                .collect(Collectors.toMap(User::getId, u -> u));
+    }
+
+    public Order requireOrder(Long id) {
+        Order order = orderMapper.selectById(id);
+        if (order == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        return order;
+    }
+
+    /** ORD-02：详情聚合（一次取齐 items / payments / tickets / refunds）。 */
+    public Map<String, Object> orderDetail(Long id) {
+        Order order = requireOrder(id);
+        List<OrderItem> items = orderItemMapper.selectList(
+                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, id));
+        List<PaymentRecord> payments = paymentRecordMapper.selectList(
+                new LambdaQueryWrapper<PaymentRecord>().eq(PaymentRecord::getOrderId, id));
+        List<Ticket> tickets = ticketMapper.selectList(
+                new LambdaQueryWrapper<Ticket>().eq(Ticket::getOrderId, id));
+        List<RefundApply> refunds = refundApplyMapper.selectList(
+                new LambdaQueryWrapper<RefundApply>().eq(RefundApply::getOrderId, id));
+        // 简版时间轴：状态字段时间列直接映射（操作日志时间轴待 admin_operation_log 关联落地）
+        var timeline = new java.util.ArrayList<Map<String, Object>>();
+        timeline.add(Map.of("time", order.getCreatedAt(), "event", "创建订单", "operator", "用户"));
+        if (order.getPayTime() != null) {
+            timeline.add(Map.of("time", order.getPayTime(), "event", "支付成功", "operator", "系统"));
+        }
+        if (order.getCloseTime() != null) {
+            timeline.add(Map.of("time", order.getCloseTime(), "event", "订单关闭",
+                    "operator", "系统/运营", "remark", order.getCloseReason()));
+        }
+        if (order.getFinishTime() != null) {
+            timeline.add(Map.of("time", order.getFinishTime(), "event", "订单完成", "operator", "系统"));
+        }
+        return Map.of(
+                "order", order,
+                "items", items,
+                "payments", payments,
+                "tickets", tickets,
+                "refunds", refunds,
+                "timeline", timeline
+        );
+    }
+
+    // ==================== 对账（ORD-05，ADM-E06） ====================
+
+    /**
+     * ORD-05：订单与支付流水比对，产出<b>差异单</b>（只读，不写任何表）。
+     *
+     * <p>比对口径（两侧均按 {@code Asia/Shanghai} 时间，左闭右开 {@code [start, end)}）：
+     * <ul>
+     *   <li>订单侧：状态 ∈ {@code PAID/REFUND_APPLYING/REFUNDED/COMPLETED}，按 {@code pay_time} 取；</li>
+     *   <li>流水侧：状态 = {@code SUCCESS}，按 {@code callback_time} 取，按 {@code order_id} 汇总；</li>
+     *   <li>{@code ORDER_WITHOUT_PAYMENT}：订单已支付但无成功支付流水；</li>
+     *   <li>{@code AMOUNT_MISMATCH}：两侧笔数存在但累计金额不相等（含部分多笔合并支付）；</li>
+     *   <li>{@code PAYMENT_WITHOUT_ORDER}：有成功流水但订单不存在 / 未处于已支付状态。</li>
+     * </ul>
+     *
+     * <p><b>为什么不用 SQL JOIN</b>：差异本质是「两侧集合差」而非表连接；
+     * 在应用层做一次全量比对可读性更好，也避免把保留字 {@code `order`} 嵌进复杂 SQL。
+     * 为防止无界扫描，时间跨度强制 ≤ 31 天（未传起止时间时默认取当日）。
+     *
+     * @param startTime 起始时间（含），为 null 时取当日 00:00:00
+     * @param endTime   结束时间（不含），为 null 时取次日 00:00:00
+     * @param query     分页参数，差异单为内存分页（total 为本批次差异总数）
+     */
+    public PageResult<Map<String, Object>> reconcile(LocalDateTime startTime, LocalDateTime endTime,
+                                                     PageQuery query) {
+        LocalDateTime from = startTime;
+        LocalDateTime to = endTime;
+        if (from == null && to == null) {
+            LocalDate today = LocalDate.now(ZoneId.of(GlobalConstants.ZONE_ASIA_SHANGHAI));
+            from = today.atStartOfDay();
+            to = from.plusDays(1);
+        }
+        if (from == null || to == null) {
+            throw new BizException(40002, "起止时间必须成对提供");
+        }
+        if (!to.isAfter(from)) {
+            throw new BizException(40002, "结束时间必须晚于开始时间");
+        }
+        if (from.plusDays(MAX_RECONCILE_DAYS).isBefore(to)) {
+            throw new BizException(40002, "对账时间范围不得超过 " + MAX_RECONCILE_DAYS + " 天");
+        }
+
+        List<Order> orders = orderMapper.selectList(new LambdaQueryWrapper<Order>()
+                .in(Order::getStatus, PAID_ORDER_STATUSES)
+                .ge(Order::getPayTime, from)
+                .lt(Order::getPayTime, to));
+        List<PaymentRecord> payments = paymentRecordMapper.selectList(
+                new LambdaQueryWrapper<PaymentRecord>()
+                        .eq(PaymentRecord::getStatus, PAY_STATUS_SUCCESS)
+                        .ge(PaymentRecord::getCallbackTime, from)
+                        .lt(PaymentRecord::getCallbackTime, to));
+
+        Map<Long, Order> orderById = orders.stream()
+                .collect(Collectors.toMap(Order::getId, order -> order, (a, b) -> a));
+        Map<Long, List<PaymentRecord>> paysByOrderId = payments.stream()
+                .collect(Collectors.groupingBy(PaymentRecord::getOrderId));
+
+        List<DiffRow> rows = new ArrayList<>();
+        // ① 订单侧：缺流水 / 金额不一致
+        for (Order order : orders) {
+            List<PaymentRecord> pays = paysByOrderId.getOrDefault(order.getId(), List.of());
+            long paySum = pays.stream()
+                    .mapToLong(p -> p.getAmount() == null ? 0L : p.getAmount()).sum();
+            long orderAmount = order.getPaidAmount() == null ? 0L : order.getPaidAmount();
+            if (pays.isEmpty()) {
+                rows.add(new DiffRow(order.getPayTime(), diffRow(DIFF_ORDER_WITHOUT_PAYMENT,
+                        order, pays, paySum, "订单已支付但缺少支付成功流水")));
+            } else if (paySum != orderAmount) {
+                rows.add(new DiffRow(order.getPayTime(), diffRow(DIFF_AMOUNT_MISMATCH,
+                        order, pays, paySum,
+                        "订单实付金额与支付流水累计金额不一致（差额 "
+                                + (paySum - orderAmount) + " 分）")));
+            }
+        }
+        // ② 流水侧：有流水但订单缺失 / 未处于已支付状态
+        for (Map.Entry<Long, List<PaymentRecord>> entry : paysByOrderId.entrySet()) {
+            if (orderById.containsKey(entry.getKey())) {
+                continue;
+            }
+            List<PaymentRecord> pays = entry.getValue();
+            long paySum = pays.stream()
+                    .mapToLong(p -> p.getAmount() == null ? 0L : p.getAmount()).sum();
+            rows.add(new DiffRow(pays.get(0).getCallbackTime(),
+                    diffRow(DIFF_PAYMENT_WITHOUT_ORDER, null, pays, paySum,
+                            "存在支付成功流水但订单不存在或尚未支付")));
+        }
+
+        rows.sort(Comparator.comparing(DiffRow::sortTime,
+                Comparator.nullsLast(Comparator.reverseOrder())));
+        long total = rows.size();
+        long pageNum = query.normalizedPageNum();
+        long pageSize = query.normalizedPageSize();
+        long offset = Math.min((pageNum - 1) * pageSize, total);
+        long limit = Math.min(pageSize, total - offset);
+        List<Map<String, Object>> list = rows.subList((int) offset, (int) (offset + limit))
+                .stream().map(DiffRow::row).toList();
+        return PageResult.of(list, total, pageNum, pageSize);
+    }
+
+    /** 组装一行差异单明细（金额为「分」）。 */
+    private Map<String, Object> diffRow(String diffType, Order order, List<PaymentRecord> pays,
+                                        long paySum, String description) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("diffType", diffType);
+        row.put("description", description);
+        row.put("orderId", order == null ? (pays.isEmpty() ? null : pays.get(0).getOrderId())
+                : order.getId());
+        row.put("orderNo", order == null ? (pays.isEmpty() ? null : pays.get(0).getOrderNo())
+                : order.getOrderNo());
+        row.put("orderStatus", order == null ? null : order.getStatus());
+        row.put("userId", order == null ? (pays.isEmpty() ? null : pays.get(0).getUserId())
+                : order.getUserId());
+        row.put("eventId", order == null ? null : order.getEventId());
+        row.put("payType", order == null ? null : order.getPayType());
+        row.put("payTime", order == null ? null : order.getPayTime());
+        row.put("orderAmount", order == null ? 0L
+                : (order.getPaidAmount() == null ? 0L : order.getPaidAmount()));
+        row.put("paymentAmount", paySum);
+        row.put("diffAmount", paySum - (order == null ? 0L
+                : (order.getPaidAmount() == null ? 0L : order.getPaidAmount())));
+        row.put("paymentCount", pays.size());
+        row.put("outTradeNos", pays.stream().map(PaymentRecord::getOutTradeNo)
+                .filter(java.util.Objects::nonNull).collect(Collectors.joining(",")));
+        row.put("transactionIds", pays.stream().map(PaymentRecord::getTransactionId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.joining(",")));
+        row.put("callbackTime", pays.isEmpty() ? null : pays.get(0).getCallbackTime());
+        return row;
+    }
+
+    /** 差异单行 + 排序键（本地 record，仅用于对账方法内部的排序）。 */
+    private record DiffRow(LocalDateTime sortTime, Map<String, Object> row) {
+    }
+
+    // ==================== 导出取数（ORD-04，ADM-E05） ====================
+
+    /**
+     * ORD-04：按列表页筛选条件取全部订单（<b>不分页</b>）。
+     *
+     * <p>筛选条件与 {@link #pageOrders} 逐一等价（同一字段、同一比较符），
+     * 保证「列表页看到的 = 导出的」。
+     *
+     * <p>⚠️ {@code order} 是 MySQL 保留字：{@link Order} 实体已在
+     * {@code @TableName("`order`")} 处加反引号处理，MyBatis-Plus 生成的 SQL
+     * 均自动带反引号，故此处不拼接任何 SQL 字符串。
+     *
+     * @return 订单列表（{@code created_at DESC, id DESC}）
+     */
+    public List<Order> listForExport(String orderNo, Long userId, Long eventId, String status,
+                                     String payType, LocalDateTime startTime, LocalDateTime endTime,
+                                     Long minAmount, Long maxAmount) {
+        LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<>();
+        if (orderNo != null && !orderNo.isBlank()) {
+            wrapper.eq(Order::getOrderNo, orderNo);
+        }
+        if (userId != null) {
+            wrapper.eq(Order::getUserId, userId);
+        }
+        if (eventId != null) {
+            wrapper.eq(Order::getEventId, eventId);
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(Order::getStatus, status);
+        }
+        if (payType != null && !payType.isBlank()) {
+            wrapper.eq(Order::getPayType, payType);
+        }
+        if (startTime != null) {
+            wrapper.ge(Order::getCreatedAt, startTime);
+        }
+        if (endTime != null) {
+            wrapper.le(Order::getCreatedAt, endTime);
+        }
+        if (minAmount != null) {
+            wrapper.ge(Order::getPayAmount, minAmount);
+        }
+        if (maxAmount != null) {
+            wrapper.le(Order::getPayAmount, maxAmount);
+        }
+        wrapper.orderByDesc(Order::getCreatedAt).orderByDesc(Order::getId);
+
+        Long count = orderMapper.selectCount(wrapper);
+        if (count != null && count > MAX_EXPORT_ROWS) {
+            throw new BizException(40002,
+                    "导出行数超过上限（" + MAX_EXPORT_ROWS + " 条），请缩小筛选范围后重试");
+        }
+        return orderMapper.selectList(wrapper);
+    }
+
+    /**
+     * ORD-04：批量取订单明细（票种 / 场次 / 数量 / 金额），用于导出时拼「票种明细」列。
+     *
+     * @param orderIds 订单 ID 列表
+     * @return key = orderId，value = 该订单的明细行
+     */
+    public Map<Long, List<OrderItem>> itemsByOrderIds(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> distinct = orderIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, List<OrderItem>> result = new HashMap<>();
+        for (int from = 0; from < distinct.size(); from += CHUNK_SIZE) {
+            int to = Math.min(from + CHUNK_SIZE, distinct.size());
+            List<Long> chunk = distinct.subList(from, to);
+            for (OrderItem item : orderItemMapper.selectList(
+                    new LambdaQueryWrapper<OrderItem>().in(OrderItem::getOrderId, chunk))) {
+                if (item.getOrderId() == null) {
+                    continue;
+                }
+                result.computeIfAbsent(item.getOrderId(), k -> new ArrayList<>()).add(item);
+            }
+        }
+        return result;
+    }
+
+    // ==================== 管理（ORD-03 关单） ====================
+
+    /** ORD-03：关闭未支付订单。仅 PENDING_PAY；释放锁定库存并写 UNLOCK 流水；幂等。 */
+    @Transactional
+    public Order closeOrder(Long operatorId, Long id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BizException(OrderErrorCode.CLOSE_REASON_REQUIRED);
+        }
+        Order order = orderMapper.selectById(id);
+        if (order == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        if (Order.STATUS_CLOSED.equals(order.getStatus())) {
+            return order; // 幂等
+        }
+        if (!Order.STATUS_PENDING_PAY.equals(order.getStatus())) {
+            throw new BizException(OrderErrorCode.PAID_CANNOT_CLOSE);
+        }
+        // 释放锁定库存（BR-STK-004）
+        List<OrderItem> items = orderItemMapper.selectList(
+                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, id));
+        for (OrderItem item : items) {
+            if (item.getQuantity() == null || item.getQuantity() <= 0) {
+                continue;
+            }
+            TicketType tt = ticketTypeMapper.selectById(item.getTicketTypeId());
+            if (tt == null) {
+                continue;
+            }
+            int beforeLocked = tt.getLockedStock();
+            int afterLocked = Math.max(0, beforeLocked - item.getQuantity());
+            int beforeAvailable = tt.getAvailableStock();
+            int afterAvailable = beforeAvailable + (beforeLocked - afterLocked);
+            tt.setLockedStock(afterLocked);
+            tt.setAvailableStock(afterAvailable);
+            ticketTypeMapper.updateById(tt);
+            stockAdjustLogMapper.insert(buildUnlockLog(tt, item, beforeLocked, afterLocked,
+                    beforeAvailable, afterAvailable, operatorId, reason));
+        }
+        order.setStatus(Order.STATUS_CLOSED);
+        order.setCloseTime(LocalDateTime.now());
+        order.setCloseReason(reason);
+        order.setUpdatedBy(operatorId);
+        orderMapper.updateById(order);
+        return order;
+    }
+
+    private StockAdjustLog buildUnlockLog(TicketType tt, OrderItem item, int beforeLocked,
+                                          int afterLocked, int beforeAvailable, int afterAvailable,
+                                          Long operatorId, String reason) {
+        StockAdjustLog log = new StockAdjustLog();
+        log.setTicketTypeId(tt.getId());
+        log.setTicketTypeName(tt.getName());
+        log.setEventId(tt.getEventId());
+        log.setSessionId(tt.getSessionId());
+        log.setAdjustType(StockAdjustLog.TYPE_UNLOCK);
+        log.setSource(StockAdjustLog.SOURCE_CANCEL);
+        log.setBeforeTotalStock(tt.getTotalStock());
+        log.setAfterTotalStock(tt.getTotalStock());
+        log.setBeforeLockedStock(beforeLocked);
+        log.setAfterLockedStock(afterLocked);
+        log.setBeforeAvailableStock(beforeAvailable);
+        log.setAfterAvailableStock(afterAvailable);
+        log.setChangeValue(afterAvailable - beforeAvailable);
+        log.setReason("订单关闭释放锁定库存：" + reason + "（明细 " + item.getTicketTypeName()
+                + " x" + item.getQuantity() + "）");
+        log.setRelatedOrderId(item.getOrderId());
+        log.setOperatorId(operatorId);
+        log.setOperatorName(null); // 应用层传入或留空，管理端记录在操作日志
+        log.setOperateTime(LocalDateTime.now());
+        return log;
+    }
+}

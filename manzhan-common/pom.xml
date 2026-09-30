@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.manzhan</groupId>
+    <artifactId>manzhan-ticket</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>manzhan-common</artifactId>
+  <packaging>jar</packaging>
+  <name>manzhan-common</name>
+  <description>公共模块：统一响应体、异常体系、常量、工具类、Redis 配置、Web 横切（traceId / 全局异常）</description>
+
+  <!--
+    模块定位：叶子模块，不依赖 manzhan-domain。
+    关键纪律：Web 相关依赖一律 <optional>true</optional>，不向 manzhan-domain 传递，
+             以保证 domain 保持纯业务内核（见 ARCHITECTURE.md §2.2）。
+             包内同样按职责隔离：
+               core / error / constant / util / config  → 零 Web 依赖，domain 可安全引用
+               web / redis                              → 仅供 api 模块加载
+  -->
+  <dependencies>
+    <!-- ===== Web 横切（optional：不传递给 domain） ===== -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <!-- ===== Redis / 分布式锁（C 端与管理端共用，非 optional） ===== -->
+    <dependency>
+      <groupId>org.redisson</groupId>
+      <artifactId>redisson-spring-boot-starter</artifactId>
+    </dependency>
+
+    <!-- ===== JWT ===== -->
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-impl</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-jackson</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <!-- ===== 配置元数据 / Lombok（optional：不传递） ===== -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!-- 本模块不含启动类，必须关闭 repackage，否则 package 阶段报 "Unable to find main class" -->
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <skip>true</skip>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,0 +1,93 @@
+# ===================== Java / Maven =====================
+target/
+build/
+out/
+*.class
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+
+# ===================== Node / 前端 =====================
+node_modules/
+dist/
+dist-ssr/
+unpackage/
+.mini-ide/
+.project
+stats.json
+*.tsbuildinfo
+.npm/
+.pnpm-store/
+yarn-error.log
+npm-debug.log*
+pnpm-debug.log*
+
+# ===================== IDE =====================
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+!.vscode/extensions.json
+*.swp
+*.swo
+
+# ===================== 操作系统 =====================
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ============ 敏感配置与密钥（严禁入库）============
+# 微信 AppSecret / 支付密钥 / 数据库密码等一律走环境变量或配置中心
+application-local.yml
+application-local.yaml
+application-local.properties
+*-local.yml
+.env
+.env.*
+!.env.example
+# 前端 .env 只含 API 前缀（/api），无密钥，需入库
+!manzhan-admin-web/.env.development
+!manzhan-admin-web/.env.production
+*.p12
+*.pem
+*.key
+*.jks
+apiclient_cert*
+apiclient_key*
+
+# 配置模板必须入库。
+# 注意：反向规则（!）必须放在上面的忽略规则【之后】——gitignore 是后匹配优先，
+# 若写在 *-local.yml 之前会被其覆盖而失效。
+!*.example.yml
+!*.example.yaml
+
+# 任何带 secret 字样的 profile 文件一律禁止入库
+application-*-secret.yml
+application-secret*.yml
+
+# ===================== 日志与临时文件 =====================
+logs/
+*.log
+
+# ===================== 运行时生成（不入库）=====================
+# 文件上传本地落盘目录（COM-01）、验证码本地存储等运行时产物
+uploads/
+.captcha.json
+*.tmp
+*.bak
+*.orig
+*.rej
+hs_err_pid*.log
+replay_pid*.log
+.attach_pid*
+
+# ===================== 构建产物与工具元数据 =====================
+.flattened-pom.xml
+.mvnd/
+
+# ============ AI 助手本地工作区状态（不入库）============
+.workbuddy/

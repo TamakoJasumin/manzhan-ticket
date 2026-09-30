@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.manzhan</groupId>
+    <artifactId>manzhan-ticket</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>manzhan-api-c</artifactId>
+  <packaging>jar</packaging>
+  <name>manzhan-api-c</name>
+  <description>小程序 C 端服务（端口 8080）：登录、活动浏览、下单、支付回调、出票、票券、报名、留言</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.manzhan</groupId>
+      <artifactId>manzhan-common</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.manzhan</groupId>
+      <artifactId>manzhan-domain</artifactId>
+    </dependency>
+
+    <!-- ===== Web（本模块非 optional，承接 common 中 optional 的 web 依赖） ===== -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+
+    <!-- ===== 接口文档（local/dev/remote 启用，prod 关闭） ===== -->
+    <dependency>
+      <groupId>com.baizhukui</groupId>
+      <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <!--
+    注意：C 端【不引入 Flyway】。
+    Flyway 迁移脚本位于 manzhan-common 的 resources/db/migration，
+    但只有 manzhan-api-admin 执行迁移（唯一写入方），避免两个进程争抢 flyway_schema_history。
+    详见 docs/ARCHITECTURE.md §9。
+  -->
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>

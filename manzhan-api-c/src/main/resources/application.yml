@@ -1,0 +1,43 @@
+# =====================================================================
+# 漫展票务 · C 端小程序服务（manzhan-api-c）
+# 端口 8080 ｜ 面向观众（微信小程序）
+#
+# 本文件只放「引导性」配置：应用名、端口、profile、公共配置引入。
+# 数据源等环境相关配置见 application-{local,dev,remote,prod}.yml。
+# 两端完全一致的配置见 manzhan-common 的 application-shared.yml。
+# =====================================================================
+
+spring:
+  application:
+    name: manzhan-api-c
+
+  profiles:
+    # 默认 local；部署时用环境变量 SPRING_PROFILES_ACTIVE 覆盖
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+  config:
+    # 公共配置来自 manzhan-common 的 resources/application-shared.yml
+    #
+    # 【刻意不加 optional:】 该 import 是 fail-fast 的：
+    # 若 manzhan-common 没被正确打包进依赖，应用会立刻启动失败
+    # （ConfigDataLocationNotFoundException），而不是带着残缺配置静默运行。
+    # 因此「启动失败」在这里是预期行为，不是配置写错了。
+    import: classpath:application-shared.yml
+
+  # C 端不引入 Flyway 依赖，数据库迁移由 manzhan-api-admin 独占执行。
+  # 这里显式写出 false 是为了让「谁负责迁移」这件事在代码里有据可查。
+  flyway:
+    enabled: false
+
+server:
+  port: 8080
+  # 只监听本机；对外唯一入口是 Nginx（见 docs/ARCHITECTURE.md §3）
+  address: 127.0.0.1
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+## 说明
+## - 接口路径前缀为 /api/**，健康检查为 /actuator/health（仅本机可达）
+## - 接口文档 /doc.html 仅 local / dev / remote 可用，prod 由 application-prod.yml 关闭
