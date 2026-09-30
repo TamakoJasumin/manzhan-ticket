@@ -61,6 +61,12 @@
       <artifactId>spring-boot-starter-aop</artifactId>
     </dependency>
 
+    <!-- Spring Cache 抽象（菜单/权限等静态配置走 Redis 缓存，避免每次请求查库） -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-cache</artifactId>
+    </dependency>
+
     <!--
       ===== Flyway（仅管理端持有）=====
       迁移脚本本身放在 manzhan-common 的 resources/db/migration，

@@ -12,6 +12,7 @@ import com.manzhan.domain.admin.error.AdminErrorCode;
 import com.manzhan.domain.admin.mapper.AdminRoleMapper;
 import com.manzhan.domain.admin.mapper.AdminUserMapper;
 import com.manzhan.domain.admin.mapper.AdminUserRoleMapper;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -130,6 +131,7 @@ public class AdminAccountService {
     // ==================== 写操作（SYS-02 ~ SYS-06） ====================
 
     /** SYS-02：新增管理员。返回新 ID。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public Long create(Long operatorId, String username, String rawPassword, String nickname,
                        String realName, String phone, String email, String remark,
@@ -209,6 +211,7 @@ public class AdminAccountService {
     }
 
     /** SYS-06：分配角色（全量覆盖）。超管不可改；角色必须存在且启用。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public void assignRoles(Long operatorId, Long id, List<Long> roleIds) {
         AdminUser user = requireUser(id);

@@ -14,6 +14,7 @@ import com.manzhan.domain.admin.mapper.AdminMenuMapper;
 import com.manzhan.domain.admin.mapper.AdminRoleMapper;
 import com.manzhan.domain.admin.mapper.AdminRoleMenuMapper;
 import com.manzhan.domain.admin.mapper.AdminUserRoleMapper;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -133,6 +134,7 @@ public class AdminRoleService {
     }
 
     /** SYS-12：全量覆盖角色的菜单/权限点。系统内置角色拒绝。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public void assignMenus(Long operatorId, Long roleId, List<Long> menuIds) {
         requireRole(roleId);
@@ -180,6 +182,7 @@ public class AdminRoleService {
     }
 
     /** SYS-14：新增菜单/权限点。permCode 全局唯一；MENU 必填 routePath、BUTTON 必填 permCode。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public Long createMenu(Long operatorId, Long parentId, String menuName, String menuType,
                            String routePath, String component, String permCode, String icon,
@@ -203,6 +206,7 @@ public class AdminRoleService {
     }
 
     /** SYS-15：编辑菜单/权限点（乐观锁；支持只调 parentId+sort 的拖拽排序）。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public void updateMenu(Long operatorId, Long id, Long parentId, String menuName, String menuType,
                            String routePath, String component, String permCode, String icon,
@@ -241,6 +245,7 @@ public class AdminRoleService {
     }
 
     /** SYS-16：删除菜单。有子节点 / 被角色引用均拒绝。 */
+    @CacheEvict(value = AdminRbacService.NAV_MENU_CACHE, allEntries = true)
     @Transactional
     public void deleteMenu(Long id) {
         requireMenu(id);

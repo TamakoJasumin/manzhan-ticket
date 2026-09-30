@@ -4,7 +4,9 @@ import com.manzhan.domain.admin.entity.AdminMenu;
 import com.manzhan.domain.admin.mapper.AdminMenuMapper;
 import com.manzhan.domain.admin.mapper.AdminRoleMapper;
 import com.manzhan.domain.admin.model.MenuNode;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +30,15 @@ public class AdminRbacService {
 
     /** 超管权限通配符（契约 API-AUTH-04） */
     public static final String PERM_WILDCARD = "*";
+
+    /**
+     * 导航菜单树缓存名。
+     *
+     * <p>菜单是静态配置，按「超管取全部 / 普通管理员按账号」缓存；
+     * 任意菜单 / 角色 / 账号-角色变更都经 {@code @CacheEvict(allEntries = true)} 整体失效
+     * （见 AdminRoleService、AdminAccountService 的写方法）。
+     */
+    public static final String NAV_MENU_CACHE = "nav:menu";
 
     private final AdminRoleMapper adminRoleMapper;
     private final AdminMenuMapper adminMenuMapper;
@@ -61,8 +72,13 @@ public class AdminRbacService {
     /**
      * 导航菜单树。
      *
+     * <p>结果按 {@code isSuper} 区分缓存：超管共享 {@code ALL} 一份，普通管理员按账号各自缓存。
+     * 缓存命中时不查库；仅在缓存未命中时走只读事务取数（避免每次请求都打非事务 SqlSession 日志）。
+     *
      * @param isSuper 超管取全部 DIR/MENU，其余按角色过滤
      */
+    @Cacheable(value = NAV_MENU_CACHE, key = "#isSuper ? 'ALL' : #adminUserId")
+    @Transactional(readOnly = true)
     public List<MenuNode> menuTreeOf(Long adminUserId, boolean isSuper) {
         List<AdminMenu> flat;
         if (isSuper) {
