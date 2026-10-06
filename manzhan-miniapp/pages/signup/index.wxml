@@ -1,0 +1,8 @@
+<view class="signup">
+  <text class="signup-title">{{title}}</text>
+  <text class="signup-desc">{{desc}}</text>
+
+  <view class="signup-status">
+    <text class="signup-status-text">功能建设中</text>
+  </view>
+</view>

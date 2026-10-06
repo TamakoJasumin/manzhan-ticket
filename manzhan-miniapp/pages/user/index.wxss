@@ -1,0 +1,33 @@
+/* 「我的」页样式（微信原生 WXSS：不支持 SCSS 嵌套，故全部扁平书写） */
+.user {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 80rpx 40rpx;
+}
+
+.user-title {
+  font-size: 48rpx;
+  font-weight: 600;
+  color: #222222;
+}
+
+.user-desc {
+  margin-top: 32rpx;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #666666;
+  text-align: center;
+}
+
+.user-status {
+  margin-top: 48rpx;
+  padding: 16rpx 40rpx;
+  border: 2rpx solid var(--color-border);
+  border-radius: 36rpx;
+}
+
+.user-status-text {
+  font-size: 26rpx;
+  color: #999999;
+}
