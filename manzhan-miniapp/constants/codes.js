@@ -220,8 +220,22 @@ const FALLBACK_MESSAGE = '请求失败，请稍后重试'
 /**
  * 业务码 → 中文兜底文案。
  *
- * 取值说明：契约中同一业务码存在多条文案者（多为同一码对应不同触发条件），
- * 本表取**主路径文案**，并在行尾以注释标注另一条口径，避免对象字面量键冲突覆盖。
+ * 取值说明：**已用脚本与契约 §3 逐条比对**，现存 12 条与契约字面不一致，全部为有意为之，
+ * 分类如下（另 2 条原不一致项 `40403` / `40811` 已在 D-5 中对齐契约字面）：
+ *
+ * 1. **8 条剥离运行时占位符**：契约文案含 `{n}` / `{time}` / `{票种名}` 等变量，
+ *    而兜底文案发生在「后端没给 message」的场景，此时变量无值，展示 `{n}` 比不说更糟，
+ *    故只留可独立成句的部分 —— `41001` / `40103` / `40211` / `40212` / `40303` /
+ *    `40602` / `40703` / `40712`；
+ * 2. **2 条同码多文案合并**：`40704`（未开始 / 已结束）、`40812`（未实名 / 领自己发起的 /
+ *    已过期）在契约里是同一码对应多条文案，对象键唯一只能合并为中性文案；
+ *    （`40712` 同时属于第 1 类：既含 `{n}MB` 又是大小 / 格式两条文案）
+ * 3. **1 条内部术语不外露**：`40402` 契约字面「支付回调验签失败」是服务端回调概念
+ *    （HTTP 500），对用户无意义且易引发恐慌，改为「支付异常，请稍后重试」；
+ * 4. **1 条跨场景泛化**：`40110` 契约字面写「购票需完成实名认证」，但该码同时用于
+ *    退款 / 通行证（`BR-VAL-011`），写死「购票」会误导，改为不带场景的动作指向文案。
+ *
+ * 其余条目与契约字面完全一致。
  */
 const CODE_MESSAGE = {
   0: 'success',
@@ -268,8 +282,8 @@ const CODE_MESSAGE = {
   40217: '订单已超时，请重新下单',
   40218: '该证件在本场次已购买过同类门票，无法重复购买',
   40401: '订单已关闭，无法支付',
-  40402: '支付异常，请稍后重试',
-  40403: '支付金额异常，请重新下单',
+  40402: '支付异常，请稍后重试', // 契约字面「支付回调验签失败」为服务端内部术语，不外露给用户
+  40403: '支付金额不一致，请重新下单',
   40404: '微信下单失败，请稍后重试',
   40405: '支付结果处理中，请稍后查看',
 
@@ -300,7 +314,9 @@ const CODE_MESSAGE = {
   40104: '该实名已用于购票，不可删除',
   40105: '请输入真实的姓名',
   40106: '暂仅支持中华人民共和国居民身份证',
-  40110: '需完成实名认证后才能继续操作', // PRD Q6：购票 / 入场 / 通行证均要求实名
+  // 契约字面为「购票需完成实名认证，请先完成实名登记」，但该码跨购票/退款/通行证三场景，
+  // 故去掉「购票」限定、保留动作指向（D-5）
+  40110: '请先完成实名认证后再继续',
   40111: '实名信息不存在或无权访问',
 
   40801: '留言包含违规内容（涉及票务交易），请修改后再发布',
@@ -308,8 +324,9 @@ const CODE_MESSAGE = {
   40803: '账号已被限制，暂无法发布留言',
   40804: '留言内容长度需在 1-1000 字之间',
   40805: '该活动已结束，留言板已关闭',
-  40811: '该票券不支持转让',
-  40812: '无法领取该转让，请确认是否符合条件', // 契约原为三条文案共用此码
+  40811: '已核销、已失效或退款中的票券不支持转让',
+  // 契约原为三条文案共用此码：未实名 / 领取自己发起的 / 转让已过期，只能合并为中性文案
+  40812: '无法领取该转让，请确认是否符合条件',
   40813: '该票券已被他人领取',
   40814: '该票券已转让过，不可再次转让',
   40815: '该类型通行证不支持转让',
@@ -331,13 +348,17 @@ const CODE_MESSAGE = {
  * 优先级：调用方优先文案（通常是服务端返回的 message）> 本表兜底文案 > 全站统一兜底文案。
  * 典型用法：`ui.toast(codes.messageOf(error.code, error.message))`。
  *
+ * 空值守卫：`code` 为 `null` / `undefined` / `''` 时**直接走兜底文案**，
+ * 绝不落到 `0` 号键上返回 `success` —— 空码说明服务端没给出判定，按失败处理才安全。
+ *
  * @param {number|string} code 业务码
  * @param {string} [preferred] 调用方优先文案（一般为服务端 message，可为空）
  * @returns {string} 可直接展示的中文文案
  */
 function messageOf(code, preferred) {
   if (typeof preferred === 'string' && preferred) return preferred
-  const mapped = CODE_MESSAGE[Number(code)]
+  if (code === null || code === undefined || code === '') return FALLBACK_MESSAGE
+  const mapped = CODE_MESSAGE[code]
   if (typeof mapped === 'string' && mapped) return mapped
   return FALLBACK_MESSAGE
 }
@@ -345,22 +366,15 @@ function messageOf(code, preferred) {
 /**
  * 是否为成功码。
  *
- * @param {number|string} code 业务码
- * @returns {boolean} true 表示成功
- */
-function isSuccess(code) {
-  return Number(code) === CODE_SUCCESS
-}
-
-/**
- * 是否为登录失效类错误（需清登录态 / 触发静默续期）。
+ * 空值守卫：只对**严格等于数字 0** 判成功。`null` / `undefined` / `''` / `false` / `[]`
+ * 在 `Number()` 下都会变成 0，早期实现因此会把「拿不到码」静默判成成功而掩盖真实错误，
+ * 这里改用严格相等，杜绝该类静默失败。
  *
  * @param {number|string} code 业务码
- * @returns {boolean} true 表示登录已过期
+ * @returns {boolean} true 表示成功（仅 code === 0）
  */
-function isUnauthorized(code) {
-  const value = Number(code)
-  return value === CODE_UNAUTHORIZED || value === CODE_REFRESH_INVALID
+function isSuccess(code) {
+  return code === CODE_SUCCESS
 }
 
 /**
@@ -374,24 +388,10 @@ function isForbidden(code) {
 }
 
 /**
- * 是否为「未实名」门槛拦截（PRD Q6：购票 / 入场 / 通行证需实名）。
- *
- * @param {number|string} code 业务码
- * @returns {boolean} true 表示需要引导实名
+ * ⚠️ 状态判定方法已在 T01 缺陷修复（D-4）中**迁移到 `utils/api-error.js` 的 ApiError 实例方法**
+ * （`isExpired()` / `isRealnameRequired()` / `isRateLimited()`，后者还能同时吃 HTTP 401 / 429），
+ * 本文件只保留**码常量本身**，不再提供判定函数，避免出现两处口径。
  */
-function isNeedRealname(code) {
-  return Number(code) === CODE_NEED_REALNAME
-}
-
-/**
- * 是否为限流。
- *
- * @param {number|string} code 业务码
- * @returns {boolean} true 表示被限流
- */
-function isRateLimited(code) {
-  return Number(code) === CODE_RATE_LIMITED
-}
 
 /**
  * 是否为「部分成功」（如购物车部分项预扣失败，需刷新购物车后继续）。
@@ -507,10 +507,7 @@ module.exports = {
   CODE_MESSAGE,
   messageOf,
   isSuccess,
-  isUnauthorized,
   isForbidden,
-  isNeedRealname,
-  isRateLimited,
   isPartialFailure,
   isDuplicateSubmit,
 }

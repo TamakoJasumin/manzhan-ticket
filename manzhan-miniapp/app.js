@@ -20,6 +20,30 @@ const HEALTH_PATH = '/actuator/health'
 /** 自测请求超时时间（毫秒） */
 const HEALTH_TIMEOUT = 10000
 
+/**
+ * 取基础库版本号（仅用于启动自检打印）。
+ *
+ * 兼容评估（D-8）：`wx.getSystemInfoSync()` 自基础库 **2.20.1** 起被官方标记废弃，
+ * 拆分为 `getAppBaseInfo` / `getDeviceInfo` / `getSystemSetting`。
+ * 但本工程的兼容基线低于 2.20.1（下方自检注释已声明 2.10.0 起才保证 `Promise.finally`），
+ * **直接替换为新 API 会把最低基础库要求抬到 2.20.1**，属于 T01 不该承担的兼容风险。
+ * 因此采用**能力探测**：新 API 存在时用新 API（同时消除废弃告警），
+ * 不存在时回落到旧 API；待后续基础库基线抬升后删掉回落分支即可。
+ *
+ * @returns {string} 基础库版本号，取不到时返回空串
+ */
+function getSdkVersion() {
+  if (typeof wx.getAppBaseInfo === 'function') {
+    const baseInfo = wx.getAppBaseInfo() || {}
+    return baseInfo.SDKVersion || ''
+  }
+  if (typeof wx.getSystemInfoSync === 'function') {
+    const systemInfo = wx.getSystemInfoSync() || {}
+    return systemInfo.SDKVersion || ''
+  }
+  return ''
+}
+
 App({
   globalData: {
     /** 后端网关地址（由 config/env.js 按运行环境自动给出） */
@@ -34,11 +58,11 @@ App({
 
   onLaunch() {
     // 基础库版本自检：低于 2.10.0 时不保证 Promise.finally 等 API 可用
-    const { SDKVersion } = wx.getSystemInfoSync()
+    // 取版本号的方式见 getSdkVersion() 注释（getSystemInfoSync 已废弃，做能力探测回落）
     console.log(
       '[manzhan] envVersion=' + env.envVersion,
       'baseURL=' + env.apiBaseUrl,
-      'SDK=' + SDKVersion
+      'SDK=' + getSdkVersion()
     )
 
     // 登录态粗判：真正的有效性由服务端 401 + 40001 判定

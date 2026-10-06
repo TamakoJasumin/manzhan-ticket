@@ -21,7 +21,7 @@ manzhan-miniapp/
 ├─ utils/
 │  ├─ config.js            转发层（转发 config/env.js + storage key），**不再持有环境开关**
 │  ├─ request.js           wx.request 统一封装（见下）
-│  ├─ api-error.js         ApiError：业务错误统一契约对象
+│  ├─ api-error.js         ApiError：业务错误统一契约对象 + 状态判定（isExpired/isRealnameRequired/isRateLimited）
 │  ├─ format.js            金额（分→元，全站唯一 /100）/ 时间（无时区偏移）/ 脱敏
 │  ├─ idgen.js             uuid() / idemKey(scope)
 │  ├─ emitter.js           事件总线（on/once/off/emit/clear）

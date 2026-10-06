@@ -69,13 +69,23 @@ function parseDate(input) {
 /**
  * 金额：分 → 元字符串（**全站唯一允许的 /100 之处**）。
  *
+ * 守卫约定（返回值**必定**是可直接展示的两位小数字符串，绝不出现 NaN / Infinity 字面量）：
+ * - `NaN` / `±Infinity` / 非数字 → 归一为 `'0.00'`。这些值来自脏数据或计算溢出，
+ *   与其把 `Infinity` 印在价格位上，不如显示 0 元并让问题在别处暴露；
+ * - **负号保留**（不做 `Math.abs` 归一）：业务上金额不应为负，一旦出现就是订单/优惠计算有 bug，
+ *   保留负号可以让缺陷在 UI 上立刻可见，取绝对值反而会把 bug 抹平；
+ * - `-0` / 极小的负数（如 -0.4 分）统一归一为 `'0.00'`，避免出现 `-0.00` 这种刺眼形态。
+ *
  * @param {number|string} fen 金额（分）
  * @returns {string} 两位小数的元字符串，如 5600 → '56.00'、32800 → '328.00'
  */
 function fen2yuan(fen) {
   const value = Number(fen)
-  if (isNaN(value)) return '0.00'
-  return (value / 100).toFixed(2)
+  if (!isFinite(value)) return '0.00'
+
+  const text = (value / 100).toFixed(2)
+  // 归一 -0.00：toFixed 会把 -0.4 之类输出成 '-0.00'
+  return text === '-0.00' ? '0.00' : text
 }
 
 /**
