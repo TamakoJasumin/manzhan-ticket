@@ -199,10 +199,14 @@
 |---|---|---|---|---|
 | `0` | 200 | success | 成功 | — |
 | `40000` | 500 | 系统繁忙，请稍后重试 | 未捕获异常 / DB 异常 / Redis 异常 | — |
-| `40002` | 200 | 参数不合法 | 请求参数非空 / 类型 / 长度校验失败 | `BR-VAL-002` |
+| `40002` | 400 | 参数不合法 | 请求参数非空 / 类型 / 长度校验失败 | `BR-VAL-002` |
 | `40004` | 429 | 操作过于频繁，请稍后再试 | 触发限流 | — |
 | `40005` | 200 | 请求重复提交，请勿重复操作 | 幂等键命中且首次请求仍在处理中 | — |
 | `40006` | 200 | 文件上传失败，请重试 | OSS/MinIO 上传异常 | — |
+
+> **变更说明（2026-10-01 拍板）**：C 端沿用共享 `GlobalExceptionHandler`，Bean Validation
+> 参数校验失败统一返回 **HTTP 400**（与管理端口径一致）；业务层显式
+> `throw new BizException(40002, ...)`（int 构造）仍为 HTTP 200。
 
 ### 3.2 鉴权与用户
 
@@ -3268,7 +3272,7 @@ Authorization: Bearer <accessToken>
 | 名称 | 我的通行证列表 |
 | 方法 + 路径 | `GET /api/passes` |
 | 需求编号 | ME-009 |
-| 业务规则 | `BR-PASS-001`（三类型）、`BR-PASS-007`（有效期）；索引 `idx_pass_user_status` |
+| 业务规则 | `BR-PASS-001`（**七类型**）、`BR-PASS-007`（有效期）；索引 `idx_pass_user_status` |
 | 鉴权 | 需登录 |
 | 前置条件 | 无 |
 
@@ -3292,7 +3296,7 @@ Authorization: Bearer <accessToken>
 | `passId` | string | 通行证 ID |
 | `passNo` | string | 通行证编号 |
 | `type` | string | `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` |
-| `typeName` | string | 类型中文名（`COSER 自由行` / `官方摄影师` / `工作人员`） |
+| `typeName` | string | 类型中文名（`COSER 自由行` / `官方摄影师` / `工作人员` / `参展商` / `合作伙伴` / `嘉宾` / `媒体`，与 `type` 七值一一对应） |
 | `eventId` | string | 绑定活动 ID |
 | `eventTitle` | string | 活动标题 |
 | `coverUrl` | string | 活动封面 |
@@ -3961,8 +3965,8 @@ SIGNUP
 
 | 项 | 约定 |
 |---|---|
-| accessToken | **2 小时**（`jwt.c.access-ttl`，可配置） |
-| refreshToken | **30 天**（`jwt.c.refresh-ttl`，可配置；**待业务确认**） |
+| accessToken | **2 小时**（`jwt.c.access-ttl-seconds = 7200`，可配置；**已裁决 2026-10-01**） |
+| refreshToken | **30 天**（`jwt.c.refresh-ttl-seconds = 2592000`，可配置；**已裁决 2026-10-01**） |
 | 刷新方式 | `POST /api/auth/refresh` 携带 refreshToken → 返回**新 accessToken + 新 refreshToken**（轮换） |
 | 旧令牌处理 | 刷新后旧 refreshToken 立即失效（Redis `c:refresh:{jti}` 标记已用，TTL 同 refreshToken） |
 | 会话失效 | 用户封禁 / 注销 → 清 Redis `c:session:{userId}`，accessToken 立即失效（**封禁即时生效**） |
@@ -4056,13 +4060,25 @@ SIGNUP
 | **`FAILED`** | **退款失败待人工** | 微信退款失败，等待人工重试；**可经人工重试回到 `REFUNDING`**，重试成功转 `REFUNDED`、判定不可退转 `REJECTED`；**对外展示文案为「退款处理中，请稍后关注」**（团队最终口径；见下方冲突说明） |
 | `REJECTED` | 已驳回 | 初审/复核驳回或人工终止（终态） |
 
-**通行证 `pass.type`**
+**通行证 `pass.type`（七值，口径以硬约束 #4 与 `BR-PASS-001` 为准）**
 
 | 值 | 中文名 | 说明 |
 |---|---|---|
-| `COSER_FREE` | COSER 自由行凭证 | 身份类资格凭证 |
-| `OFFICIAL_PHOTOGRAPHER` | 官方摄影师凭证 | 身份类资格凭证 |
-| `STAFF` | 工作人员 / 志愿者凭证（二者不区分） | 由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `COSER_FREE` | COSER 自由行凭证 | 身份类资格凭证；**走 C 端申请 + 资质审核**（`BR-PASS-003`） |
+| `OFFICIAL_PHOTOGRAPHER` | 官方摄影师凭证 | 身份类资格凭证；**走 C 端申请 + 资质审核**（`BR-PASS-004`） |
+| `STAFF` | 工作人员 / 志愿者凭证（二者不区分） | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `EXHIBITOR` | 摊位摊主 / 参展商凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `PARTNER` | 合作伙伴凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `GUEST` | 嘉宾凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `PRESS` | 媒体凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+
+> **七类一致语义（`BR-PASS-001` / `BR-PASS-009` / `pass.exempt_ticket=true`）**：
+> - **一律免门票**：七类持证人均免门票，凭**实体通行证**入场；**电子通行证不承担入场凭证职责**，只做「持证人即本人、且与实体证显示信息相符」的一致性核验。
+> - **一律不可转让**：`pass.status` 无 `TRANSFERRING` / `TRANSFERRED`，转让接口仅接受 `ticket`（硬约束 #4）。
+> - **核验不改状态**：核验只确认身份，`pass.status` 保持 `UNUSED`，可反复核验（`verifyCount` 累加）。
+> - **获取路径二分**：`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 两类走 C 端申请 + 管理端资质审核（落 `pass_apply`）；`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` 五类由主办方直接发放，**不产生 `pass_apply` 记录**（`BR-PASS-005` / `BR-PASS-006`）。
+> - **权威来源**：本节 1.1 硬约束 #4、`BUSINESS-RULES.md` §1 #4（`BR-PASS-001` / `BR-PASS-009`）、`DATA-MODEL.md` §6 `pass.type` 七行枚举。数据库列 `pass.type VARCHAR(32)` / `pass_apply.pass_type VARCHAR(32)` 容量充足，**七值无需 DDL 迁移**。
+> - **修订记录**：2026-10-01 本节原仅列 3 值（漏 `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`），与上述权威来源不一致，按硬约束 #4 补齐为七值（见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1）。
 
 **通行证 `pass.status`（独立三值枚举，不复用 `ticket.status`）**：`UNUSED`（待使用）/ `EXPIRED`（已失效）/ `VOIDED`（已作废）。**本期通行证不可转让**，无 `TRANSFERRING` / `TRANSFERRED`；**核验不改状态**，故无「已核验」态。C 端展示 **3 个 Tab**（全部 / 待使用 / 已失效，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）。**核验详情由 `verifyCount` + `firstVerifyTime` + `lastVerifyTime` 承载**。
 
@@ -4218,27 +4234,31 @@ qrToken     = Base64Url( signContent ) + "." + signature
 
 ## 9. 待确认事项汇总
 
-| # | 事项 | 影响接口 | 建议默认 |
+| # | 事项 | 影响接口 | 状态与取值 / 权威来源 |
 |---|---|---|---|
 | Q1 | ~~`ticket.status` 是否含 `VOIDED`~~ **已裁决：含，共 6 值** | `API-C-020` / `API-C-022` / 8.1 枚举 | 已按 6 值实现；待回填 `DATA-MODEL.md` / `BUSINESS-RULES.md`（`voidReason` 仅 `REFUND`/`ADMIN_VOID`，非状态值） |
 | Q2 | ~~`refund_apply.status` 是否含 `FAILED`~~ **已裁决：含，共 7 值** | `API-C-034` / `API-C-035` / 8.1 枚举 | 已按 7 值实现；对外文案统一「退款处理中」；待回填 `BUSINESS-RULES.md` D-03 |
 | Q3 | ~~通行证是否可转让~~ **已裁决：不可转让** | 5.10 / 5.11 / 8.1 | 已按不可转让实现；待回填 `BR-PASS-010` / `DATA-MODEL.md` U7 |
-| Q4 | refreshToken 有效期 | `API-C-002` | 建议 30 天 |
-| Q5 | accessToken 有效期 | 全局 | 建议 2 小时 |
-| Q6 | 单用户实名数量上限 `realname.max_count` | `API-C-029` | 建议 5 条 |
-| Q7 | 退票截止时间 `refund.deadline_hours` | `API-C-033` | 建议活动开始前 24 小时 |
-| Q8 | 报名退回重提次数 `signup.max_resubmit` | `API-C-103`（P1） | 建议 3 次 |
-| Q9 | 转让有效期 `transfer.expire_hours` / 次数 `transfer.max_times` | `API-C-040` | 建议 24 小时 / 1 次 |
-| Q10 | 留言敏感词命中策略 `message.intercept_action` | `API-C-032` | 建议默认 `REJECT`（返回 `40801`） |
-| Q11 | 消息/文件上传规格 `upload.max_size_mb` / `max_count` | `API-C-043` | 建议 10MB / 5 个 |
-| Q12 | ~~单笔订单上限 `order.max_items` / 每证限购 `limit_per_idcard`~~ **已裁决** | `API-C-013` | 已定：单笔订单上限 **6 张**、每证限购 **1 张**（一证一票）；另 `limit_per_order` 默认 **6 张**（可配置） |
-| Q13 | 支付超时 `order.pay_timeout_minutes` | `API-C-013` / `API-C-018` | 建议 15 分钟 |
-| Q14 | 场馆地图导航是否启用（经纬度） | `API-C-120`（P2） | 建议本期关闭 |
-| Q15 | 领取转让是否占用领取人限购额度 | `API-C-042` | 建议占用（`BR-RN-007` / D-11） |
+| Q4 | ~~refreshToken 有效期~~ **已裁决** | `API-C-002` / 全局 / 7.2 | **`jwt.c.refresh-ttl-seconds = 2592000`（30 天，可配置）**。权威来源：`BUSINESS-RULES.md` §10.1 第 **41** 项「已裁决（2026-10-01）」；代码已冻结于 `manzhan-api-c/src/main/resources/application.yml:51`（`refresh-ttl-seconds: 2592000`），`CJwtProperties` 默认值一致 |
+| Q5 | ~~accessToken 有效期~~ **已裁决** | 全局 / 7.2 | **`jwt.c.access-ttl-seconds = 7200`（2 小时，可配置）**。权威来源：`BUSINESS-RULES.md` §10.1 第 **40** 项「已裁决（2026-10-01）」；代码已冻结于 `application.yml:50`（`access-ttl-seconds: 7200`）。刷新为**轮换制**：旧 refreshToken 立即失效（Redis `c:refresh:{jti}` 标记已用，TTL 同 refreshToken） |
+| Q6 | ~~单用户实名数量上限 `realname.max_count`~~ **已裁决** | `API-C-029` | **5 条（可配置）**。权威来源：`BUSINESS-RULES.md` §10.1 第 **27** 项「已裁决（2026-09-29）」、`BR-RN-005`；超限文案「实名信息最多添加 {n} 条」 |
+| Q7 | ~~退票截止时间 `refund.deadline_hours`~~ **已裁决** | `API-C-033` | **24 小时**。判定式：`now <= session.start_time - refund_deadline_hours`（`BR-REF-005`）。权威来源：`BUSINESS-RULES.md` §10.1 第 **9** 项「已裁决（2026-09-29）」、`BR-REF-002` 条件③ |
+| Q8 | ~~报名退回重提次数 `signup.max_resubmit`~~ **已裁决** | `API-C-103`（P1） | **3 次（可配置）**。判定式：`return_count < signup_max_resubmit`，每次重提 `return_count += 1`；超限拒绝并提示「已超过重新提交次数上限（{n} 次），请联系主办方」。权威来源：`BUSINESS-RULES.md` §10.1 第 **19** 项「已裁决（2026-09-29）」、**D-09**、`BR-SIG-008` |
+| Q9 | ~~转让有效期 / 次数 `transfer.expire_hours` / `transfer.max_times`~~ **已裁决** | `API-C-040` | **24 小时 / 1 次（均可配置）**。有效期判定：`now > created_at + transfer_expire_hours` → `transfer_record.status = EXPIRED`、原票券回 `UNUSED`（`transfer-expire` 定时任务，每 10 分钟）；次数判定：`ticket.transfer_count < transfer_max_times`（一票一转让）。权威来源：`BUSINESS-RULES.md` §10.1 第 **21**（`transfer.expire_hours`）、第 **22**（`transfer.max_times`）两项，均「已裁决（2026-09-29）」；`BR-MSG-010` 条件⑦⑧、`BR-MSG-011` 条件④ |
+| Q10 | ~~留言敏感词命中策略 `message.intercept_action`~~ **已裁决** | `API-C-032` | **`REJECT`**（命中即拒绝，返回 `40801`）。可选值 `REJECT` / `REVIEW` / `REPLACE`，**取值已与 `message.intercept_type` 列对齐**（原列值 `INTERCEPT` / `PENDING` 已统一为 `REJECT` / `REVIEW`），无需映射。权威来源：`BUSINESS-RULES.md` §10.1 第 **24** 项「已裁决（2026-09-29）」、`BR-MSG-001` |
+| Q11 | ~~消息/文件上传规格 `upload.max_size_mb` / `max_count`~~ **已裁决** | `API-C-043` | **10MB / 5 个（均可配置）**；格式白名单 `jpg` / `jpeg` / `png` / `pdf`。权威来源：`BUSINESS-RULES.md` §10.1 第 **34** 项「已裁决（2026-09-29）」、`BR-SIG-005` |
+| Q12 | ~~单笔订单上限 `order.max_items` / 每证限购 `limit_per_idcard`~~ **已裁决** | `API-C-013` | 已定：单笔订单上限 **6 张**、每证限购 **1 张**（一证一票）；另 `limit_per_order` 默认 **6 张**（可配置）。限购按「票种类别 × 场次」维度累计（依 `ticket.ticket_category`，非 `ticket_type_id`），数据库唯一约束 `uk_ticket_identity` 兜底；`limit_scope` 默认 `PER_TICKET_TYPE`。权威来源：`BUSINESS-RULES.md` §10.1 第 **1**（`pay_timeout_minutes`）/ **2**（`order.max_items`）/ **3**（`limit_per_idcard`）/ **4**（`limit_per_order`）/ **5**（`limit_scope`）项、`BR-BUY-002`、`BR-RN-008`、**D-01** / **D-02** |
+| Q13 | 支付超时 `order.pay_timeout_minutes` | `API-C-013` / `API-C-018` | **15 分钟（可配置）**。双重语义：①订单支付超时关闭；②**下单锁库存时长**（`sold_stock += n` 且 Redis `available -= n` 的锁定窗口，`BR-STK-003`）。权威来源：`BUSINESS-RULES.md` §10.1 第 **1** 项（取值源自 PRD 非功能需求，状态列标注为「建议默认」；其与 `BR-STK-003`「默认 15 分钟」一致，**取值已冻结，实现按 15 分钟落地**）、`BR-STK-003` |
+| Q14 | 场馆地图导航是否启用（经纬度） | `API-C-120`（P2） | **仍未决**：建议本期关闭。`BUSINESS-RULES.md §10.1/§10.2` 无对应冻结条目（全库检索 `经纬度` / `场馆地图` 仅命中本契约），**无权威来源可引**；`API-C-120` 为 P2，不影响 T02/T03 的 P0 43 条 |
+| Q15 | ~~领取转让是否占用领取人限购额度~~ **已裁决** | `API-C-042` | **占用**（防借道突破限购）。与 `ticket.dedup_key` 生成列口径天然一致 —— `TRANSFERRED` 计入占用态，仅 `EXPIRED` / `VOIDED` 置 `NULL` 释放额度。权威来源：`BUSINESS-RULES.md` §10.1 第 **23** 项「已裁决（2026-09-29）」、**D-11**、`BR-MSG-011` 条件⑤；额度释放总规则见 `BR-RN-007`（`PENDING_PAY` / `CLOSED` 不占用，`PAID` / `COMPLETED` 占用，退款成功释放，`EXPIRED` 不释放） |
+
+> **2026-10-01 回填说明（Q4~Q15）**：Q4~Q13、Q15 原均标「建议 …」，但取值早已在 `BUSINESS-RULES.md §10.1` 冻结并在代码/规则中落地，现统一改为「已裁决」并标注权威来源条目号，**闭环 `ARCHITECTURE-C-EXPANSION.md` Part H 的 H-3**。**Q14 是本批唯一仍为「未决」的条目**（P2，无权威来源，不阻塞本期）。复核依据：`IMPLEMENTATION-GAP-AUDIT.md` §5.3 / §5.4。
 
 ---
 
-> **文档结束**。本契约为 C 端前后端并行开发的接口基线；字段命名以 `DATA-MODEL.md` 为准，规则编号以 `BUSINESS-RULES.md` 为准。第 9 章待确认项与 8.1 节枚举冲突需业务方拍板后冻结；任何字段级偏离需评审后修订本文件。
+> **文档结束**。本契约为 C 端前后端并行开发的接口基线；字段命名以 `DATA-MODEL.md` 为准，规则编号以 `BUSINESS-RULES.md` 为准。任何字段级偏离需评审后修订本文件。
+>
+> **2026-10-01 收口状态**：第 9 章 Q1~Q13、Q15 **已全部裁决并回填取值与权威来源**，**仅 Q14（场馆地图导航，P2）仍为未决** —— 无权威来源可引，不阻塞本期 P0 交付。8.1 节 `pass.type` 已按硬约束 #4 补齐为**七值**。本次收口共闭环 8 项文档一致性冲突（`pass.type` 三值、token TTL 未回填、Q6~Q15 未回填、枚举与上游不一致等），详见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1 / §5.3 / §5.4。
 
 
 

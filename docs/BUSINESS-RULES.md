@@ -167,9 +167,9 @@ stateDiagram-v2
 >
 > **`USED` 已删除（2026-09-29 裁决）**：通行证核验的职责是**确认持证人身份**（人证一致性），**不改变通行证生命周期状态**，因此原 `USED`（已核验）成为**永远不可达的死状态**，予以删除。核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` / `last_verify_admin_id` 四个字段承载 —— 这与 `DATA-MODEL.md` §5.4.3 原本就写明的「**核验与否不改变生命周期状态**（故不设 `verify_status`）」完全一致，本次裁决只是清掉了与之矛盾的残留枚举值。
 >
-> **历史记录口径提示**：本文档下游的裁决记录（`D-08`、`C-3`、附录「枚举扩展汇总」等）中出现的「`pass.status` 独立四值」表述，均指本次裁决**之前**的状态，以本节与第 10 章为准。
+> **历史记录口径提示**：本文档下游的裁决记录（`D-08`、`C-3`、附录「枚举扩展汇总」等）此前曾出现「`pass.status` 独立四值」表述，与本节三值口径矛盾。**该等残留已于 2026-10-06 全部订正为三值**（D-08 / C-3 / 枚举扩展汇总 / 枚举扩展需下游同步 四处，另含 §3.6.1 核心定性一句与 §3.6.2 流转矩阵三行），现全文口径统一为：**独立三值 `UNUSED` / `EXPIRED` / `VOIDED`**。
 
-### 2.7 转让记录 `transfer_record.status`（**建议枚举，待业务确认**）
+### 2.7 转让记录 `transfer_record.status`（**已裁决 2026-09-29，见 D-15**）
 
 ```mermaid
 stateDiagram-v2
@@ -418,20 +418,20 @@ stateDiagram-v2
 
 > **通行证不可转让（用户最终裁决）**：通行证是凭资质**人工审核发放**的身份类凭证，**不允许用户间转让、不可转借**。因此 `pass.status` **不存在** `TRANSFERRING` / `TRANSFERRED`，也没有任何转让入口。C 端「我的通行证」Tab 由原六态**收敛为三态**（待使用 / 已失效 / 已作废，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）；**「已核验」Tab 已移除**（对应 `USED` 于 2026-09-29 删除）。
 >
-> **核心定性（硬约束 #4）**：通行证是**身份类资格凭证**（证明"我是 coser / 官方摄影师 / 工作人员"），**不是"多次入场凭证"**。核验一次即 `USED`，不做 `entry_limit` 计数。多次入场只属于 VIP 票种（见 BR-VER-005）。
+> **核心定性（硬约束 #4）**：通行证是**身份类资格凭证**（证明"我是 coser / 官方摄影师 / 工作人员"），**不是"多次入场凭证"**。**核验不改变 `pass.status`**（核验职责仅为确认人证一致性），也不做 `entry_limit` 计数 —— 故原 `USED`（已核验）态已于 2026-09-29 删除，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` / `last_verify_admin_id` 承载。多次入场只属于 VIP 票种（见 BR-VER-005）。
 >
 > **`EXPIRED` 与 `VOIDED` 的区别**：`EXPIRED` = 超出有效期自然失效；`VOIDED` = 管理端**主动吊销**（如发现转借、资质造假、离职停用），不可核验，吊销原因记录在 `revoke_reason` / `void_reason` 字段。
 
 #### 3.6.2 流转矩阵
 
+> **口径订正（2026-10-06）**：本矩阵原含 `→ USED`（现场核验）、`USED → UNUSED`（撤销核验）、`USED → VOIDED` 三行，与 §3.6.1「独立三值、核验不改状态」（`USED` 已删）**自相矛盾**。现按三值口径删除该三行；「撤销核销」不改变通行证状态，只累加核验痕迹（见 `BR-PASS-008`）。
+
 | 当前状态 | 目标状态 | 触发动作 | 触发方 | 前置条件 | 副作用 |
 |---|---|---|---|---|---|
 | — | `UNUSED` | 审核通过并发放 | 管理端 | 用户已提交申请且审核通过（BR-PASS-002） | 生成通行证编号与二维码；绑定 `user_id` 与 `event_id`（如限定活动） |
-| `UNUSED` | `USED` | 现场核验 | 管理端 `VerifyService` | 通行证 `UNUSED`；在有效期内；场次（若有）匹配 | 写 `verify_record`（凭证类型=通行证）；写操作日志 |
+| `UNUSED` | `UNUSED`（**状态不变**） | 现场核验 | 管理端 `VerifyService` | 通行证 `UNUSED`；在有效期内；场次（若有）匹配 | **仅累加核验痕迹**：写 `verify_record`（凭证类型=通行证）、`verify_count += 1`、更新 `first_verify_time` / `last_verify_time` / `last_verify_admin_id`；**`pass.status` 保持 `UNUSED`**（可反复核验，无次数上限） |
 | `UNUSED` | `EXPIRED` | 超出有效期 | 系统定时任务 | `now > pass.valid_end` | 写过期日志 |
 | `UNUSED` | `VOIDED` | 管理端吊销 | 管理端 | 必填吊销原因（`revoke_reason`）；二次确认 | 记录 `void_reason` / `revoke_reason` / 操作人 / 时间；写 `admin_operation_log` |
-| `USED` | `UNUSED` | 撤销核验 | 管理端 | 仅超管/运营；有效期内 | 写撤销留痕 |
-| `USED` | `VOIDED` | 管理端吊销 | 管理端 | 必填吊销原因；二次确认（如核验后发现问题凭证） | 记录吊销留痕；写 `admin_operation_log` |
 | `EXPIRED` / `VOIDED` | — | 任何流转 | 任何方 | — | **终态** |
 | — | 任何状态 | **发起转让 / 领取转让** | 任何方 | — | **不允许**：通行证不可转让，接口直接拒绝（`40901`） |
 
@@ -448,7 +448,7 @@ stateDiagram-v2
 
 ### 3.7 转让记录状态机 `transfer_record`
 
-#### 3.7.1 状态枚举（**建议，待确认**）
+#### 3.7.1 状态枚举（**已裁决 2026-09-29，见 D-15**）
 
 | 状态码 | 中文名 | 含义 |
 |---|---|---|
@@ -603,7 +603,7 @@ stateDiagram-v2
 | 编号 | 规则描述 | 判定逻辑 | 违反文案 |
 |---|---|---|---|
 | `BR-REF-001` | **不支持自助退票** | 用户只能提交**申请**（`POST /api/orders/{id}/refund`），不能直接触发退款 | 前端不提供"一键退票"按钮，只有"申请退票" |
-| `BR-REF-002` | 可退条件（全部满足） | ①订单 `status ∈ {PAID, COMPLETED?}` → 实际为 `PAID`（`COMPLETED` 不可退）；②申请票券**未核销**（`status=UNUSED` 且 `used_count=0`）；③`now <= refund_deadline`：活动/场次开始时间前 `refund_deadline_hours`（**默认 24 小时，可配置，待业务确认**）；④活动未被取消（取消则全额直退，见 `BR-REF-013`）；⑤票券未过期；⑥票券未 `TRANSFERRING` | 见下表 |
+| `BR-REF-002` | 可退条件（全部满足） | ①订单 `status ∈ {PAID, COMPLETED?}` → 实际为 `PAID`（`COMPLETED` 不可退）；②申请票券**未核销**（`status=UNUSED` 且 `used_count=0`）；③`now <= refund_deadline`：活动/场次开始时间前 `refund_deadline_hours`（**默认 24 小时，可配置；已裁决 2026-09-29，见 §10.1 第 9 项**）；④活动未被取消（取消则全额直退，见 `BR-REF-013`）；⑤票券未过期；⑥票券未 `TRANSFERRING` | 见下表 |
 | `BR-REF-003` | 已核销不可退 | 申请单中若包含 `USED` 票券 → **剔除该票券**，仅对未核销票券部分退款 | 「已核销的门票不支持退款」 |
 | `BR-REF-004` | 活动已开始/已结束 | `now > session.start_time` → 拒绝 | 「活动已开始，门票不支持退款」 |
 | `BR-REF-005` | 超过退票截止时间 | `now > session.start_time - refund_deadline_hours` | 「已超过退票截止时间（活动开始前 {n} 小时），无法申请退票」 |
@@ -616,7 +616,7 @@ stateDiagram-v2
 | `BR-REF-007` | 两级审批 | `APPLIED`（客服/运营**初审**）→ `FIRST_APPROVED`（财务**复核**）→ `APPROVED` → `REFUNDING` → `REFUNDED` | 对齐 Q17/ADM-E04 |
 | `BR-REF-007b` | 角色分离 | 初审权限 `adm:refund:first-review`（运营/客服/超管）；复核权限 `adm:refund:final-review`（财务/超管）；**同一申请单的初审人与复核人不得为同一账号**（可配置，默认强制） | 合规要求 |
 | `BR-REF-008` | 驳回必填意见 | 初审/复核驳回时 `opinion` 非空 | 未填 →「请填写驳回原因」 |
-| `BR-REF-009` | 小额免复核（可配置） | `refund_amount <= refund.auto_approve_amount`（**默认 0 元 = 关闭**）时 `APPLIED → APPROVED` 直通 | 待业务确认 |
+| `BR-REF-009` | 小额免复核（可配置） | `refund_amount <= refund.auto_approve_amount`（**默认 0 元 = 关闭；已裁决 2026-09-29，见 §10.1 第 11 项**）时 `APPLIED → APPROVED` 直通 | — |
 | `BR-REF-010` | 并发审批锁 | 审批时加锁 `biz:lock:refund:review:{refundId}` | 防双批 |
 
 #### 4.5.3 部分退款
@@ -625,7 +625,7 @@ stateDiagram-v2
 |---|---|---|
 | `BR-REF-011` | 支持部分退款 | 一个订单可对**部分票券**发起退款（如 3 张票退 1 张）；退款金额按票券维度计算（BR-REF-014） |
 | `BR-REF-012` | 订单状态与部分退款 | 部分退款**不改订单为 `REFUNDED`**：审批中订单置 `REFUND_APPLYING`；退款成功后回 `PAID` 并累计 `order.refunded_amount`；仅当**订单下所有票券均退款成功且无已核销票券**时才置 `REFUNDED` |
-| `BR-REF-013` | 活动取消的全额直退 | 若管理端将活动标记「取消」，`ON_SALE → OFF_SHELF` + `cancel_flag=true`，系统**自动为全部 `PAID` 订单生成退款申请**并跳过初审直入 `FIRST_APPROVED`，全额退款 | **该能力 PRD 未明确，建议本期先不做自动直退，仅支持运营批量代客发起（待业务确认，见 D-05）** |
+| `BR-REF-013` | 活动取消的全额直退 | 若管理端将活动标记「取消」，`ON_SALE → OFF_SHELF` + `cancel_flag=true`，系统**自动为全部 `PAID` 订单生成退款申请**并跳过初审直入 `FIRST_APPROVED`，全额退款 | **已裁决 2026-09-29（D-05）：本期方案② —— 不做自动直退，仅支持运营批量代客发起**；上述「系统自动直退」为方案①，**本期不实现** |
 
 #### 4.5.4 退款金额与资金
 
@@ -633,7 +633,7 @@ stateDiagram-v2
 |---|---|---|
 | `BR-REF-014` | 退款金额计算 | 退款金额 = 申请退款的票券所对应的**实付金额分摊值**；`票券退款额 = round(该票券的 order_item 小计 × (order.pay_amount / order.total_amount), 2)`，四舍五入到分；若 `order.pay_amount = order.total_amount`（无优惠），则 `票券退款额 = 该票券单价` |
 | `BR-REF-015` | 优惠分摊 | 订单有优惠（`coupon` / 兑换码折扣）时，优惠**按票券数量/金额比例分摊**，退款时**不退还优惠金额**，只退实付部分 |
-| `BR-REF-016` | 手续费 | 本期**免手续费**（`refund_fee = 0`，**可配置，待业务确认**）；若启用，`实际退款额 = 应退额 - 手续费`（手续费不得为负） |
+| `BR-REF-016` | 手续费 | 本期**免手续费**（`refund_fee = 0`，**可配置；已裁决 2026-09-29，见 §10.1 第 10 项**）；若启用，`实际退款额 = 应退额 - 手续费`（手续费不得为负） |
 | `BR-REF-017` | 退款上限 | `Σ 已退金额 + 本次退款额 <= order.pay_amount`，禁止超额退款 |
 | `BR-REF-018` | 退款幂等 | 以 `out_refund_no`（平台生成，唯一）为幂等键；同一申请单重复执行退款仅调用一次微信 API |
 | `BR-REF-019` | 原路退回 | 退款统一走微信退款 API，退至用户**原支付账户**（JSAPI 原路退回） |
@@ -673,12 +673,12 @@ stateDiagram-v2
 |---|---|---|---|---|---|
 | `BR-SIG-001` | 报名窗口校验 | 提交报名 | `now ∈ [signup_item.signup_start_time, signup_item.signup_end_time]` | 未开始 →「报名尚未开始（开始时间 {time}）」；已结束 →「报名已结束」 | SIG-004/005 |
 | `BR-SIG-002` | 报名项目状态校验 | 提交报名 | `signup_item.status = OPEN`（未关闭、未结束） | 拒绝 →「该报名项目已结束」 | SIG-004 |
-| `BR-SIG-003` | 名额上限校验 | 提交报名 | `count(该项目的 APPROVED + PENDING 记录) < signup_item.quota`（**是否允许超额待确认，默认不允许**） | 拒绝 →「该报名名额已满」 | ADM-H01 |
+| `BR-SIG-003` | 名额上限校验 | 提交报名 | `count(该项目的 APPROVED + PENDING 记录) < signup_item.quota`（**不允许超额；已裁决 2026-09-29，见 `signup.allow_over_quota=false` / §10.1 第 20 项**） | 拒绝 →「该报名名额已满」 | ADM-H01 |
 | `BR-SIG-004` | 材料必填项 | 提交报名 | 按 `signup_item` 配置的表单字段逐项校验：`required=true` 的字段非空；附件类型的字段数量 ≥ 配置下限 | 拒绝 →「请完整填写报名信息」/「请上传{字段名}」 | SIG-005 |
 | `BR-SIG-005` | 附件规格校验 | 上传材料 | 单文件 ≤ `upload_max_size_mb`（**默认 10MB**）；格式白名单（`jpg/jpeg/png/pdf`，可配置）；数量 ≤ `upload_max_count`（**默认 5**） | 拒绝 →「文件大小不得超过 {n}MB」/「仅支持 jpg/png/pdf 格式」 | SIG-005 |
 | `BR-SIG-006` | 重复报名校验 | 提交报名 | 同一用户对同一 `signup_item` 不存在非终态记录（`PENDING`/`APPROVED`/`RETURNED`） | 拒绝 →「您已报名该项目，请勿重复提交」 | SIG-005 |
 | `BR-SIG-007` | 审核流转 | 管理端审核 | 见 3.4.2 状态机；`RETURNED` / `REJECTED` **必须填意见** | 未填 →「请填写审核意见」 | ADM-H03 |
-| `BR-SIG-008` | **退回后可重新提交的次数限制** | 重新提交 | `return_count < signup_max_resubmit`（**默认 3，可配置，待业务确认**）；每次重新提交 `return_count += 1` | 超限 →「已超过重新提交次数上限（{n} 次），请联系主办方」 | SIG-007、D-09 |
+| `BR-SIG-008` | **退回后可重新提交的次数限制** | 重新提交 | `return_count < signup_max_resubmit`（**默认 3，可配置；已裁决 2026-09-29，见 D-09 / §10.1 第 19 项**）；每次重新提交 `return_count += 1` | 超限 →「已超过重新提交次数上限（{n} 次），请联系主办方」 | SIG-007、D-09 |
 | `BR-SIG-009` | 重新提交窗口 | 重新提交 | 需仍在报名窗口内且项目 `status=OPEN` | 拒绝 →「报名已结束，无法重新提交」 | SIG-007 |
 | `BR-SIG-010` | 现场签到规则 | 签到 | ①记录 `status=APPROVED`；②`checked_in=0`（不可重复）；③在签到窗口内（建议 = 活动/场次起止时间，可配置提前量）；④签到时校验实名一致性（报名人 = 入场人） | 未通过 →「报名未通过，无法签到」；重复 →「您已完成签到，不可重复签到」；未开始 →「签到尚未开始」 | SIG-008、ADM-H07 |
 | `BR-SIG-011` | 手工补签 | 管理端补签 | 需 `adm:signup:checkin` 权限；必填补签原因；记录操作人 | 未填原因 →「请填写补签原因」 | ADM-H07 |
@@ -972,7 +972,7 @@ stateDiagram-v2
 |---|---|
 | **现象** | VIP 票 `entry_limit=N`，活动多日，用户跨场次多次入场 |
 | **处理策略** | VIP 票**默认绑定活动维度**（不绑定单一 `session_id`）→ 可在活动内任意场次核销 `N` 次；每次核销 `used_count += 1`，达上限才 `USED`（BR-VER-006） |
-| **兜底** | 若 VIP 票要求限定单场次，则 `session_id` 非空，核销时强校验场次匹配（校验项 6）；配置差异由 `ticket_type.session_bind_type ∈ {EVENT_WIDE, SINGLE_SESSION}` 控制（**待业务确认，见 D-14**） |
+| **兜底** | 若 VIP 票要求限定单场次，则 `session_id` 非空，核销时强校验场次匹配（校验项 6）；配置差异由 `ticket_type.session_bind_type ∈ {EVENT_WIDE, SINGLE_SESSION}` 控制（**已裁决 2026-09-29，见 D-14 / §10.1 第 8 项**） |
 | **展示** | C 端票券详情展示「已入场 {used_count}/{N} 次」 |
 
 ### 7.9 退款时库存已被售出
@@ -1005,7 +1005,7 @@ stateDiagram-v2
 | 7 | 核销员账号在活动前离职 | 管理端批量停用（ADM-A02）；停用后在线令牌即刻失效 |
 | 8 | 系统时间被篡改 | 服务端 NTP 同步；业务时间**只信任服务端时钟**，不信任客户端传参 |
 | 9 | 优惠券/兑换码重复使用 | 兑换/核销幂等（`ME-011` 验收要点：兑换幂等）；券状态加唯一约束 |
-| 10 | 报表导出大数据量阻塞 | 走异步任务 + 消息通知（ADM-E05/M06 阈值 > 1 万行，**待确认**） |
+| 10 | 报表导出大数据量阻塞 | 走异步任务 + 消息通知（ADM-E05/M06 阈值 > 1 万行，**已裁决 2026-09-29，见 `report.async_export_threshold=10000` / §10.1 第 35 项**） |
 
 ---
 
@@ -1165,6 +1165,8 @@ stateDiagram-v2
 | 37 | ~~`pass.transfer_types`~~ | **已废除** | ~~允许转让的通行证类型白名单~~ —— **通行证已裁决为不可转让，本配置项不再存在**（D-08 已裁决） | 已废除 |
 | 38 | `pass.exempt_ticket` | **true** | **全部七类持证人一律免门票**（不含按类型细分）：凭**实体通行证**入场（线下发放的实物证件），**电子通行证**用于核验持有人是否为本人（与实体证显示信息相符），不承担入场凭证职责 | 已裁决（2026-09-29，D-04 由「不免票」改为「免票」；同日范围由「仅 STAFF」扩展为「全部持证人」，故配置项由 `staff_exempt_ticket` 更名为 `exempt_ticket`） |
 | 39 | `refund.max_retry` → 转 `FAILED` | **3 次后置 `FAILED`** | 重试耗尽进入「退款失败待处理」视图，人工可重试或放弃 | 已裁决（D-03） |
+| 40 | `jwt.c.access-ttl-seconds` | **7200 秒（2 小时）** | C 端 access token 有效期（与管理端会话语义对齐、兼顾安全；Redis 会话落库可吊销，滑动过期） | 已裁决（2026-10-01） |
+| 41 | `jwt.c.refresh-ttl-seconds` | **2592000 秒（30 天）** | C 端 refresh token 有效期（移动端常驻体验；Redis 落库可吊销、一次性轮换）。**两把密钥必须不同**：`jwt.c.secret` ≠ `jwt.admin.secret` | 已裁决（2026-10-01） |
 
 ### 10.2 需要业务拍板的决策点
 
@@ -1177,7 +1179,9 @@ stateDiagram-v2
 | **D-05** | 活动取消后的退款 | ①系统自动全额直退；②运营批量代客发起 | **已裁决（2026-09-29）** 本期方案②（不做自动直退） | 退款审批链路、批量操作 |
 | **D-06** | 退款后是否回滚库存 | ①回滚（驻场类）；②不回滚（展会类） | **已裁决（2026-09-29）** **不回滚**（覆盖原建议「①回滚（驻场类）」）。取值口径见 §10.1 第 12 项 `refund.rollback_stock`，**两处已统一** | 库存口径、可售数量 |
 | ~~**D-07**~~ | ~~通行证申请是否复用报名体系~~ **【已裁决】** | **裁定：独立 `pass_apply` 表**（与 `pass` 凭证表分离） | 已由 data-model-writer 落表，BR-PASS-006 已对齐 | 数据模型 |
-| ~~**D-08**~~ | ~~通行证可否转让~~ **【已裁决】** | **裁定：通行证一律不可转让、不可转借** | `pass.status` 改为**独立四值** `UNUSED`/`USED`/`EXPIRED`/`VOIDED`（无 `TRANSFERRING`/`TRANSFERRED`）；`transfer_record` **整列删除 `biz_type`**（不设类型字段），删除 `pass_id`；`pass.transfer_types` 配置项废除；发现转借按冒用处理（管理端可吊销 `VOIDED`） | 通行证状态机、转让逻辑、C 端 Tab（六态→四态）、身份安全 |
+| ~~**D-08**~~ | ~~通行证可否转让~~ **【已裁决】** | **裁定：通行证一律不可转让、不可转借** | `pass.status` 改为**独立三值** `UNUSED`/`EXPIRED`/`VOIDED`（无 `TRANSFERRING`/`TRANSFERRED`；**`USED` 已于 2026-09-29 删除** —— 核验只确认身份、不改生命周期状态，`USED` 为不可达死状态，核验痕迹由 `verify_count`/`first_verify_time`/`last_verify_time`/`last_verify_admin_id` 承载）；`transfer_record` **整列删除 `biz_type`**（不设类型字段），删除 `pass_id`；`pass.transfer_types` 配置项废除；发现转借按冒用处理（管理端可吊销 `VOIDED`） | 通行证状态机、转让逻辑、C 端 Tab（六态→**三态**）、身份安全 |
+
+> **D-08 口径订正（2026-10-06）**：本决策点原文写「独立**四值** `UNUSED`/`USED`/`EXPIRED`/`VOIDED`」、影响面写「六态→**四态**」，与本文档 §2.6「`pass.status` 独立**三值** `UNUSED`/`EXPIRED`/`VOIDED`（`USED` 已删）」**自相矛盾**。经复核，**以 §2.6 为准**（2026-09-29 裁决删 `USED`，理由：核验只确认人证一致性、不改变生命周期，原 `USED` 为永远不可达的死状态）。现将本行订正为三值 / 三态口径。权威来源：§2.6、本文档第 10 章、`DATA-MODEL.md` §5.4.3 与 §6`pass.status` 三行枚举、`API-CONTRACT-MINIAPP.md` §8.1。**「不可转让 / 不可转借 / 删除 `biz_type` 与 `pass_id` / 废除 `pass.transfer_types`」这四项裁决内容不受本次订正影响，继续有效。**
 | **D-09** | 报名退回后可重提次数 | 2 / 3 / 不限 | **已裁决（2026-09-29）** **3 次**。取值口径见 §10.1 第 19 项 `signup.max_resubmit`，**两处已统一** | 报名状态机、用户体验 |
 | **D-10** | 留言 `status` 枚举 | 需冻结：`VISIBLE` / `HIDDEN` / `PENDING` / `DELETED` | **已裁决（2026-09-29）** 采用建议值 `VISIBLE` / `HIDDEN` / `PENDING` / `DELETED` | 留言审核、C 端展示 |
 | **D-11** | 领取转让是否占用领取人限购额度 | ①占用；②不占用 | **已裁决（2026-09-29）** **占用**（防借道突破限购）。与 `ticket.dedup_key` 生成列口径天然一致（`TRANSFERRED` 计入占用态）。取值口径见 §10.1 第 23 项 `transfer.take_limit`，**两处已统一** | 限购统计口径 |
@@ -1193,11 +1197,11 @@ stateDiagram-v2
 |---|---|---|
 | **C-1** ✅已裁决 | `ADM-F01` 票券状态含「**已作废**」 | **扩展枚举**：`ticket.status` 由冻结的 `UNUSED/USED/EXPIRED/TRANSFERRING/TRANSFERRED` **扩为 6 值，新增 `VOIDED`**。作废**统一置 `VOIDED`**（不再映射为 `EXPIRED`）；`EXPIRED` 仅表示自然失效。`void_reason` 保留用于区分 `REFUND` / `ADMIN_VOID` |
 | **C-2** ✅已裁决 | `PRD-admin.md` 6.2 退款流程的「**退款失败**」节点 | **扩展枚举**：`refund_apply.status` 由 6 值 **扩为 7 值，新增 `FAILED`**（非终态，可人工重试回 `REFUNDING` 或放弃降级 `REJECTED`）；管理端需「退款失败待处理」视图 |
-| **C-3** ✅已裁决 | `pass.status` 未在冻结清单中 | **改为独立四值枚举** `UNUSED` / `USED` / `EXPIRED` / `VOIDED`，**不复用 `ticket.status`**；因通行证裁决为**不可转让**，`TRANSFERRING` / `TRANSFERRED` 两个状态被**删除** |
-| **C-4** | 冻结清单**未包含** `transfer_record.status` 与 `message.status` | 本文档给出**建议枚举**并显式标注「建议，待确认」（D-10 / D-15） |
-| **C-5** | ARCHITECTURE 第 8 章含「积分结算」定时任务，与硬约束 #7「本期不做积分」冲突 | 本文档**已排除**积分相关任务与规则；建议同步修订 `ARCHITECTURE.md` 与 `PRD.md`（现 PRD 仍有 PTS 模块与"积分"字样的 TabBar / 功能架构图，需一并清理） |
+| **C-3** ✅已裁决 | `pass.status` 未在冻结清单中 | **改为独立三值枚举** `UNUSED` / `EXPIRED` / `VOIDED`，**不复用 `ticket.status`**；因通行证裁决为**不可转让**，`TRANSFERRING` / `TRANSFERRED` 两个状态被**删除**；**`USED`（已核验）已于 2026-09-29 删除** —— 核验只确认身份、不改生命周期状态，`USED` 为不可达死状态（订正于 2026-10-06：原写「独立四值」含 `USED`，与 §2.6 矛盾，以 §2.6 三值口径为准） |
+| **C-4** ✅已裁决 | 冻结清单**未包含** `transfer_record.status` 与 `message.status` | **已裁决 2026-09-29**：`transfer_record.status` 采用 `PENDING` / `CLAIMED` / `CANCELLED` / `EXPIRED`（D-15，**适用范围仅门票**）；`message.status` 采用 `VISIBLE` / `HIDDEN` / `PENDING` / `DELETED`（D-10）。原文档中「建议，待确认」标注（§2.7 / §3.7.1 标题）已于 2026-10-01 同步改为「已裁决」 |
+| **C-5** | ARCHITECTURE 第 8 章含「积分结算」定时任务，与硬约束 #7「本期不做积分」冲突 | 本文档**已排除**积分相关任务与规则；建议同步修订 `ARCHITECTURE.md` 与 `PRD.md`（现 PRD 仍有 PTS 模块与"积分"字样的 TabBar / 功能架构图，需一并清理）。**状态：本项仍未闭环，属文档债，不阻塞 T02/T03 编码**（积分相关表 / 接口本期均不落地） |
 
-> **枚举扩展汇总（供下游同步）**：`ticket.status` 5→6 值（+`VOIDED`）；`refund_apply.status` 6→7 值（+`FAILED`）；`pass.status` 由「复用 ticket 六态」改为「独立四值」（−`TRANSFERRING` −`TRANSFERRED` +`VOIDED`）；`transfer_record` **删除 `biz_type` 字段**（由多态收敛为仅票券）。**DATA-MODEL.md 与两份 API 契约文档需同步此四处变更。**
+> **枚举扩展汇总（供下游同步）**：`ticket.status` 5→6 值（+`VOIDED`）；`refund_apply.status` 6→7 值（+`FAILED`）；`pass.status` 由「复用 ticket 六态」改为「独立**三值** `UNUSED`/`EXPIRED`/`VOIDED`」（−`TRANSFERRING` −`TRANSFERRED` +`VOIDED`，**−`USED`**，2026-09-29 删）；`transfer_record` **删除 `biz_type` 字段**（由多态收敛为仅票券）。**DATA-MODEL.md 与两份 API 契约文档需同步此四处变更。**（2026-10-06 订正：原写「独立四值」，与 §2.6 矛盾，以三值为准。）
 
 ---
 
@@ -1226,11 +1230,11 @@ stateDiagram-v2
 | 数据模型设计（`DATA-MODEL.md`） | ① `order` / `ticket` / `refund_apply` / `signup_record` / `event` / `pass` 的**状态字段与枚举值**；② 本文档新增的字段建议：`ticket.used_count`、`ticket.used_at`、`ticket.void_reason`、`ticket_type.entry_limit`、`refund_apply.out_refund_no`、`refund_apply.fail_reason`、`refund_apply.retry_count`、`order.refunded_amount`、`signup_record.return_count`、`signup_record.checked_in`、`signup_record.notify_status`、`transfer_record`（D-15 枚举）；③ `pass_apply` 独立表；④ Redis key 清单（`biz:stock:*`、`biz:lock:ticket:verify:*`、`biz:lock:refund:review:*`、`biz:lock:transfer:claim:*`、`biz:lock:job:*`） |
 | 接口详细定义 | 第 5 章**校验规则清单**的错误码与提示文案（逐条落为接口的校验分支）；第 8 章权限矩阵的 `adm:*` 权限点 |
 | 管理端 PRD 修订 | C-5（积分残留清理）需回填 `PRD-admin.md` 与 `PRD.md`；**C-1 / C-2 已裁决为"扩展枚举"，`PRD-admin.md` 的 ADM-F01 状态枚举需补 `VOIDED`、6.2 退款流程图需改 `FAILED` 为独立状态** |
-| **枚举扩展需下游同步（本轮新裁决）** | ①**`ticket.status` 5→6 值（+`VOIDED`）**；②**`refund_apply.status` 6→7 值（+`FAILED`）**；③**`pass.status` 改为独立四值**（−`TRANSFERRING` −`TRANSFERRED`，+`VOIDED`），C 端通行证 Tab **六态→四态**；④**`transfer_record` 整列删除 `biz_type`**（删除 `PASS` 与 `pass_id`），仅承载票券。**`DATA-MODEL.md` + `API-CONTRACT-ADMIN.md` + `API-CONTRACT-MINIAPP.md` 三份文档需同步** |
+| **枚举扩展需下游同步（本轮新裁决）** | ①**`ticket.status` 5→6 值（+`VOIDED`）**；②**`refund_apply.status` 6→7 值（+`FAILED`）**；③**`pass.status` 改为独立三值**（−`TRANSFERRING` −`TRANSFERRED`，+`VOIDED`，**−`USED`**），C 端通行证 Tab **六态→三态**；④**`transfer_record` 整列删除 `biz_type`**（删除 `PASS` 与 `pass_id`），仅承载票券。**`DATA-MODEL.md` + `API-CONTRACT-ADMIN.md` + `API-CONTRACT-MINIAPP.md` 三份文档需同步**（2026-10-06 订正：原写「四值 / 六态→四态」，与 §2.6 矛盾） |
 | **《DATA-MODEL.md》对齐记录（第一轮，部分条款已被本轮裁决覆盖）** | ①`pass_apply` 独立表 —— 与本档 BR-PASS-006 一致（**仍有效**）；②字段名对齐：`ticket.used_count`/`used_at`/`void_reason`、`ticket_type.limit_per_idcard`/`limit_scope`/`session_bind_type`/`refund_rollback_stock`、`order.refunded_amount`、`refund_apply.out_refund_no`/`fail_reason`/`retry_count`、`signup_record.return_count`/`checked_in`/`notify_status`、`realname` 用 HMAC-SHA256（**仍有效**）；③`message.status` 采用 VISIBLE/HIDDEN/PENDING/DELETED（**仍有效**）；④⚠️**已失效**：原「票券作废映射 `EXPIRED`」→ 改为独立 `VOIDED`；⑤⚠️**已失效**：原「`transfer_record.biz_type ∈ {TICKET, PASS}` + `pass_id` 多态」→ **整列删除 `biz_type`、删除 `pass_id`，仅承载票券单态** |
 | **《DATA-MODEL.md》对齐记录（第二轮 · 本轮六项裁决）** | ①**`verify_record` 只记成功核销**：删除 `status` 与 `fail_reason` 两列，语义收敛为「仅记录成功核销的入场事实」，核销失败不落此表（失败尝试与原因由 `admin_operation_log` 留痕，`result=FAIL` + `error_msg`），`uk_verify_ticket_seq(ticket_id, entry_seq)` 保留；②**`ticket` 新增 `transfer_count`**（`INT NOT NULL DEFAULT 0`，已发起转让次数，上限 `transfer_max_times` 默认 1）；③**实名只落票级**：删除 `order.realname_id`，实名绑定在票级 `ticket.realname_id`，新增数据库唯一约束 **`uk_ticket_identity`**（生成列 `ticket.dedup_key`，仅 `UNUSED/USED/TRANSFERRING/TRANSFERRED` 参与，`EXPIRED`/`VOIDED` 置 `NULL` 释放）；④**限购默认值调整**：`ticket_type.limit_per_order` 默认 **1→6**、`limit_per_idcard` 默认 **2→1**、业务参数 `order_max_items` 默认 **4→6**；⑤**删除 `user.gender`**（微信 `getUserProfile` 不再返回性别）；⑥**`pass` 表只留 `status`**：删除 `pass.audit_status`（审核状态归 `pass_apply.audit_status`）与 `pass.verify_status`（核验由 `pass.status` 单一表达），不变 `realname.verify_status` / `refund_apply.fail_reason` |
 | 测试用例 | 第 7 章异常分支、第 4 章每条的「违反处理」即为负向用例基线 |
 
 ---
 
-> **文档结束**。本文件为业务规则基线。**状态枚举已按 team-lead 最终裁决更新**：`ticket.status` 新增 `VOIDED`（6 值）、`refund_apply.status` 新增 `FAILED`（7 值）、`pass.status` 改为独立三值（去转让态、加 `VOIDED`，2026-09-29 再删 `USED`）、`transfer_record` 删除 `biz_type` 字段。**本轮六项数据模型裁决已同步**：① `verify_record` 只记成功核销（删 `status`/`fail_reason`）；② `ticket` 新增 `transfer_count`；③ 实名只落票级 + 数据库唯一约束 `uk_ticket_identity`（删 `order.realname_id`）；④ 限购默认值调整（`limit_per_order`=6、`limit_per_idcard`=1、`order_max_items`=6）；⑤ 删除 `user.gender`；⑥ `pass` 表只留 `status`（删 `audit_status`/`verify_status`）。10.2 中 D-01 / D-02 / D-03 / D-07 / D-08 / D-16 已裁决关闭；其余决策点（D-04/05/06/09~15）与 C-4 / C-5 仍需业务方拍板后方可冻结为编码依据。
+> **文档结束**。本文件为业务规则基线。**状态枚举已按 team-lead 最终裁决更新**：`ticket.status` 新增 `VOIDED`（6 值）、`refund_apply.status` 新增 `FAILED`（7 值）、`pass.status` 改为独立三值（去转让态、加 `VOIDED`，2026-09-29 再删 `USED`）、`transfer_record` 删除 `biz_type` 字段。**本轮六项数据模型裁决已同步**：① `verify_record` 只记成功核销（删 `status`/`fail_reason`）；② `ticket` 新增 `transfer_count`；③ 实名只落票级 + 数据库唯一约束 `uk_ticket_identity`（删 `order.realname_id`）；④ 限购默认值调整（`limit_per_order`=6、`limit_per_idcard`=1、`order_max_items`=6）；⑤ 删除 `user.gender`；⑥ `pass` 表只留 `status`（删 `audit_status`/`verify_status`）。**§10.2 决策点状态（2026-10-01 复核）：D-01 ~ D-16 全部已裁决关闭** —— D-04/05/06/09~15 的裁决内容均已回填至 §10.1 对应参数项与正文规则行；`transfer_record.status` 与 `message.status` 两个枚举亦已裁决（原 C-4，现已同步 §2.7 / §3.7.1 标题）。**C-5（ARCHITECTURE / PRD 中的积分模块清理）为唯一残留未闭环的文档债，不阻塞本期编码**（积分相关表 / 接口本期均不落地）。§10.1 全部 41 项参数中，**仅第 1 项 `order.pay_timeout_minutes` 状态列仍标「建议默认」**（取值 15 分钟已与 `BR-STK-003` 一致并冻结，仅措辞待业务方最终追认）。

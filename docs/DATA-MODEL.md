@@ -14,9 +14,9 @@
 | 文档语言 | 中文 |
 | 上游文档 | `docs/PRD.md`（C 端小程序 PRD v1.1）、`docs/PRD-admin.md`（管理端 PRD v1.0）、`docs/ARCHITECTURE.md`（架构设计 v1.0）、`docs/BUSINESS-RULES.md`（业务规则与状态机 v1.0） |
 | 下游产物 | `schema.sql`（建库脚本）、MyBatis-Plus Entity / Mapper、Knife4j 接口请求响应体 |
-| 覆盖范围 | 数据库 `manzhan_ticket` 全部 **33 张表** 的字段级定义、索引、约束与量级预估 |
+| 覆盖范围 | 数据库 `manzhan_ticket` 全部 **40 张表** 的字段级定义、索引、约束与量级预估（2026-10-01 由 33 张补为 40 张，新增 V10/V11 的 7 张，见 §5.7.9~§5.7.15） |
 | 命名口径 | 实体名、表名、状态枚举**一律沿用** PRD / PRD-admin / ARCHITECTURE / BUSINESS-RULES 既有定义，不另起一套 |
-| 修订记录 | **v1.0（2026-09-28）** 初版；同日与 `BUSINESS-RULES.md` 完成对齐（字段更名、枚举收敛、票券作废语义）；同日按用户裁决：**通行证定为不可转让的身份类凭证**，`pass.status` 独立四值，`transfer_record` 仅承载票券。详见第 10.1 节<br>**v1.1（2026-09-29）** `schema.sql` 已派生出 Flyway 迁移脚本 `V1__init_schema.sql`（去除 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` 与 `IF NOT EXISTS`，**DDL 本体逐字未改**），种子数据见 `V2__init_seed.sql`（6 角色 + 84 权限点 + 超管账号）。两个脚本位于 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行**。已实测全部 DDL 在 MySQL 8.0 与 MariaDB 12.1 上均可执行，`utf8mb4_0900_ai_ci` 无需降级<br>**v1.2（2026-09-29）** ①`pass.status` 由**独立四值收为三值**（删 `USED`）：核验只确认身份、不改生命周期状态，`USED` 为不可达死状态，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` 承载；C 端通行证 Tab 四态→三态。②`pass` 新增 **`physical_pass_no`**（实体通行证编号）+ 唯一键 `uk_pass_physical(event_id, physical_pass_no)`。③`STAFF` 明确涵盖「工作人员 / 志愿者」（二者不区分）。迁移脚本 `V4__add_pass_physical_pass_no.sql`<br>**v1.3（2026-09-29）** ①`pass.type` 由三值**扩展为七值**（新增 `EXHIBITOR` 摊位摊主·参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体），七类**一律免门票**；②`ticket_type.ticket_category` **由四值收为二值**（删 `PRESS` / `GUEST`）：媒体/嘉宾等持证人改走 `pass` 通道入场、系统不为其发票，原 `PRESS` / `GUEST` 票种类别失去存在前提，且与 `pass.type` 同名易混。迁移脚本 `V6__extend_pass_type_seven_values.sql`<br>**v1.4（2026-09-29）** 业务参数全量冻结（`BUSINESS-RULES.md` §10.1 的 17 项 + §10.2 的 9 个决策点全部关闭，`C-4` / `C-5` 随之关闭）。数据模型侧三处变更：①`ticket_type.session_bind_type` **列默认值 `EVENT_WIDE` → `SINGLE_SESSION`**（符合按天购票主流）；②`ticket_type.refund_rollback_stock` **列默认值 1 → 0**（展会类不回滚库存）；③`message.intercept_type` **取值 `INTERCEPT` / `PENDING` → `REJECT` / `REVIEW`**（与业务参数 `message.intercept_action` 同名，消除映射）。迁移脚本 `V8__freeze_business_params.sql` |
+| 修订记录 | **v1.0（2026-09-28）** 初版；同日与 `BUSINESS-RULES.md` 完成对齐（字段更名、枚举收敛、票券作废语义）；同日按用户裁决：**通行证定为不可转让的身份类凭证**，`pass.status` 独立四值，`transfer_record` 仅承载票券。详见第 10.1 节<br>**v1.1（2026-09-29）** `schema.sql` 已派生出 Flyway 迁移脚本 `V1__init_schema.sql`（去除 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` 与 `IF NOT EXISTS`，**DDL 本体逐字未改**），种子数据见 `V2__init_seed.sql`（6 角色 + 84 权限点 + 超管账号）。两个脚本位于 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行**。已实测全部 DDL 在 MySQL 8.0 与 MariaDB 12.1 上均可执行，`utf8mb4_0900_ai_ci` 无需降级<br>**v1.2（2026-09-29）** ①`pass.status` 由**独立四值收为三值**（删 `USED`）：核验只确认身份、不改生命周期状态，`USED` 为不可达死状态，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` 承载；C 端通行证 Tab 四态→三态。②`pass` 新增 **`physical_pass_no`**（实体通行证编号）+ 唯一键 `uk_pass_physical(event_id, physical_pass_no)`。③`STAFF` 明确涵盖「工作人员 / 志愿者」（二者不区分）。迁移脚本 `V4__add_pass_physical_pass_no.sql`<br>**v1.3（2026-09-29）** ①`pass.type` 由三值**扩展为七值**（新增 `EXHIBITOR` 摊位摊主·参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体），七类**一律免门票**；②`ticket_type.ticket_category` **由四值收为二值**（删 `PRESS` / `GUEST`）：媒体/嘉宾等持证人改走 `pass` 通道入场、系统不为其发票，原 `PRESS` / `GUEST` 票种类别失去存在前提，且与 `pass.type` 同名易混。迁移脚本 `V6__extend_pass_type_seven_values.sql`<br>**v1.4（2026-09-29）** 业务参数全量冻结（`BUSINESS-RULES.md` §10.1 的 17 项 + §10.2 的 9 个决策点全部关闭，`C-4` / `C-5` 随之关闭）。数据模型侧三处变更：①`ticket_type.session_bind_type` **列默认值 `EVENT_WIDE` → `SINGLE_SESSION`**（符合按天购票主流）；②`ticket_type.refund_rollback_stock` **列默认值 1 → 0**（展会类不回滚库存）；③`message.intercept_type` **取值 `INTERCEPT` / `PENDING` → `REJECT` / `REVIEW`**（与业务参数 `message.intercept_action` 同名，消除映射）。迁移脚本 `V8__freeze_business_params.sql`<br>**v1.5（2026-10-01）** 文档收口，**表清单 33 → 40 张**：①补登记 V10/V11 增补的 7 张表（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`），字段级定义见 §5.7.9~§5.7.15，逻辑外键补 §5.8.2 S22~S33（21 → 33 行）；②第 6 章枚举字典由 52 组 / 186 项补为 **64 组 / 230 项**；③第 7 章索引计数由「113 个二级索引 + 33 个主键」订正为 **139 个二级索引（唯一 35 + 普通 104）+ 40 个主键**，并补录此前漏登记的 `uk_pass_physical`；④§8.1 唯一键清单由 30 条补为 **35 条**；⑤§9.2 量级预估补 7 张新表；⑥新增 §2「MariaDB 的 `JSON` 落地形态」环境说明（`JSON` ≡ `longtext`，6 列，比对时按等价处理）；⑦§10 的 `U9`（优惠券 / 兑换码是否建表）由「待确认」改为「已建表」，新增 `U13`（7 张表纳入基线）与 `U14`（归属域裁决）。**依据**：`schema.sql` 七·补节（`:1144`-`:1367`）+ `information_schema` 实测（40 张表逐表列名零差异），见 `IMPLEMENTATION-GAP-AUDIT.md` §5.5 / §5.6 |
 
 ### 1.1 与上游文档的关系
 
@@ -68,6 +68,23 @@
 | **JSON 字段** | MySQL 原生 `JSON` 类型（表单定义、表单提交值、回调原文） | 便于管理端按字段名检索（`->>`）；**不可用于需要索引过滤的高频列** |
 | **分页** | 列表查询统一走 `created_at DESC, id DESC` 游标/深分页优化 | 管理端默认 20 条、最大 100 条 |
 
+> **环境说明 · MariaDB 的 `JSON` 落地形态（2026-10-01 补充，非缺陷）**
+>
+> 本项目目标库为 **MariaDB 11.8**，其 `JSON` 是 **`LONGTEXT` + `CHECK (JSON_VALID(col))` 的别名**，**并非独立的二进制 JSON 类型**。因此 `schema.sql` 中声明为 `JSON` 的列，在 `information_schema.columns` 中会报为 **`longtext`** —— 共 **6 列**：`message.images`、`message_report.images`、`pass_apply.form_data`、`refund_apply.evidence_urls`、`signup_item.form_schema`、`signup_record.form_data`（已直连 `information_schema` 实测确认，见下方命令）。
+>
+> **这属 MariaDB 的正常行为，与 MySQL 8.0 的表现不同，不是实现缺口，也不是 schema 漂移。** 使用 `docs/_audit_schema.py` 做三方（DB / `schema.sql` / 本文档）比对时，须对上述 6 列按 **等价处理**（`JSON` ≡ `longtext`），否则会产生「假差异」误判为列类型不一致。
+>
+> 复核命令（直连 MariaDB 11.8，预期 6 行）：
+>
+> ```bash
+> MYSQL="/c/Program Files/MariaDB 11.8/bin/mysql"
+> "$MYSQL" -h 127.0.0.1 -P 3306 -u root -proot -N -e "\
+>   SELECT table_name, column_name, column_type FROM information_schema.columns \
+>    WHERE table_schema='manzhan_ticket' AND column_type LIKE '%text%';"
+> ```
+>
+> 校验结论见 `IMPLEMENTATION-GAP-AUDIT.md` §5.6 与附录 A.2；**本次审计实测 40 张表逐表列名零差异**，本条仅为口径说明。
+
 ---
 
 ## 3. ER 关系图
@@ -76,6 +93,8 @@
 >
 > **本图仅标注主键、外键与关键业务字段；完整字段定义见第 5 章。**
 > 说明：Mermaid 属性类型不支持空格，`BIGINT UNSIGNED` 在图中统一写作 `BIGINT_UNSIGNED`，其余类型与第 5 章逐字一致。
+>
+> **⚠ 图纸范围说明（2026-10-01）**：本 ER 图为 **V1 基线（33 张表）**，**未绘制 V10 / V11 增补的 7 张表**（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`）。这 7 张表的关系**一律以 §5.8.2 逻辑外键清单 S22~S33 为权威口径**（该节为逻辑外键的唯一权威来源）。为保持图可读性**本批不重绘 ER 图**；若后续需要，可在下一批文档收口中补绘（届时 Mermaid 实体数将达 40）。
 
 ```mermaid
 erDiagram
@@ -509,6 +528,19 @@ erDiagram
 | 31 | `admin_operation_log` | 管理端操作日志 | 管理域 | **管理端** | C 端**禁止访问** | 10 万～50 万/年 |
 | 32 | `admin_login_log` | 管理员登录日志 | 管理域 | **管理端** | C 端**禁止访问** | 万级/年 |
 | 33 | `stock_adjust_log` | 库存调整流水 | 管理域 | **管理端** | C 端**禁止访问** | 千级～万级 |
+| 34 | `export_task` | 通用报表导出任务 | 管理域 | **管理端** | C 端**禁止访问** | 千级 |
+| 35 | `coupon` | 优惠券模板（营销资产） | 管理域 | **管理端** | C 端可读（持券人查自己的券） | 百级 |
+| 36 | `coupon_grant` | 优惠券发放记录（每行 = 一张券） | 管理域 | **双方见约束**（管理端定向/批量发放；C 端兑换码兑换时写入） | 双方均可读 | 万级～十万级 |
+| 37 | `redeem_code` | 兑换码（批次与码同表） | 管理域 | **管理端** | C 端可读（凭码兑换） | 千级～万级 |
+| 38 | `notice` | 公告 | 管理域 | **管理端** | C 端可读 | 百级 |
+| 39 | `sensitive_word` | 留言敏感词库 | 管理域 | **管理端** | C 端**禁止访问**（仅应用层读取做拦截） | 数百～千级 |
+| 40 | `signup_checkin` | 报名签到流水 | 管理域 | **管理端** | C 端可读（自助签到结果回显） | 万级 |
+
+> **2026-10-01 补登记（33 → 40 张）**：第 34~40 张为 **Flyway V10 / V11 迁移增补表**，`schema.sql` 已合并（第七·补节，`:1144`-`:1367`），实际 MariaDB 库亦已建（`information_schema` 实测 40 张，与 `schema.sql` **逐表列名零差异**，见 `IMPLEMENTATION-GAP-AUDIT.md` §5.5）。字段级定义见 **§5.7.9 ~ §5.7.15**。
+>
+> **域归属口径**：7 张表按「**唯一写入方**」归入**管理域**（与 `schema.sql` 第七·补节的物理分组一致），不新开「营销域 / CMS 域」，以免打乱 §5.1~§5.7 的既有域编号与下游交叉引用。其中 `coupon_grant` 为「双方见约束」（管理端定向 / 批量发放，C 端兑换码兑换时写入），语义上属营销资产但物理上仍是管理端运营资产。
+>
+> **⚠ 与上游文档的一处待回填**：`ARCHITECTURE.md:229` 的写方对照表仍写「`coupon`、`redeem_code` —— **P1 延后，本期不建表**」，与 V11 已建表的事实不符。**以 `schema.sql` 与实际库为准（表已建、字段已冻结）**；`ARCHITECTURE.md` 该行的回填留待下一批文档收口，不在本批范围内（`ARCHITECTURE.md` 非本次 8 项冲突清单文件）。**对 T02/T03 无影响**：C 端 P0 的 43 条接口不读写这 7 张表中的任何一张（C 端仅 P1 的 `API-C-106`/`107` 涉及 `coupon_grant` / `redeem_code`，不在本期交付口径）。
 
 ---
 
@@ -1385,6 +1417,205 @@ erDiagram
 
 ---
 
+#### 5.7.9 `export_task`（通用报表导出任务）
+
+> **来源**：Flyway `V10__create_export_task.sql`（`schema.sql:1157`）。**2026-10-01 补登记**。
+> 大数据量报表导出走异步任务 + 消息通知（ADM-E05 / ADM-M06），阈值 `report.async_export_threshold = 10000` 行（`BUSINESS-RULES.md` §10.1 第 35 项，**已裁决 2026-09-29**）。
+> 本表**不支持删除，仅查询**（`deleted` 字段保留但业务层不提供删除入口）。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `task_id` | VARCHAR(40) | 否 | — | **任务 ID（对外展示）**，`EXP` + 时间戳 + 随机；全局唯一（`uk_export_task_id`） |
+| `export_type` | VARCHAR(32) | 否 | — | 导出类型：`ORDER` / `SIGNUP` / `VERIFY` / `SALES` / `SESSION` / `REFUND` / `USER` / `REDEEM_CODE` |
+| `params` | TEXT | 是 | NULL | 筛选参数 JSON（与各列表 Query 一致） |
+| `file_name` | VARCHAR(255) | 是 | NULL | 自定义文件名（为空则按 `export_type` + 时间生成） |
+| `status` | VARCHAR(16) | 否 | `QUEUED` | 任务状态：`QUEUED` 排队 / `RUNNING` 执行中 / `SUCCESS` 成功 / `FAILED` 失败 |
+| `total_rows` | INT | 是 | NULL | 实际导出行数 |
+| `file_path` | VARCHAR(512) | 是 | NULL | 生成文件相对路径；**下载须经管理端鉴权接口** `GET /common/download/{month}/{name}`（已实现，`{month}` 正则放宽为 `exports\|\d{6}`，防目录穿越仍用绝对路径 `startsWith` 校验） |
+| `error_msg` | VARCHAR(500) | 是 | NULL | 失败原因（`status = FAILED` 时非空） |
+| `operator_id` | BIGINT UNSIGNED | 否 | — | 操作人 `admin_user.id`（文件水印 = 操作人 + 导出时间） |
+| `operator_name` | VARCHAR(64) | 是 | NULL | 操作人姓名快照（水印） |
+| `created_at` | DATETIME | 否 | CURRENT_TIMESTAMP | 创建时间（**任务创建即入队**） |
+| `finished_at` | DATETIME | 是 | NULL | 完成时间（`SUCCESS` / `FAILED` 时写入） |
+| 【审计字段】 | — | — | — | 本表**无** `updated_at` / `updated_by` / `version` / `deleted`（任务状态单向推进，不做乐观锁） |
+
+**约束**：逻辑外键 `export_task.operator_id → admin_user.id`（不建物理外键，见 §5.8）；索引 `uk_export_task_id`（唯一）、`idx_export_task_operator`（`operator_id`, `created_at`）。
+
+---
+
+#### 5.7.10 `coupon`（优惠券模板）
+
+> **来源**：Flyway `V11__p1_marketing_cms_tables_and_perms.sql`（`schema.sql:1180`）。**2026-10-01 补登记**。
+> **模板与发放记录分离**：本表只描述「券长什么样」，具体发出去的**每一张**在 `coupon_grant`。
+> **金额口径**：一律 BIGINT、单位「分」（第 2 章约定）；折扣券的折扣率用 INT 存「折 ×10」（`85` = 8.5 折），**不引入 DECIMAL** 以免与既有金额字段口径分裂。
+> **管理端契约**：`/marketing/**`（MKT-01~09，ADM-K01~K04）。C 端仅 P1 的 `API-C-106` 查券，本期 P0 不涉及。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `coupon_name` | VARCHAR(128) | 否 | — | 券名称（后台标识 + C 端展示） |
+| `coupon_type` | VARCHAR(24) | 否 | `FULL_REDUCTION` | 券类型：`FULL_REDUCTION` 满减 / `DISCOUNT` 折扣 / `CASH` 无门槛现金券 |
+| `discount_amount` | INT | 是 | NULL | 满减 / 现金券的优惠金额（分）；**`DISCOUNT` 类型本字段为空** |
+| `discount_rate` | INT | 是 | NULL | 折扣券折扣率（**折 ×10**，如 `85` = 8.5 折）；**非 `DISCOUNT` 类型为空** |
+| `min_amount` | INT | 否 | 0 | 使用门槛金额（分）；`0` = 无门槛 |
+| `max_discount` | INT | 是 | NULL | 折扣券最多可优惠金额（分）；**为空表示不封顶** |
+| `total_count` | INT | 否 | 0 | 计划发放总量；`0` = 不限量 |
+| `issued_count` | INT | 否 | 0 | 已发放数量（**冗余**，避免每次 `count coupon_grant`） |
+| `used_count` | INT | 否 | 0 | 已使用数量（**冗余**） |
+| `per_limit` | INT | 否 | 1 | 每人限领张数 |
+| `scope_type` | VARCHAR(24) | 否 | `ALL` | 适用范围：`ALL` 全场 / `EVENT` 指定活动 / `TICKET_TYPE` 指定票种 |
+| `scope_ids` | VARCHAR(512) | 是 | NULL | 适用范围 ID 列表（**逗号分隔**，对应 `scope_type`） |
+| `valid_start_time` | DATETIME | 是 | NULL | 有效期开始；为空表示自发放起即时生效 |
+| `valid_end_time` | DATETIME | 是 | NULL | 有效期结束；为空表示长期有效 |
+| `status` | VARCHAR(16) | 否 | `DISABLED` | 状态：`ENABLED` 启用 / `DISABLED` 停用。**新建默认停用，避免误发** |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定（本表审计列为 `DATETIME(3)` 毫秒精度，与 V11 迁移一致） |
+
+**约束**：逻辑外键无（模板表为父表）；索引 `idx_coupon_name`、`idx_coupon_status`（`status`, `valid_end_time`）、`idx_coupon_type`（`coupon_type`, `status`）。
+
+---
+
+#### 5.7.11 `coupon_grant`（优惠券发放记录）
+
+> **来源**：Flyway `V11`（`schema.sql:1213`）。**2026-10-01 补登记**。
+> **每行 = 发给某个用户的一张券**（与 `coupon` 模板分离）。
+> **幂等口径**：`grant_no` 由业务层按「发放类型 + 券 ID + 批次号 + 用户 ID」**确定性拼出**，`uk_coupon_grant_no` 兜底；重复提交只会命中唯一键冲突并被业务层转成「已发放，跳过」。
+> **唯一写入方为「双方见约束」**：管理端定向 / 批量发放；C 端 P1 的 `API-C-107` 兑换码兑换时亦写入。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `grant_no` | VARCHAR(64) | 否 | — | **发放流水号（幂等键）**，业务层确定性生成；全局唯一 |
+| `coupon_id` | BIGINT UNSIGNED | 否 | — | 优惠券模板 `coupon.id` |
+| `coupon_name` | VARCHAR(128) | 是 | NULL | 券名称**快照**（模板改名后仍可追溯） |
+| `user_id` | BIGINT UNSIGNED | 是 | NULL | 领取用户 `user.id`；批量预生成未发放时为空 |
+| `batch_no` | VARCHAR(40) | 是 | NULL | 批量发放批次号（**定向发放为空**） |
+| `grant_type` | VARCHAR(16) | 否 | `TARGETED` | 发放方式：`TARGETED` 定向 / `BATCH` 批量 / `REDEEM` 兑换码兑换 |
+| `grant_amount` | INT | 是 | NULL | 本张券的优惠额度**快照**（分；`DISCOUNT` 券存折算上限） |
+| `status` | VARCHAR(16) | 否 | `UNUSED` | 状态：`UNUSED` 未使用 / `USED` 已使用 / `VOIDED` 已作废 / `EXPIRED` 已过期 |
+| `grant_time` | DATETIME | 是 | NULL | 发放时间 |
+| `used_time` | DATETIME | 是 | NULL | 使用时间（`status = USED` 时非空） |
+| `order_id` | BIGINT UNSIGNED | 是 | NULL | 核销该券的订单 `order`.id（**`order` 是 MySQL 保留字，写 SQL 必须加反引号**） |
+| `used_amount` | INT | 是 | NULL | 实际抵扣金额（分） |
+| `operator_id` | BIGINT UNSIGNED | 是 | NULL | 发放操作人 `admin_user.id`（C 端兑换时为空） |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注（批量发放时记录活动 / 用途） |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定 |
+
+**约束**：逻辑外键 `coupon_id → coupon.id`、`user_id → user.id`、`order_id → order.id`、`operator_id → admin_user.id`（均不建物理外键，见 §5.8.2）；索引 `uk_coupon_grant_no`（唯一）、`idx_coupon_grant_coupon`（`coupon_id`, `status`）、`idx_coupon_grant_user`（`user_id`, `status`）、`idx_coupon_grant_batch`、`idx_coupon_grant_time`。
+
+---
+
+#### 5.7.12 `redeem_code`（兑换码）
+
+> **来源**：Flyway `V11`（`schema.sql:1250`）。**2026-10-01 补登记**。
+> **批次与码同表，批次字段冗余**：契约 `MKT-06` 要批次列表、`MKT-07/08/09` 操作码，故采用「**每张码一行 + 批次字段冗余**」，批次列表由 service 层 `GROUP BY batch_no` 聚合。
+> `code` 由业务层用**安全随机**生成，`uk_redeem_code` 兜底唯一（不可猜测）。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `batch_no` | VARCHAR(40) | 否 | — | 批次号（`RC` + 时间戳 + 随机） |
+| `batch_name` | VARCHAR(128) | 否 | — | 批次名称（如「2026 元旦活动兑换码」） |
+| `code` | VARCHAR(32) | 否 | — | 兑换码（**安全随机，不可猜测**）；全局唯一 |
+| `coupon_id` | BIGINT UNSIGNED | 是 | NULL | 关联优惠券模板 `coupon.id`；**为空表示仅兑换权益、无券** |
+| `coupon_name` | VARCHAR(128) | 是 | NULL | 券名称快照 |
+| `status` | VARCHAR(16) | 否 | `UNUSED` | 状态：`UNUSED` 未使用 / `USED` 已使用 / `VOIDED` 已作废 |
+| `used_user_id` | BIGINT UNSIGNED | 是 | NULL | 使用人 `user.id` |
+| `used_time` | DATETIME | 是 | NULL | 使用时间 |
+| `order_id` | BIGINT UNSIGNED | 是 | NULL | 使用订单 `order`.id（保留字，写 SQL 加反引号） |
+| `valid_start_time` | DATETIME | 是 | NULL | 有效期开始 |
+| `valid_end_time` | DATETIME | 是 | NULL | 有效期结束 |
+| `operator_id` | BIGINT UNSIGNED | 是 | NULL | 生成 / 作废操作人 `admin_user.id` |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定 |
+
+**约束**：逻辑外键 `coupon_id → coupon.id`、`used_user_id → user.id`（不建物理外键）；索引 `uk_redeem_code`（唯一）、`idx_redeem_batch`（`batch_no`, `status`）、`idx_redeem_status`（`status`, `valid_end_time`）、`idx_redeem_coupon`。
+**已知设计缺口（非实现缺口）**：`MKT-09` 兑换码作废的**单码粒度不可达** —— `MKT-06` 只返回批次聚合、无单码 `id`，前端无从定位单码；`PUT /redeem-codes/{id}/invalid` 源码已实现（`MarketingController.java:200`）。**属设计口径问题，需产品先定「按批次列单码」还是「按 `batchNo` 整批作废」**，见 `IMPLEMENTATION-GAP-AUDIT.md` §3.4 第 2 项。
+
+---
+
+#### 5.7.13 `notice`（公告）
+
+> **来源**：Flyway `V11`（`schema.sql:1283`）。**2026-10-01 补登记**。
+> 公告需要**生效时段 / 置顶 / 草稿-发布态 / 按活动投放**，属**列表实体语义**而非配置项语义，故单独建表，与 `cms_config`（键值对配置）**互不干扰**。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `title` | VARCHAR(128) | 否 | — | 公告标题 |
+| `notice_type` | VARCHAR(24) | 否 | `SITE` | 公告类型：`SITE` 全站公告 / `HOME` 首页弹窗 / `EVENT` 活动公告 |
+| `content` | MEDIUMTEXT | 是 | NULL | 公告正文（**富文本 HTML**） |
+| `event_id` | BIGINT UNSIGNED | 是 | NULL | 关联活动 `event.id`（**`notice_type = EVENT` 时必填**） |
+| `start_time` | DATETIME | 是 | NULL | 生效开始时间；为空表示立即生效 |
+| `end_time` | DATETIME | 是 | NULL | 生效结束时间；为空表示长期有效 |
+| `is_top` | TINYINT(1) | 否 | 0 | 是否置顶：0 否 / 1 是 |
+| `sort` | INT | 否 | 0 | 排序（**升序，置顶项优先**） |
+| `status` | VARCHAR(16) | 否 | `DRAFT` | 状态：`DRAFT` 草稿 / `PUBLISHED` 已发布 / `OFFLINE` 已下线 |
+| `publish_time` | DATETIME | 是 | NULL | 发布时间（`status = PUBLISHED` 时写入） |
+| `publisher_id` | BIGINT UNSIGNED | 是 | NULL | 发布人 `admin_user.id` |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定 |
+
+**约束**：逻辑外键 `event_id → event.id`、`publisher_id → admin_user.id`（不建物理外键）；索引 `idx_notice_status_time`（`status`, `start_time`, `end_time`）、`idx_notice_top_sort`（`is_top`, `sort`）、`idx_notice_event`、`idx_notice_type`（`notice_type`, `status`）。
+
+---
+
+#### 5.7.14 `sensitive_word`（留言敏感词库）
+
+> **来源**：Flyway `V11`（`schema.sql:1315`）。**2026-10-01 补登记**。
+> **命中动作与 `message.intercept_type`（`REJECT` / `REVIEW`）保持同一口径**；管理端写入后由**应用层**负责刷新缓存，库表本身只存词与命中动作。
+> 对应 `BR-MSG-001`（交易类关键词拦截）、硬约束 #3（留言板禁止交易内容）、`message.intercept_action = REJECT`（`BUSINESS-RULES.md` §10.1 第 24 项，**已裁决 2026-09-29**）。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `word` | VARCHAR(64) | 否 | — | 敏感词（**全局唯一**） |
+| `level` | VARCHAR(16) | 否 | `INTERCEPT` | 命中动作：`WARN` 仅提示 / `REPLACE` 替换 / `INTERCEPT` 拦截待审 / `REJECT` 拒绝发布 |
+| `replacement` | VARCHAR(64) | 是 | NULL | 替换字符（**`level = REPLACE` 时生效**，如 `**`） |
+| `hit_count` | INT | 否 | 0 | 累计命中次数（**冗余**，用于词库运营分析） |
+| `status` | VARCHAR(16) | 否 | `ENABLED` | 状态：`ENABLED` 启用 / `DISABLED` 停用 |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定 |
+
+**约束**：无逻辑外键（词库为独立运营数据）；索引 `uk_sensitive_word`（唯一，`word`）、`idx_sensitive_word_status`（`status`, `level`）。
+**注意**：C 端 `POST /api/events/{id}/messages`（`API-C-032`）发布留言前需读此表做拦截，但 **`sensitive_word` 本身对 C 端只读不可写**（走缓存，不直接暴露管理端接口）。
+
+---
+
+#### 5.7.15 `signup_checkin`（报名签到流水）
+
+> **来源**：Flyway `V11`（`schema.sql:1337`）。**2026-10-01 补登记**。
+> **与状态字段互补而非替代**：`signup_record` 上已有 `checked_in` / `checkin_time` 等四个「**当前状态**」字段；本表是「**签到流水**」（一次报名可**多次补签 / 撤销留痕**）。**状态字段服务高频查询，流水服务审计追溯**。
+> 对应契约 `SIG-12` / `SIG-13`（`/signup/**`）。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `signup_record_id` | BIGINT UNSIGNED | 否 | — | 报名记录 `signup_record.id` |
+| `signup_item_id` | BIGINT UNSIGNED | 是 | NULL | 报名项目 `signup_item.id`（**冗余**，便于按项目统计） |
+| `event_id` | BIGINT UNSIGNED | 是 | NULL | 活动 `event.id`（**冗余**，便于按活动统计） |
+| `session_id` | BIGINT UNSIGNED | 是 | NULL | 场次 `event_session.id` |
+| `user_id` | BIGINT UNSIGNED | 是 | NULL | 签到用户 `user.id` |
+| `checkin_type` | VARCHAR(16) | 否 | `SELF` | 签到方式：`SELF` 自助扫码 / `ADMIN` 手工补签 / `REVOKE` 撤销签到 |
+| `checkin_code` | VARCHAR(64) | 是 | NULL | 签到码（自助扫码时为签到码值） |
+| `checkin_time` | DATETIME | 否 | — | 签到时间 |
+| `checkin_admin_id` | BIGINT UNSIGNED | 是 | NULL | 操作人 `admin_user.id`（**手工补签 / 撤销时非空**） |
+| `checkin_remark` | VARCHAR(255) | 是 | NULL | 签到备注（**手工补签必填原因，SIG-13**） |
+| `status` | VARCHAR(16) | 否 | `CHECKED_IN` | 状态：`CHECKED_IN` 已签到 / `CANCELLED` 已取消 |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定 |
+
+**约束**：逻辑外键 `signup_record_id → signup_record.id`、`signup_item_id → signup_item.id`（不建物理外键）；索引 `idx_signup_checkin_record`（`signup_record_id`, `status`）、`idx_signup_checkin_item`、`idx_signup_checkin_event`、`idx_signup_checkin_user`、`idx_signup_checkin_admin`。
+
+---
+
 ## 5.8 逻辑外键清单
 
 > 本项目**有意不建物理外键**（决策与理由见 8.2 节）。物理外键缺失后，关系仅靠 ER 图表达无法校验，故此处把逻辑外键**显式化**为可逐行核对的清单。
@@ -1488,6 +1719,20 @@ erDiagram
 | S19 | `message_report.handler_id` | `admin_user.id` | 举报处理人 | 1:N | 无（§7 未建索引） | **可空**（待处理）；不级联；同时存快照 `handler_name` |
 | S20 | `verify_record.revoke_admin_id` | `admin_user.id` | 撤销核销操作人 | 1:N | 无（§7 未建索引） | **可空**（未撤销）；不级联；需 `adm:verify:revoke` 权限；同时存快照 `revoke_admin_name` |
 | S21 | `pass_apply.pass_id` | `pass.id` | 申请生成的通行证反向引用 | 1:1 | 无（§7 未建索引） | **可空**（未通过审核）；与 `pass.pass_apply_id` **互为反向引用**（5.8.1 第 40 行），唯一性由 `pass.pass_apply_id` 侧 `uk_pass_apply` 保证，**本侧不另建唯一键**；不级联 |
+| S22 | `export_task.operator_id` | `admin_user.id` | 导出任务操作人（水印来源） | 1:N | `idx_export_task_operator`（`operator_id`, `created_at`） | **非空**；不级联；同时存快照 `operator_name` |
+| S23 | `coupon_grant.coupon_id` | `coupon.id` | 发放记录所属券模板 | 1:N | `idx_coupon_grant_coupon`（`coupon_id`, `status`） | **非空**；不级联；模板改名 / 改面额后**发放记录以自身快照为准**（`coupon_name` / `grant_amount`），不改写历史行 |
+| S24 | `coupon_grant.user_id` | `user.id` | 领券用户 | 1:N | `idx_coupon_grant_user`（`user_id`, `status`） | **可空**（批量预生成未发放时为空）；不级联；**用户软删不回溯清空券记录** |
+| S25 | `coupon_grant.order_id` | `order.id` | 核销该券的订单（保留字，SQL 须加反引号） | 1:N | 无（§7 未建索引） | **可空**（未核销）；不级联；订单退款 / 关闭**不自动作废已发放的券**（需运营显式处置） |
+| S26 | `coupon_grant.operator_id` | `admin_user.id` | 发放操作人 | 1:N | 无（§7 未建索引） | **可空**（C 端兑换码兑换时为空）；不级联 |
+| S27 | `redeem_code.coupon_id` | `coupon.id` | 兑换码关联的券模板 | 1:N | `idx_redeem_coupon`（`coupon_id`） | **可空**（**仅兑换权益、无券时为空**）；不级联 |
+| S28 | `redeem_code.used_user_id` | `user.id` | 兑换码使用人 | 1:N | 无（§7 未建索引） | **可空**（未使用）；不级联 |
+| S29 | `notice.event_id` | `event.id` | 活动公告关联的活动 | 1:N | `idx_notice_event`（`event_id`） | **可空**（`notice_type ≠ EVENT` 时为空，**应用层在 `EVENT` 时强制非空**）；不级联；**活动软删后公告不级联隐藏**，由运营显式下线 |
+| S30 | `notice.publisher_id` | `admin_user.id` | 公告发布人 | 1:N | 无（§7 未建索引） | **可空**；不级联 |
+| S31 | `signup_checkin.signup_record_id` | `signup_record.id` | 签到流水所属报名记录 | 1:N | `idx_signup_checkin_record`（`signup_record_id`, `status`） | **非空**；不级联；**允许一条报名多条流水**（补签 / 撤销各一行），与 `signup_record.checked_in` 当前状态字段互补 |
+| S32 | `signup_checkin.signup_item_id` | `signup_item.id` | 报名项目（冗余） | 1:N | `idx_signup_checkin_item`（`signup_item_id`, `checkin_time`） | **可空**（冗余）；不级联 |
+| S33 | `signup_checkin.checkin_admin_id` | `admin_user.id` | 手工补签 / 撤销操作人 | 1:N | `idx_signup_checkin_admin`（`checkin_admin_id`） | **可空**（`checkin_type = SELF` 时为空）；不级联；需 `adm:signup:checkin` 权限 |
+
+> **本节行数自 2026-10-01 起由 21 行增至 33 行**（新增 S22~S33，对应 §5.7.9~§5.7.15 的 7 张 V10/V11 增补表）。ER 图（第 3 章）为 V1 基线，**未绘制这 7 张新表**；其关系一律以本节为权威口径。
 
 ### 5.8.3 级联策略总原则
 
@@ -1693,10 +1938,53 @@ erDiagram
 | `stock_adjust_log.source` | `CANCEL` | 关单释放 | 超时 / 运营关单 | `stock_adjust_log.source` |
 | `stock_adjust_log.source` | `REFUND` | 退款回滚 | 退款成功 | `stock_adjust_log.source` |
 | `stock_adjust_log.source` | `SYSTEM` | 系统任务 | 定时任务 / 初始化 | `stock_adjust_log.source` |
+| `export_task.export_type` | `ORDER` | 订单导出 | ADM-E05 异步导出 | `export_task.export_type` |
+| `export_task.export_type` | `SIGNUP` | 报名导出 | ADM-H 名单导出 | `export_task.export_type` |
+| `export_task.export_type` | `VERIFY` | 核销记录导出 | ADM-M04 | `export_task.export_type` |
+| `export_task.export_type` | `SALES` | 销售数据导出 | ADM-M01 | `export_task.export_type` |
+| `export_task.export_type` | `SESSION` | 场次数据导出 | ADM-M02 | `export_task.export_type` |
+| `export_task.export_type` | `REFUND` | 退款数据导出 | ADM-E04 | `export_task.export_type` |
+| `export_task.export_type` | `USER` | 用户数据导出 | ADM-J | `export_task.export_type` |
+| `export_task.export_type` | `REDEEM_CODE` | 兑换码导出 | MKT-06 | `export_task.export_type` |
+| `export_task.status` | `QUEUED` | 排队中 | 任务已创建待执行 | `export_task.status` |
+| `export_task.status` | `RUNNING` | 执行中 | — | `export_task.status` |
+| `export_task.status` | `SUCCESS` | 成功 | `finished_at` 非空 | `export_task.status` |
+| `export_task.status` | `FAILED` | 失败 | `error_msg` 非空 | `export_task.status` |
+| `coupon.coupon_type` | `FULL_REDUCTION` | 满减券 | 用 `discount_amount` | `coupon.coupon_type` |
+| `coupon.coupon_type` | `DISCOUNT` | 折扣券 | 用 `discount_rate`（折 ×10）/ `max_discount` | `coupon.coupon_type` |
+| `coupon.coupon_type` | `CASH` | 无门槛现金券 | 用 `discount_amount`，`min_amount = 0` | `coupon.coupon_type` |
+| `coupon.scope_type` | `ALL` | 全场通用 | `scope_ids` 为空 | `coupon.scope_type` |
+| `coupon.scope_type` | `EVENT` | 指定活动 | `scope_ids` = 逗号分隔 `event.id` | `coupon.scope_type` |
+| `coupon.scope_type` | `TICKET_TYPE` | 指定票种 | `scope_ids` = 逗号分隔 `ticket_type.id` | `coupon.scope_type` |
+| `coupon_grant.grant_type` | `TARGETED` | 定向发放 | `batch_no` 为空 | `coupon_grant.grant_type` |
+| `coupon_grant.grant_type` | `BATCH` | 批量发放 | `batch_no` 非空 | `coupon_grant.grant_type` |
+| `coupon_grant.grant_type` | `REDEEM` | 兑换码兑换 | C 端 `API-C-107`（P1） | `coupon_grant.grant_type` |
+| `coupon_grant.status` | `UNUSED` | 未使用 | 初始态 | `coupon_grant.status` |
+| `coupon_grant.status` | `USED` | 已使用 | `used_time` / `order_id` / `used_amount` 非空 | `coupon_grant.status` |
+| `coupon_grant.status` | `VOIDED` | 已作废 | 运营作废 | `coupon_grant.status` |
+| `coupon_grant.status` | `EXPIRED` | 已过期 | 超 `valid_end_time` | `coupon_grant.status` |
+| `redeem_code.status` | `UNUSED` | 未使用 | 初始态 | `redeem_code.status` |
+| `redeem_code.status` | `USED` | 已使用 | `used_user_id` / `used_time` / `order_id` 非空 | `redeem_code.status` |
+| `redeem_code.status` | `VOIDED` | 已作废 | `MKT-09`（**单码粒度不可达，见 §5.7.12 说明**） | `redeem_code.status` |
+| `notice.notice_type` | `SITE` | 全站公告 | `event_id` 为空 | `notice.notice_type` |
+| `notice.notice_type` | `HOME` | 首页弹窗 | `event_id` 为空 | `notice.notice_type` |
+| `notice.notice_type` | `EVENT` | 活动公告 | **`event_id` 必填** | `notice.notice_type` |
+| `notice.status` | `DRAFT` | 草稿 | 仅管理端可见 | `notice.status` |
+| `notice.status` | `PUBLISHED` | 已发布 | C 端可见（须在生效时段内） | `notice.status` |
+| `notice.status` | `OFFLINE` | 已下线 | C 端不可见 | `notice.status` |
+| `sensitive_word.level` | `WARN` | 仅提示 | 命中仅告警，不拦截 | `sensitive_word.level` |
+| `sensitive_word.level` | `REPLACE` | 替换 | 用 `replacement` 替换后放行 | `sensitive_word.level` |
+| `sensitive_word.level` | `INTERCEPT` | 拦截待审 | 落 `message.status = PENDING` 转人工 | `sensitive_word.level` |
+| `sensitive_word.level` | `REJECT` | 拒绝发布 | 返回 `40801`，不落库可见（**默认策略**，`message.intercept_action`） | `sensitive_word.level` |
+| `signup_checkin.checkin_type` | `SELF` | 自助扫码 | `checkin_admin_id` 为空；C 端 `API-C-104`（P1） | `signup_checkin.checkin_type` |
+| `signup_checkin.checkin_type` | `ADMIN` | 手工补签 | `checkin_admin_id` 非空、`checkin_remark` **必填**（SIG-13） | `signup_checkin.checkin_type` |
+| `signup_checkin.checkin_type` | `REVOKE` | 撤销签到 | 回滚 `signup_record.checked_in` | `signup_checkin.checkin_type` |
+| `signup_checkin.status` | `CHECKED_IN` | 已签到 | 初始态 | `signup_checkin.status` |
+| `signup_checkin.status` | `CANCELLED` | 已取消 | 撤销后置此态，**流水保留供审计** | `signup_checkin.status` |
 
-**枚举组小计：52 组**（原 54 组；两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **186 项**（逐行实测；原 54 组时为 190 项）。
+**枚举组小计：64 组**（2026-10-01 由 52 组增至 64 组：新增 V10/V11 的 12 组枚举 —— `export_task.export_type` / `export_task.status` / `coupon.coupon_type` / `coupon.scope_type` / `coupon_grant.grant_type` / `coupon_grant.status` / `redeem_code.status` / `notice.notice_type` / `notice.status` / `sensitive_word.level` / `signup_checkin.checkin_type` / `signup_checkin.status`；此前两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **230 项**（逐行实测，2026-10-01）。
 
-> **计数勘误**：本行旧值「约 161 项」为初版估算，与逐行实测不符（54 组时实测为 **190 项**）。删组后修正为 **186 项**（52 组），保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
+> **计数勘误（两轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），本次一并订正为 **230 项 / 64 组**（187 + 新增 43项）。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
 
 > **注意 1（票券作废）**：`ticket.status` 共**六值**，作废由 **`VOIDED`** 承载，**不再映射为 `EXPIRED`**；`EXPIRED` 仅表示场次有效期届满的自然失效。作废原因由 `void_reason`（`REFUND` / `ADMIN_VOID`）承载，作废审计由 `void_admin_id` / `void_time` 记录。C 端「我的票券」「已失效」页同时展示 `EXPIRED`（文案「已失效」）与 `VOIDED`（文案「已作废」）。**U2 已裁决：新增 `VOIDED` 第六值**（由 team-lead 裁决，覆盖 `BUSINESS-RULES.md` C-1 / D-16 旧口径）。
 >
@@ -1717,7 +2005,9 @@ erDiagram
 
 > 索引在 `schema.sql` 中通过 `CREATE TABLE` 内联或 `CREATE INDEX` 建立；下文按域罗列。
 > 说明：`deleted` 为逻辑删除标记，参与唯一索引时置于末位，保证「软删后可重建同业务键记录」。
-> 本章共定义 **113 个二级索引**（唯一索引 **30 个** + 普通 / 复合索引 **83 个**），另有 **33 个主键**，与 `schema.sql` 完全一致。
+> 本章共定义 **139 个二级索引**（唯一索引 **35 个** + 普通 / 复合索引 **104 个**），另有 **40 个主键**，与 `schema.sql` 完全一致（2026-10-01 实测复核：`schema.sql` 内 `PRIMARY KEY` 40 处、`UNIQUE KEY` 35 处、`KEY` 104 处）。
+>
+> **2026-10-01 修订**：原记「113 个二级索引（唯一 30 + 普通 83）、33 个主键」，系 V10 / V11 增补 7 张表前的旧数；同时补录此前漏登记的 `uk_pass_physical`（V4 新增，`schema.sql:714`）。**现与 `schema.sql` 逐条对齐，零差异。**
 
 ### 7.1 用户域
 
@@ -1803,6 +2093,7 @@ erDiagram
 | `verify_record` | `idx_verify_revoked` | 复合 | `is_revoked`, `revoke_time` | 撤销核销记录筛选 |
 | `pass` | `uk_pass_no` | 唯一 | `pass_no` | 通行证编号唯一 |
 | `pass` | `uk_pass_apply` | 唯一 | `pass_apply_id` | 一申请一通行证 |
+| `pass` | `uk_pass_physical` | 唯一 | `event_id`, `physical_pass_no` | **同活动内实体通行证编号不可重号**（现场人证比对依据，V4 增补；`BR-PASS-005` 要求发放时一并录入 `physical_pass_no`） |
 | `pass` | `idx_pass_user_status` | 复合 | `user_id`, `status` | C 端「我的通行证」列表 |
 | `pass` | `idx_pass_type_event` | 复合 | `type`, `event_id`, `status` | 按类型/活动统计通行证发放量 |
 | `pass` | `idx_pass_valid` | 复合 | `valid_end`, `status` | 通行证过期失效定时任务 |
@@ -1866,6 +2157,31 @@ erDiagram
 | `stock_adjust_log` | `idx_stocklog_tt_time` | 复合 | `ticket_type_id`, `operate_time` | **库存流水页按票种追溯**（ADM-D03） |
 | `stock_adjust_log` | `idx_stocklog_event_time` | 复合 | `event_id`, `operate_time` | 按活动统计库存变更 |
 | `stock_adjust_log` | `idx_stocklog_order` | 普通 | `related_order_id` | 按订单追溯库存流转 |
+| `export_task` | `uk_export_task_id` | 唯一 | `task_id` | 对外任务 ID 点查（下载轮询） |
+| `export_task` | `idx_export_task_operator` | 复合 | `operator_id`, `created_at` | **导出任务中心按操作人 + 时间列表**（ADM-E05 / M06） |
+| `coupon` | `idx_coupon_name` | 普通 | `coupon_name` | 券名检索 |
+| `coupon` | `idx_coupon_status` | 复合 | `status`, `valid_end_time` | 可用券筛选 + 过期扫描 |
+| `coupon` | `idx_coupon_type` | 复合 | `coupon_type`, `status` | 按券类型筛选（MKT 分组） |
+| `coupon_grant` | `uk_coupon_grant_no` | 唯一 | `grant_no` | **发放幂等键**（重复提交命中唯一键冲突后转「已发放，跳过」） |
+| `coupon_grant` | `idx_coupon_grant_coupon` | 复合 | `coupon_id`, `status` | 券模板维度的发放 / 核销统计 |
+| `coupon_grant` | `idx_coupon_grant_user` | 复合 | `user_id`, `status` | **C 端「我的优惠券」列表**（`API-C-106`，P1） |
+| `coupon_grant` | `idx_coupon_grant_batch` | 普通 | `batch_no` | 批量发放批次追溯 |
+| `coupon_grant` | `idx_coupon_grant_time` | 普通 | `grant_time` | 按发放时间统计 |
+| `redeem_code` | `uk_redeem_code` | 唯一 | `code` | **兑换码点查 + 防撞码** |
+| `redeem_code` | `idx_redeem_batch` | 复合 | `batch_no`, `status` | **批次列表聚合**（`MKT-06`）与按批次作废 |
+| `redeem_code` | `idx_redeem_status` | 复合 | `status`, `valid_end_time` | 过期码扫描 |
+| `redeem_code` | `idx_redeem_coupon` | 普通 | `coupon_id` | 按券模板反查兑换码 |
+| `notice` | `idx_notice_status_time` | 复合 | `status`, `start_time`, `end_time` | **C 端公告列表**（生效时段过滤） |
+| `notice` | `idx_notice_top_sort` | 复合 | `is_top`, `sort` | 置顶优先 + 升序排列 |
+| `notice` | `idx_notice_event` | 普通 | `event_id` | 按活动取公告（`notice_type = EVENT`） |
+| `notice` | `idx_notice_type` | 复合 | `notice_type`, `status` | 按公告类型筛选 |
+| `sensitive_word` | `uk_sensitive_word` | 唯一 | `word` | 词条全局唯一（防重复入库） |
+| `sensitive_word` | `idx_sensitive_word_status` | 复合 | `status`, `level` | 加载启用词库 + 按命中动作分组 |
+| `signup_checkin` | `idx_signup_checkin_record` | 复合 | `signup_record_id`, `status` | **单条报名的签到流水追溯** |
+| `signup_checkin` | `idx_signup_checkin_item` | 复合 | `signup_item_id`, `checkin_time` | 按项目统计签到 |
+| `signup_checkin` | `idx_signup_checkin_event` | 复合 | `event_id`, `checkin_time` | 按活动统计签到（`ADM-H` 签到率看板） |
+| `signup_checkin` | `idx_signup_checkin_user` | 复合 | `user_id`, `checkin_time` | 按用户统计签到 |
+| `signup_checkin` | `idx_signup_checkin_admin` | 普通 | `checkin_admin_id` | **手工补签操作人工作量统计**（SIG-13 审计） |
 
 ### 7.8 索引设计要点小结
 
@@ -1913,6 +2229,11 @@ erDiagram
 | 28 | `dict_data` | `(dict_code, value)` | 同一字典内取值唯一 |
 | 29 | `message` | `is_top_flag` | **同一活动内最多一条置顶**（`STORED` 生成列 + 唯一索引，见 5.6.1 约束） |
 | 30 | `ticket` | `dedup_key` | **一证一票**：同一证件 + 同场次 + 同票种类别最多一张有效票（`STORED` 生成列 + 唯一索引，见 5.4.1 约束） |
+| 31 | `pass` | `(event_id, physical_pass_no)` | **同活动内实体通行证编号不可重号**（现场人证比对依据，V4 增补，`uk_pass_physical`） |
+| 32 | `export_task` | `task_id` | 对外任务 ID 唯一（导出中心轮询下载） |
+| 33 | `coupon_grant` | `grant_no` | **发放幂等键**：业务层按「发放类型 + 券 ID + 批次号 + 用户 ID」确定性生成，重复提交转「已发放，跳过」 |
+| 34 | `redeem_code` | `code` | **兑换码唯一 + 防撞码**（安全随机生成） |
+| 35 | `sensitive_word` | `word` | 敏感词条全局唯一（防重复入库） |
 
 ### 8.2 外键关系说明（**建议不建物理外键**）
 
@@ -1974,7 +2295,7 @@ fk_stocklog_tt                stock_adjust_log.ticket_type_id -> ticket_type.id
 | C9 | **限购累计口径** | `realname.id_card_hash` + `ticket_type.limit_scope` | 按**身份证哈希**在 `limit_scope` 指定维度（活动/场次/票种）累计已购数量，`< ticket_type.limit_per_idcard` 才可下单；单笔数量 `<= limit_per_order` |
 | C10 | **退款状态机** | 应用层 + `biz:lock:refund:review:{refundId}` | `APPLIED → FIRST_APPROVED → APPROVED → REFUNDING → REFUNDED`，任一环节可 `→ REJECTED`；不可跳级（D6）；审批与退款执行加分布式锁防并发重复审批 |
 | C11 | **报名名额控制** | 应用层 | `signup_item.approved_count <= quota`（`quota` 为空时不限） |
-| C12 | **留言交易内容拦截** | 敏感词库 + `message.intercept_type` | 命中交易类词按策略 `REJECT`（默认）/ `REVIEW` / `REPLACE`；**无论采用哪种策略都必须落库留痕**（D3） |
+| C12 | **留言交易内容拦截** | `sensitive_word` 词库 + `message.intercept_type` | 命中交易类词按策略 `REJECT`（默认，`message.intercept_action` 已裁决）/ `REVIEW` / `REPLACE`；**无论采用哪种策略都必须落库留痕**（D3）—— 落 `message.hit_sensitive` / `sensitive_words` / `intercept_type` 三字段，并累加 `sensitive_word.hit_count`。**词库存于 `sensitive_word` 表**（V11 增补，§5.7.14），管理端写入后由**应用层**刷新缓存 |
 | C13 | **通行证类型受控** | 应用层 | `pass.type` 仅允许七值 `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`（D4；2026-09-29 由三值扩展）。七类**一律免门票** |
 | C14 | **不可转让对象** | 应用层 | `pass` 不支持转让；`ticket` 仅在 `status = UNUSED` 且未核销时可转让 |
 | C15 | **逻辑删除一致性** | MyBatis-Plus `@TableLogic` | 所有业务查询自动追加 `deleted = 0`；日志表不使用逻辑删除 |
@@ -1983,7 +2304,7 @@ fk_stocklog_tt                stock_adjust_log.ticket_type_id -> ticket_type.id
 | C18 | **敏感字段脱敏** | 应用层 | `*_mask` 字段为唯一列表展示来源；明文仅通过 `*_cipher` 解密后二次授权返回（ADM-J03） |
 | C19 | **凭证作废语义** | 应用层 | 作废由 `ticket.status = VOIDED` 表示；原因见 `void_reason`（`REFUND` / `ADMIN_VOID`）；`EXPIRED` 仅用于有效期届满 |
 | C20 | **转让唯一性与并发** | 应用层 + `biz:lock:transfer:claim:{transferId}` | `transfer_record.ticket_id` **必填**（仅票券可转让）；同一票券同时只允许一条 `PENDING` 转让；领取动作加分布式锁防并发重复领取；**`ticket.transfer_count < transfer_max_times`（默认 1，可配置）方可再次发起转让**（`BR-MSG-010` ⑦，落地字段见 5.4.1） |
-| C21 | **签到幂等** | `signup_record.checked_in` + `checkin_time` | 已签到不可重复签到（`checked_in = 1` 时再次签到返回业务异常），不新增状态枚举 |
+| C21 | **签到幂等** | `signup_record.checked_in` + `checkin_time` + `signup_checkin` | 已签到不可重复签到（`checked_in = 1` 时再次签到返回业务异常），**不新增 `signup_record.status` 枚举**。<br>**签到流水另落 `signup_checkin` 表**（V11 增补，§5.7.15）：允许一条报名**多条流水**（`SELF` 自助扫码 / `ADMIN` 手工补签 / `REVOKE` 撤销签到各一行），与 `signup_record` 上的「当前状态」字段**互补而非替代** —— 状态字段服务高频查询，流水服务审计追溯（`SIG-13` 手工补签必填 `checkin_remark` 原因） |
 | C22 | **订阅消息幂等** | `signup_record.notify_status` | 审核结果推送以 `notify_status` 控制，`SENT` 后不再重复推送 |
 | C23 | **退款失败状态** | `refund_apply.status` | `refund_apply.status` 新增 `FAILED`（退款失败待人工）；`REFUNDING` 重试耗尽后转 `FAILED`，人工可重试回 `REFUNDING` 或降级 `REJECTED`；`fail_reason` / `retry_count` 保留作为失败明细 |
 | C24 | **通行证不可转让** | `pass.status` + `transfer_record` | `pass.status` 独立三值（`UNUSED` / `EXPIRED` / `VOIDED`）；`transfer_record` 仅承载票券转让，不设类型字段，无通行证转让记录 |
@@ -2074,6 +2395,13 @@ fk_stocklog_tt                stock_adjust_log.ticket_type_id -> ticket_type.id
 | `admin_operation_log` | 10～50 万/年 | **100 万+/3 年** | 高（每次写操作落一条） | **是**（分区 / 归档） |
 | `admin_login_log` | 1～5 万/年 | 10 万+/3 年 | 中 | **是**（归档） |
 | `stock_adjust_log` | 1 万～5 万 | 10 万～30 万 | 中高（含下单/支付/关单来源） | **是**（需评估是否记录全部来源） |
+| `export_task` | 100～1000 | 千级 | 低（人工触发） | 否 |
+| `coupon` | 10～100 | 百级 | 极低 | 否 |
+| `coupon_grant` | 1～10 万 | 50 万+ | 线性（每行 = 一张券，可批量发放） | **是**（`issued_count` / `used_count` 冗余计数已避免 count） |
+| `redeem_code` | 100～1 万 | 万级 | 低（按批次生成） | 否 |
+| `notice` | 10～100 | 百级 | 极低 | 否 |
+| `sensitive_word` | 100～1000 | 千级 | 极低 | 否（走缓存） |
+| `signup_checkin` | 1～5 万 | 10～25 万 | 线性（含补签 / 撤销流水） | **是**（审计追溯） |
 
 ### 9.3 需重点优化的表与策略
 
@@ -2119,10 +2447,12 @@ fk_stocklog_tt                stock_adjust_log.ticket_type_id -> ticket_type.id
 | U6 | 退款后库存是否回滚、回滚规则 | `ticket_type.refund_rollback_stock` | **已裁决（2026-09-29）**：列默认值 **0（不回滚）** —— 本项目为**展会类**活动，退票不回滚库存（票已售出不补，库存只减不增，退款额照退）；驻场类票种由运营逐票种开启 |
 | U7 | `pass` 是否支持转让 / 六态 Tab 是否保留 | 5.4.3、5.4.5、PRD ME-009 | **已裁决（用户确认）：通行证不可转让**。`pass.status` 独立三值（`UNUSED` / `EXPIRED` / `VOIDED`，`USED` 于 2026-09-29 删除）；`transfer_record` 仅承载票券转让、不设类型字段（已删除 `pass_id`）；C 端「我的通行证」收为**三态 Tab**（覆盖 `BUSINESS-RULES.md` 复用六态口径；`USED` 于 2026-09-29 删除后由四态再收为三态） |
 | U8 | 微信支付对账单存储方式（入库 or 对象存储） | 新增对账表 | 待确认：本期建议不入库，对象存储 + 差异表（如需另立表） |
-| U9 | 优惠券 / 兑换码（PRD ME-010/011、ADM-K）是否本期建表 | 第 4 章表清单 | 待确认：本期未纳入 33 张表；如确认交付需补 `coupon` / `coupon_template` / `redeem_code` 等 3～4 张表 |
+| U9 | 优惠券 / 兑换码（PRD ME-010/011、ADM-K）是否本期建表 | 第 4 章表清单、§5.7.10~§5.7.12 | **已建表（2026-10-01，V11 迁移落地）**：Flyway `V11__p1_marketing_cms_tables_and_perms.sql` 已建 `coupon` / `coupon_grant` / `redeem_code` **3 张表**（**不叫 `coupon_template`**，模板即 `coupon`），`schema.sql:1180/1213/1250` 已合并，实际库已建。字段级定义见 §5.7.10~§5.7.12。<br>**注意**：`ARCHITECTURE.md:229` 仍写「P1 延后，本期不建表」，属**上游文档待回填项**（以 `schema.sql` 与实际库为准）；**C 端侧仅 P1 接口 `API-C-106` / `API-C-107` 消费，本期 P0 的 43 条接口不涉及** |
 | U10 | 留言点赞（`message.like_count`）是否本期实现 | 5.6.1 | 待确认：预留字段，本期不实现则置 0 |
-| U11 | `transfer_record.status` / `message.status` 枚举值未在 PRD 冻结 | 第 6 章 | 待确认：采用 `BUSINESS-RULES.md` 建议值（其 D-15 / D-10），需业务确认后回填 PRD |
+| U11 | `transfer_record.status` / `message.status` 枚举值未在 PRD 冻结 | 第 6 章 | **已裁决（2026-09-29）**：采用 `BUSINESS-RULES.md` **D-15**（`transfer_record.status` = `PENDING` / `CLAIMED` / `CANCELLED` / `EXPIRED`，适用范围仅门票）与 **D-10**（`message.status` = `VISIBLE` / `HIDDEN` / `PENDING` / `DELETED`）。**PRD 回填仍待办**（PRD 文本尚未同步这两个枚举），但**编码依据已冻结**，不阻塞实现 |
 | U12 | `ticket_type.limit_scope` 限购累计维度的业务取值 | 5.2.3、C9 | **已裁决（2026-09-29）：默认 `PER_TICKET_TYPE`**，由运营按活动配置。计数粒度对齐 `ticket.ticket_category`（与 `uk_ticket_identity` 的证件 × 场次 × 票种类别口径一致）；不得取 `PER_SESSION` / `PER_EVENT` 作为默认，否则唯一约束允许的跨票别放行将不可达 |
+| U13 | V10 / V11 增补的 7 张表是否纳入本文档基线 | 第 4 章、§5.7.9~§5.7.15 | **已裁决（2026-10-01）**：**纳入**。表清单由 33 张补为 **40 张**，与 `schema.sql`（`七·补` 节 `:1144`-`:1367`）及实际 MariaDB 库**逐表列名零差异**（`information_schema` 实测）。依据：`IMPLEMENTATION-GAP-AUDIT.md` §5.5 |
+| U14 | `export_task` / `notice` / `sensitive_word` / `signup_checkin` 四表的归属域 | 第 4 章「所属域」列 | **已裁决（2026-10-01）**：按「唯一写入方」一律归入**管理域**（与 `schema.sql` 第七·补节物理分组一致），**不新开「营销域 / CMS 域」**，以免打乱 §5.1~§5.7 既有域编号与下游交叉引用。其中 `coupon_grant` 为「双方见约束」（管理端定向/批量发放；C 端兑换码兑换时写入） |
 
 ### 10.1 与 `BUSINESS-RULES.md` 的对齐记录
 

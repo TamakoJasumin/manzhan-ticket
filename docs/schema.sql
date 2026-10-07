@@ -5,15 +5,21 @@
 -- 数据库     : manzhan_ticket（C 端 manzhan-api-c 与管理端 manzhan-api-admin 共享单库）
 -- 依据文档   : docs/DATA-MODEL.md v1.0（第 2 章设计约定 / 第 5 章逐表字段定义 /
 --              第 6 章枚举字典 / 第 7 章索引设计 / 第 8 章关键约束）
--- 版本状态   : 已合并 Flyway V1–V9 的全部改动（2026-09-29）——
+-- 版本状态   : 已合并 Flyway V1–V11 的全部改动（2026-10-01）——
 --              V4 加 pass.physical_pass_no + uk_pass_physical；
 --              V5 pass.status 收为三值；V6 pass.type 七值；V7 ticket_category 二值；
 --              V8 session_bind_type=SINGLE_SESSION / refund_rollback_stock=0 /
 --                 message.intercept_type 取值 REJECT/REVIEW；
+--              V10 增 export_task（通用报表导出任务）；
+--              V11 增 coupon / coupon_grant / redeem_code / notice / sensitive_word /
+--                 signup_checkin 六表 + RBAC 增量（目录 2015、权限点 2188~2192、
+--                 页面 2235、超管 role_menu 绑定）；
 --              种子数据 = V2 全量 + V3（收回 OPERATOR 的 adm:event:review）
---                       + V9（MENU 层 34 条 + 票券管理模块）。
--- 表数量     : 33 张（与 DATA-MODEL.md 第 4 章表清单一一对应）
--- 索引数量   : 33 个主键 + 114 个二级索引（含 V4 新增的 uk_pass_physical）
+--                       + V9（MENU 层 34 条 + 票券管理模块）
+--                       + V11（公共支撑目录 + 5 权限点 + 导出任务中心页面，仅绑超管）。
+-- 表数量     : 40 张（DATA-MODEL.md 第 4 章 33 张 + V10/V11 增补 7 张）
+-- 索引数量   : 40 个主键 + 139 个二级索引（含 V4 新增的 uk_pass_physical、
+--              V10/V11 新增的 25 个二级索引）
 -- 注意       : 本脚本是**手工初始化**入口；由 Flyway 管理的环境（manzhan-api-admin）
 --              请走 V1–V9 迁移链路建库，勿用本脚本，否则 Flyway 首次校验会因表已存在而失败。
 -- 建表顺序   : 按依赖排列，父表在前（用户域 → 活动域 → 交易域 → 票务域 →
@@ -638,7 +644,7 @@ CREATE TABLE IF NOT EXISTS `pass_apply` (
   `id`                BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `apply_no`          VARCHAR(32)     NOT NULL COMMENT '申请单号，全局唯一',
   `user_id`           BIGINT UNSIGNED NOT NULL COMMENT '申请人 user.id',
-  `pass_type`         VARCHAR(32)     NOT NULL COMMENT '申请类型（七值）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员与志愿者 / EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体',
+  `pass_type`         VARCHAR(32)     NOT NULL COMMENT '申请类型（两值，仅可申请类型）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师。二者走 C 端申请 + 资质审核；其余五类（STAFF 工作人员与志愿者 / EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体）由主办方直接发放、不产生 pass_apply 记录（BR-PASS-005 / BR-PASS-006）。注意本列口径窄于 pass.type 的七值',
   `event_id`          BIGINT UNSIGNED NOT NULL COMMENT '申请活动 event.id',
   `realname_id`       BIGINT UNSIGNED NOT NULL COMMENT '申请实名 realname.id',
   `realname_mask`     VARCHAR(64)     NOT NULL COMMENT '姓名脱敏快照',
@@ -1136,6 +1142,232 @@ CREATE TABLE IF NOT EXISTS `stock_adjust_log` (
 
 
 -- =====================================================================
+-- 七·补、V10/V11 增补表（7 张，2026-10-01 合并）
+-- ---------------------------------------------------------------------
+-- 来源：V10__create_export_task.sql（export_task）
+--       + V11__p1_marketing_cms_tables_and_perms.sql（coupon / coupon_grant /
+--         redeem_code / notice / sensitive_word / signup_checkin）
+-- 说明：字段定义与 Flyway 迁移文件**逐列一致**（含 DATETIME(3) 审计列口径），
+--       本节只承担「手工建库入口与迁移终态不再分叉」的职责。
+--       V11 同批还插入了 RBAC 增量（目录 2015 / 权限点 2188~2192 / 页面 2235 /
+--       超管 role_menu 绑定），见本文件末尾「种子数据 · V11 增量」一节。
+-- =====================================================================
+
+-- ---------- 34. export_task（通用报表导出任务，唯一写入方：管理端；不支持删除仅查询）----------
+CREATE TABLE IF NOT EXISTS `export_task` (
+  `id`            BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `task_id`       VARCHAR(40)     NOT NULL COMMENT '任务 ID（对外展示，EXP + 时间戳 + 随机）',
+  `export_type`   VARCHAR(32)     NOT NULL COMMENT '导出类型：ORDER / SIGNUP / VERIFY / SALES / SESSION / REFUND / USER / REDEEM_CODE',
+  `params`        TEXT            DEFAULT NULL COMMENT '筛选参数 JSON（与各列表 Query 一致）',
+  `file_name`     VARCHAR(255)    DEFAULT NULL COMMENT '自定义文件名',
+  `status`        VARCHAR(16)     NOT NULL DEFAULT 'QUEUED' COMMENT '任务状态：QUEUED 排队 / RUNNING 执行中 / SUCCESS 成功 / FAILED 失败',
+  `total_rows`    INT             DEFAULT NULL COMMENT '实际行数',
+  `file_path`     VARCHAR(512)    DEFAULT NULL COMMENT '生成文件相对路径（下载经管理端鉴权接口）',
+  `error_msg`     VARCHAR(500)    DEFAULT NULL COMMENT '失败原因',
+  `operator_id`   BIGINT UNSIGNED NOT NULL COMMENT '操作人 admin_user.id（文件水印 = 操作人 + 导出时间）',
+  `operator_name` VARCHAR(64)     DEFAULT NULL COMMENT '操作人姓名快照（水印）',
+  `created_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `finished_at`   DATETIME        DEFAULT NULL COMMENT '完成时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_export_task_id` (`task_id`),
+  KEY `idx_export_task_operator` (`operator_id`, `created_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通用报表导出任务';
+-- 逻辑外键: export_task.operator_id -> admin_user.id（不建物理外键，见 ARCHITECTURE.md §5）
+
+-- ---------- 35. coupon（优惠券模板，唯一写入方：管理端）----------
+-- 模板与发放记录分离：本表只描述「券长什么样」，具体发出去的每一张在 coupon_grant。
+-- 折扣券的折扣率用 INT 存「折 ×10」（85 = 8.5 折），不引入 DECIMAL 以免与既有金额字段口径分裂。
+CREATE TABLE IF NOT EXISTS `coupon` (
+  `id`               BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `coupon_name`      VARCHAR(128)    NOT NULL COMMENT '券名称（后台标识 + C 端展示）',
+  `coupon_type`      VARCHAR(24)     NOT NULL DEFAULT 'FULL_REDUCTION' COMMENT '券类型：FULL_REDUCTION 满减 / DISCOUNT 折扣 / CASH 无门槛现金券',
+  `discount_amount`  INT             DEFAULT NULL COMMENT '满减/现金券的优惠金额（分）；DISCOUNT 类型的券本字段为空',
+  `discount_rate`    INT             DEFAULT NULL COMMENT '折扣券折扣率（折 ×10，如 85 = 8.5 折）；非 DISCOUNT 类型为空',
+  `min_amount`       INT             NOT NULL DEFAULT 0 COMMENT '使用门槛金额（分）；0 = 无门槛',
+  `max_discount`     INT             DEFAULT NULL COMMENT '折扣券最多可优惠金额（分）；为空表示不封顶',
+  `total_count`      INT             NOT NULL DEFAULT 0 COMMENT '计划发放总量；0 = 不限量',
+  `issued_count`     INT             NOT NULL DEFAULT 0 COMMENT '已发放数量（冗余，避免每次 count coupon_grant）',
+  `used_count`       INT             NOT NULL DEFAULT 0 COMMENT '已使用数量（冗余）',
+  `per_limit`        INT             NOT NULL DEFAULT 1 COMMENT '每人限领张数',
+  `scope_type`       VARCHAR(24)     NOT NULL DEFAULT 'ALL' COMMENT '适用范围：ALL 全场 / EVENT 指定活动 / TICKET_TYPE 指定票种',
+  `scope_ids`        VARCHAR(512)    DEFAULT NULL COMMENT '适用范围 ID 列表（逗号分隔，对应 scope_type）',
+  `valid_start_time` DATETIME        DEFAULT NULL COMMENT '有效期开始（为空表示自发放起即时生效）',
+  `valid_end_time`   DATETIME        DEFAULT NULL COMMENT '有效期结束（为空表示长期有效）',
+  `status`           VARCHAR(16)     NOT NULL DEFAULT 'DISABLED' COMMENT '状态：ENABLED 启用 / DISABLED 停用（新建默认停用，避免误发）',
+  `remark`           VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`          BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`          TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_coupon_name` (`coupon_name`),
+  KEY `idx_coupon_status` (`status`, `valid_end_time`),
+  KEY `idx_coupon_type` (`coupon_type`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '优惠券模板';
+
+-- ---------- 36. coupon_grant（优惠券发放记录，每行 = 发给某个用户的一张券）----------
+-- 幂等口径：grant_no 由业务层按「发放类型 + 券 ID + 批次号 + 用户 ID」确定性拼出，
+-- uk_coupon_grant_no 兜底，重复提交只会命中唯一键冲突并被业务层转成「已发放，跳过」。
+CREATE TABLE IF NOT EXISTS `coupon_grant` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `grant_no`     VARCHAR(64)     NOT NULL COMMENT '发放流水号（幂等键，业务层确定性生成）',
+  `coupon_id`    BIGINT UNSIGNED NOT NULL COMMENT '优惠券模板 coupon.id',
+  `coupon_name`  VARCHAR(128)    DEFAULT NULL COMMENT '券名称快照（模板改名后仍可追溯）',
+  `user_id`      BIGINT UNSIGNED DEFAULT NULL COMMENT '领取用户 user.id',
+  `batch_no`     VARCHAR(40)     DEFAULT NULL COMMENT '批量发放批次号（定向发放为空）',
+  `grant_type`   VARCHAR(16)     NOT NULL DEFAULT 'TARGETED' COMMENT '发放方式：TARGETED 定向 / BATCH 批量 / REDEEM 兑换码兑换',
+  `grant_amount` INT             DEFAULT NULL COMMENT '本张券的优惠额度快照（分；DISCOUNT 券存折算上限）',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '状态：UNUSED 未使用 / USED 已使用 / VOIDED 已作废 / EXPIRED 已过期',
+  `grant_time`   DATETIME        DEFAULT NULL COMMENT '发放时间',
+  `used_time`    DATETIME        DEFAULT NULL COMMENT '使用时间',
+  `order_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '核销该券的订单 `order`.id',
+  `used_amount`  INT             DEFAULT NULL COMMENT '实际抵扣金额（分）',
+  `operator_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '发放操作人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注（批量发放时记录活动/用途）',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_coupon_grant_no` (`grant_no`),
+  KEY `idx_coupon_grant_coupon` (`coupon_id`, `status`),
+  KEY `idx_coupon_grant_user` (`user_id`, `status`),
+  KEY `idx_coupon_grant_batch` (`batch_no`),
+  KEY `idx_coupon_grant_time` (`grant_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '优惠券发放记录';
+-- 逻辑外键: coupon_grant.coupon_id -> coupon.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: coupon_grant.user_id   -> user.id（不建物理外键）
+-- 逻辑外键: coupon_grant.order_id  -> `order`.id（不建物理外键；`order` 是 MySQL 保留字，写 SQL 必须加反引号）
+-- 逻辑外键: coupon_grant.operator_id -> admin_user.id（不建物理外键）
+
+-- ---------- 37. redeem_code（兑换码，批次与码同表，批次字段冗余）----------
+-- 契约 MKT-06 要批次列表，MKT-07/08/09 操作码：采用「每张码一行 + 批次字段冗余」，
+-- 批次列表由 service 层 GROUP BY batch_no 聚合。code 由业务层用安全随机生成，uk_redeem_code 兜底唯一。
+CREATE TABLE IF NOT EXISTS `redeem_code` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `batch_no`     VARCHAR(40)     NOT NULL COMMENT '批次号（RC + 时间戳 + 随机）',
+  `batch_name`   VARCHAR(128)    NOT NULL COMMENT '批次名称（如 2026 元旦活动兑换码）',
+  `code`         VARCHAR(32)     NOT NULL COMMENT '兑换码（安全随机，不可猜测）',
+  `coupon_id`    BIGINT UNSIGNED DEFAULT NULL COMMENT '关联优惠券模板 coupon.id（为空表示仅兑换权益无券）',
+  `coupon_name`  VARCHAR(128)    DEFAULT NULL COMMENT '券名称快照',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '状态：UNUSED 未使用 / USED 已使用 / VOIDED 已作废',
+  `used_user_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '使用人 user.id',
+  `used_time`    DATETIME        DEFAULT NULL COMMENT '使用时间',
+  `order_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '使用订单 `order`.id',
+  `valid_start_time` DATETIME    DEFAULT NULL COMMENT '有效期开始',
+  `valid_end_time`   DATETIME    DEFAULT NULL COMMENT '有效期结束',
+  `operator_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '生成/作废操作人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_redeem_code` (`code`),
+  KEY `idx_redeem_batch` (`batch_no`, `status`),
+  KEY `idx_redeem_status` (`status`, `valid_end_time`),
+  KEY `idx_redeem_coupon` (`coupon_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '兑换码（批次与码同表，批次字段冗余）';
+-- 逻辑外键: redeem_code.coupon_id -> coupon.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: redeem_code.used_user_id -> user.id（不建物理外键）
+
+-- ---------- 38. notice（公告，唯一写入方：管理端）----------
+-- 公告需要生效时段、置顶、草稿/发布态、按活动投放，属列表实体语义而非配置项语义，
+-- 故单独建表，与 cms_config（键值对配置）互不干扰。
+CREATE TABLE IF NOT EXISTS `notice` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `title`        VARCHAR(128)    NOT NULL COMMENT '公告标题',
+  `notice_type`  VARCHAR(24)     NOT NULL DEFAULT 'SITE' COMMENT '公告类型：SITE 全站公告 / HOME 首页弹窗 / EVENT 活动公告',
+  `content`      MEDIUMTEXT      DEFAULT NULL COMMENT '公告正文（富文本 HTML）',
+  `event_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '关联活动 event.id（notice_type = EVENT 时必填）',
+  `start_time`   DATETIME        DEFAULT NULL COMMENT '生效开始时间（为空表示立即生效）',
+  `end_time`     DATETIME        DEFAULT NULL COMMENT '生效结束时间（为空表示长期有效）',
+  `is_top`       TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '是否置顶：0 否 / 1 是',
+  `sort`         INT             NOT NULL DEFAULT 0 COMMENT '排序（升序，置顶项优先）',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT 草稿 / PUBLISHED 已发布 / OFFLINE 已下线',
+  `publish_time` DATETIME        DEFAULT NULL COMMENT '发布时间',
+  `publisher_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '发布人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_notice_status_time` (`status`, `start_time`, `end_time`),
+  KEY `idx_notice_top_sort` (`is_top`, `sort`),
+  KEY `idx_notice_event` (`event_id`),
+  KEY `idx_notice_type` (`notice_type`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '公告';
+-- 逻辑外键: notice.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: notice.publisher_id -> admin_user.id（不建物理外键）
+
+-- ---------- 39. sensitive_word（留言敏感词库，唯一写入方：管理端）----------
+-- 命中动作与 message.intercept_type（REJECT/REVIEW）保持同一口径；
+-- 管理端写入后由应用层负责刷新缓存，库表本身只存词与命中动作。
+CREATE TABLE IF NOT EXISTS `sensitive_word` (
+  `id`          BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `word`        VARCHAR(64)     NOT NULL COMMENT '敏感词（全局唯一）',
+  `level`       VARCHAR(16)     NOT NULL DEFAULT 'INTERCEPT' COMMENT '命中动作：WARN 仅提示 / REPLACE 替换 / INTERCEPT 拦截待审 / REJECT 拒绝发布',
+  `replacement` VARCHAR(64)     DEFAULT NULL COMMENT '替换字符（level = REPLACE 时生效，如 **）',
+  `hit_count`   INT             NOT NULL DEFAULT 0 COMMENT '累计命中次数（冗余，用于词库运营分析）',
+  `status`      VARCHAR(16)     NOT NULL DEFAULT 'ENABLED' COMMENT '状态：ENABLED 启用 / DISABLED 停用',
+  `remark`      VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`  BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`  BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`     BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`     TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sensitive_word` (`word`),
+  KEY `idx_sensitive_word_status` (`status`, `level`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '留言敏感词库';
+
+-- ---------- 40. signup_checkin（报名签到流水，唯一写入方：管理端）----------
+-- signup_record 上已有 checked_in / checkin_time 等四个「当前状态」字段；本表是**签到流水**
+-- （一次报名可多次补签/撤销留痕），与状态字段互补而非替代：状态服务高频查询，流水服务审计追溯。
+CREATE TABLE IF NOT EXISTS `signup_checkin` (
+  `id`                BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `signup_record_id`  BIGINT UNSIGNED NOT NULL COMMENT '报名记录 signup_record.id',
+  `signup_item_id`    BIGINT UNSIGNED DEFAULT NULL COMMENT '报名项目 signup_item.id（冗余，便于按项目统计）',
+  `event_id`          BIGINT UNSIGNED DEFAULT NULL COMMENT '活动 event.id（冗余，便于按活动统计）',
+  `session_id`        BIGINT UNSIGNED DEFAULT NULL COMMENT '场次 event_session.id',
+  `user_id`           BIGINT UNSIGNED DEFAULT NULL COMMENT '签到用户 user.id',
+  `checkin_type`      VARCHAR(16)     NOT NULL DEFAULT 'SELF' COMMENT '签到方式：SELF 自助扫码 / ADMIN 手工补签 / REVOKE 撤销签到',
+  `checkin_code`      VARCHAR(64)     DEFAULT NULL COMMENT '签到码（自助扫码时为签到码值）',
+  `checkin_time`      DATETIME        NOT NULL COMMENT '签到时间',
+  `checkin_admin_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '操作人 admin_user.id（手工补签 / 撤销时非空）',
+  `checkin_remark`    VARCHAR(255)    DEFAULT NULL COMMENT '签到备注（手工补签必填原因，SIG-13）',
+  `status`            VARCHAR(16)     NOT NULL DEFAULT 'CHECKED_IN' COMMENT '状态：CHECKED_IN 已签到 / CANCELLED 已取消',
+  `remark`            VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`        DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`        DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`        BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`        BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`           BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`           TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_signup_checkin_record` (`signup_record_id`, `status`),
+  KEY `idx_signup_checkin_item` (`signup_item_id`, `checkin_time`),
+  KEY `idx_signup_checkin_event` (`event_id`, `checkin_time`),
+  KEY `idx_signup_checkin_user` (`user_id`, `checkin_time`),
+  KEY `idx_signup_checkin_admin` (`checkin_admin_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '报名签到流水';
+-- 逻辑外键: signup_checkin.signup_record_id -> signup_record.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: signup_checkin.signup_item_id   -> signup_item.id（不建物理外键）
+-- 逻辑外键: signup_checkin.event_id         -> event.id（不建物理外键）
+-- 逻辑外键: signup_checkin.checkin_admin_id -> admin_user.id（不建物理外键）
+
+
+-- =====================================================================
 -- ===== 逻辑外键索引说明 =====
 -- ---------------------------------------------------------------------
 -- 本项目不建物理外键，逻辑外键的查询性能依赖普通索引。DATA-MODEL.md 第 7 章
@@ -1595,5 +1827,42 @@ VALUES (1, 1, 1001, 1);
 --     → 0（V3：活动审核已从 OPERATOR 收回，仅 SUPER_ADMIN 可审）
 -- =====================================================================
 
+
+-- =====================================================================
+-- V11 增量种子（公共支撑目录 + 5 权限点 + 导出任务中心页面，仅绑超管）
+-- ---------------------------------------------------------------------
+-- 与 V11__p1_marketing_cms_tables_and_perms.sql 逐条一致：
+--   · DIR 2015 公共支撑（承载 adm:common:*，2001–2014 已被既有目录占用）
+--   · BUTTON 2188–2192 五个细粒度权限点（对 §7.2 的 84 个口径是增量扩展，
+--     原 adm:message:sensitive / adm:message:report 仍存在且继续使用）
+--   · MENU 2235 导出任务中心
+--   · 仅绑定 SUPER_ADMIN（admin_role.id = 1001，is_super = 1）；其余角色归属待评审，
+--     与 V9「票券模块」同口径处理。admin_role_menu.id 用「role_id * 100000 + menu_id」派生。
+-- =====================================================================
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2015, 0, '公共支撑', 'DIR', '/common', NULL, NULL, 'tool', 15, 0);
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2188, 2008, '敏感词查看',   'BUTTON', NULL, NULL, 'adm:message:sensitive:view', NULL, 6, 0),
+  (2189, 2008, '敏感词维护',   'BUTTON', NULL, NULL, 'adm:message:sensitive:edit', NULL, 7, 0),
+  (2190, 2008, '举报处置',     'BUTTON', NULL, NULL, 'adm:message:report:handle',  NULL, 8, 0),
+  (2191, 2015, '站内消息',     'BUTTON', NULL, NULL, 'adm:common:message',         NULL, 1, 0),
+  (2192, 2015, '导出任务中心', 'BUTTON', NULL, NULL, 'adm:common:export',          NULL, 2, 0);
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2235, 2015, '导出任务中心', 'MENU', '/common/export-tasks', NULL, NULL, NULL, 1, 1);
+
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1001 * 100000 + m.`id`, 1001, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND (m.`id` = 2015 OR m.`id` BETWEEN 2188 AND 2192 OR m.`id` = 2235);
 
 SET FOREIGN_KEY_CHECKS = 1;
