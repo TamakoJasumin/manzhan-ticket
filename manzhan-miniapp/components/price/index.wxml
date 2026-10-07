@@ -1,5 +1,0 @@
-<view class="price size-{{size}}">
-  <text class="symbol">¥</text>
-  <text class="main">{{main}}</text>
-  <text class="original" wx:if="{{hasOriginal}}">¥{{originalText}}</text>
-</view>

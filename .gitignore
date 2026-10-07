@@ -91,3 +91,18 @@ replay_pid*.log
 # ============ AI 助手本地工作区状态（不入库）============
 .workbuddy/
 /.codebuddy/
+
+# T03 QA 手工验证临时目录（含手工拼 classpath，勿提交）
+.verify-tmp/
+uploads/
+
+# ============ 一次性审计/生成脚本与其产物（勿提交）============
+.tmp-gen-assets.js
+docs/_audit_out/
+docs/_audit_*.py
+
+# ============ 小程序前端已拆为独立仓库 ============
+# 2026-10-08 起 manzhan-miniapp/ 迁出为平级独立仓库：
+# https://github.com/TamakoJasumin/manzhan-miniapp
+# 此处保留忽略规则，防止误将旧目录重新纳入本仓。
+/manzhan-miniapp/

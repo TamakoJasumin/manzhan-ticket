@@ -1,8 +1,0 @@
-<view class="user">
-  <text class="user-title">我的</text>
-  <text class="user-desc">个人中心待 T04 批次落地：资料（API-C-003）、订单、票券、报名、实名、通行证入口。</text>
-
-  <view class="user-status">
-    <text class="user-status-text">{{hasToken ? '已持有登录态' : '未登录'}}</text>
-  </view>
-</view>

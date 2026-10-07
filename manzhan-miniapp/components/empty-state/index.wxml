@@ -1,6 +1,0 @@
-<view class="empty-state">
-  <image class="illus" src="{{imageSrc}}" mode="aspectFit" />
-  <view class="title" wx:if="{{title}}">{{title}}</view>
-  <view class="desc" wx:if="{{desc}}">{{desc}}</view>
-  <view class="action" wx:if="{{actionText}}" hover-class="action-hover" bindtap="onAction">{{actionText}}</view>
-</view>
