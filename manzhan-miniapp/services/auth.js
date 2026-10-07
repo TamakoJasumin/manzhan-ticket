@@ -21,6 +21,8 @@ const request = require('../utils/request')
 const emitter = require('../utils/emitter')
 const { STORAGE_KEYS } = require('../utils/config')
 const codes = require('../constants/codes')
+const env = require('../config/env')
+const mock = require('./mock')
 
 /** 进行中的刷新 Promise（单飞核心：非空即表示已有一次刷新在途） */
 let refreshInFlight = null
@@ -90,6 +92,11 @@ function getSession() {
  * @returns {Promise<object>} 登录响应 data（含 isNewUser / realnameVerified / userInfo）
  */
 function wxLogin(code) {
+  // T03 接线补齐：fixtures/auth.js#wxLogin 在 T02 已注册，但本函数缺少 mock 分支
+  // （其它 13 组 services 均有），导致 useMock=true 时登录仍打真实网络。
+  // mock 走同一成功链路（setTokens + saveSession），对页面/组件无感。
+  if (env.useMock) return mock.resolve('auth.wxLogin', env.mockScene, { code: code })
+
   return request
     .request({ url: '/auth/wx-login', method: 'POST', data: { code: code }, skipAuth: true })
     .then(function (data) {

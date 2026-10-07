@@ -1,0 +1,131 @@
+<!-- TEMP-T03 · 组件/behavior 演示页（T05 收口时删除本页并从 app.json 移除） -->
+<view class="board">
+
+  <view class="header">T03 公共组件与 behaviors 演示</view>
+
+  <!-- mock 场景切换 -->
+  <view class="section">
+    <view class="section-title">mock 场景切换（config/env.mockScene，即时生效）</view>
+    <view class="btn-row">
+      <button
+        wx:for="{{scenes}}"
+        wx:key="*this"
+        size="mini"
+        class="btn {{currentScene === item ? 'btn-active' : ''}}"
+        data-scene="{{item}}"
+        bindtap="onSwitchScene"
+      >{{item}}</button>
+    </view>
+  </view>
+
+  <!-- load-status 四态 + empty-state / skeleton -->
+  <view class="section">
+    <view class="section-title">load-status 四态（loading → skeleton，empty/error → empty-state）</view>
+    <view class="btn-row">
+      <button size="mini" class="btn {{status === 'loading' ? 'btn-active' : ''}}" bindtap="demoStatusLoading">loading</button>
+      <button size="mini" class="btn {{status === 'content' ? 'btn-active' : ''}}" bindtap="demoStatusContent">content</button>
+      <button size="mini" class="btn {{status === 'empty' ? 'btn-active' : ''}}" bindtap="demoStatusEmpty">empty</button>
+      <button size="mini" class="btn {{status === 'error' ? 'btn-active' : ''}}" bindtap="demoStatusError">error</button>
+    </view>
+    <view class="stage">
+      <skeleton wx:if="{{status === 'loading'}}" type="card" count="{{2}}" />
+      <view wx:elif="{{status === 'content'}}" class="stage-content">正常内容（content 态）</view>
+      <empty-state
+        wx:elif="{{status === 'empty'}}"
+        icon="{{emptyIcon}}"
+        title="{{emptyTitle}}"
+        desc="{{emptyDesc}}"
+        actionText="{{emptyActionText}}"
+        bindaction="handleLoadAction"
+      />
+      <empty-state
+        wx:elif="{{status === 'error'}}"
+        icon="error"
+        title="{{errorTitle}}"
+        desc="{{errorDesc}}"
+        actionText="{{errorActionText}}"
+        bindaction="handleLoadAction"
+      />
+    </view>
+  </view>
+
+  <!-- list-footer 三态 -->
+  <view class="section">
+    <view class="section-title">list-footer 三态</view>
+    <view class="btn-row">
+      <button size="mini" class="btn {{footerDemo === 'loading' ? 'btn-active' : ''}}" data-status="loading" bindtap="onSwitchFooter">loading</button>
+      <button size="mini" class="btn {{footerDemo === 'no-more' ? 'btn-active' : ''}}" data-status="no-more" bindtap="onSwitchFooter">no-more</button>
+      <button size="mini" class="btn {{footerDemo === 'error' ? 'btn-active' : ''}}" data-status="error" bindtap="onSwitchFooter">error（可点重试）</button>
+    </view>
+    <view class="stage stage-footer">
+      <list-footer status="{{footerDemo}}" />
+    </view>
+  </view>
+
+  <!-- price -->
+  <view class="section">
+    <view class="section-title">price 金额（分入 → utils/format.fen2yuan 唯一出口）</view>
+    <view class="price-row">
+      <text class="price-label">正常 lg：</text>
+      <price value="{{priceNormal}}" original="{{priceOriginal}}" size="lg" />
+    </view>
+    <view class="price-row">
+      <text class="price-label">正常 md：</text>
+      <price value="{{priceNormal}}" original="{{priceOriginal}}" />
+    </view>
+    <view class="price-row">
+      <text class="price-label">0 分 sm：</text>
+      <price value="{{0}}" size="sm" />
+    </view>
+    <view class="price-row">
+      <text class="price-label">异常值 'abc' lg：</text>
+      <price value="{{priceBad}}" size="lg" />
+    </view>
+    <view class="price-row">
+      <text class="price-label">无原价 lg：</text>
+      <price value="{{priceLarge}}" size="lg" />
+    </view>
+  </view>
+
+  <!-- countdown -->
+  <view class="section">
+    <view class="section-title">countdown（5 秒归零 → finish 事件，切后台不漂移）</view>
+    <view class="stage">
+      <countdown target="{{countdownTarget}}" prefix="支付剩余时间 " bindfinish="onCountdownFinish" />
+    </view>
+    <view class="hint">归零事件：{{countdownFinishText}}</view>
+    <button size="mini" class="btn" bindtap="onRestartCountdown">重置 5 秒</button>
+  </view>
+
+  <!-- paging 冒烟 -->
+  <view class="section">
+    <view class="section-title">paging 冒烟（本地 3 页 × 2 条，触底翻页到底 → no-more）</view>
+    <view class="page-list">
+      <view class="page-item" wx:for="{{list}}" wx:key="id">{{item.name}}</view>
+    </view>
+    <list-footer status="{{footerStatus}}" bindretry="onReachBottom" />
+    <view class="hint">pageNum={{pageNum}} / pageSize={{pageSize}} / total={{total}} / hasNext={{hasNext}}</view>
+    <view class="btn-row">
+      <button size="mini" class="btn" bindtap="onSimulateReachBottom">模拟触底</button>
+      <button size="mini" class="btn" bindtap="onResetPaging">refresh() 重置</button>
+    </view>
+  </view>
+
+  <!-- need-login + auth-sheet -->
+  <view class="section">
+    <view class="section-title">need-login 拦截 + auth-sheet 半屏登录</view>
+    <view class="hint">当前登录态：{{loginText}}</view>
+    <view class="btn-row">
+      <button size="mini" class="btn btn-primary" bindtap="onDemoGuardedAction">触发需登录动作</button>
+      <button size="mini" class="btn" bindtap="onSimulateRealname">模拟 40110 兜底</button>
+    </view>
+  </view>
+
+  <!-- 半屏登录弹层（全页唯一实例，need-login behavior 受控） -->
+  <auth-sheet
+    show="{{showAuthSheet}}"
+    desc="{{authSheetDesc}}"
+    bindsuccess="onAuthSheetSuccess"
+    bindcancel="onAuthSheetCancel"
+  />
+</view>

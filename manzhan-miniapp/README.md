@@ -43,10 +43,23 @@ manzhan-miniapp/
 │  ├─ file.js              文件上传（API-C-043，wx.uploadFile，幂等按 filePath 派生）
 │  ├─ cms.js               CMS 配置（§6 C-114/115/116）
 │  └─ mock/                mock adapter + fixtures（11 组，字段对齐契约 §5）
+├─ components/             **公共组件（T03）：纯展示，组件内零网络访问**（auth-sheet 是唯一例外）
+│  ├─ assets.js            空态插画统一出口（base64 内联 SVG，单张 ≤ 5KB，严禁 PNG 直塞主包）
+│  ├─ empty-state/         空态：插画 + 主/副文案 + 可选引导按钮（点击 emit action）
+│  ├─ list-footer/         列表底部三态：loading / no-more / error（error 可点 emit retry）
+│  ├─ skeleton/            骨架屏：card（活动卡片形）/ list（列表行形），纯 WXSS shimmer，零图片
+│  ├─ price/               金额展示：props 传「分」，内部只调 utils/format.fen2yuan
+│  ├─ countdown/           倒计时：props 传目标时间戳，归零 emit finish；时间戳差值防漂移
+│  └─ auth-sheet/          半屏登录弹层：wx.login → services/auth.wxLogin → emit success/cancel
+├─ behaviors/               **页面级 behaviors（T03）**
+│  ├─ paging.js            分页：onReachBottom 翻页 / refresh() / footer 三态（页面实现 fetchPage）
+│  ├─ load-status.js       加载状态机：status ∈ loading/content/empty/error
+│  └─ need-login.js        登录拦截：runWithAuth 包装原动作，未登录唤起 auth-sheet 成功后重放
 ├─ pages/
 │  ├─ index/index.{js,wxml,wxss,json}    首页（tabBar「购票」）占位 + develop 连通性自测
 │  ├─ signup/index.{js,wxml,wxss,json}   报名首页（tabBar「报名」）占位
-│  └─ user/index.{js,wxml,wxss,json}     「我的」占位（tabBar「我的」）
+│  ├─ user/index.{js,wxml,wxss,json}     「我的」占位（tabBar「我的」）
+│  └─ dev/board.{js,wxml,wxss,json}      ⚠️ TEMP-T03 临时组件演示页（T05 收口时删除）
 └─ README.md
 ```
 
@@ -146,6 +159,46 @@ manzhan-miniapp/
 - 网络类失败（code=-1）**不算**明确拒绝：key 保持持有，原样重试仍命中同一幂等键；
 - services/{order,message,signup,file}.js 已接入（含 TTL 与释放时机），页面无需直接操作。
 
+## 公共组件与 behaviors 使用约定（T03）
+
+### 组件 props / events 一览
+
+| 组件 | props | events | 说明 |
+|---|---|---|---|
+| `empty-state` | `icon`（ticket/pass/box/error，默认 box）、`title`、`desc`、`actionText`（空则无按钮） | `action` | 空态/错误形态；插画取 `components/assets.js`（base64 SVG ≤ 5KB） |
+| `list-footer` | `status`：`loading` / `no-more` / `error` / 其它（隐藏） | `retry` | 配合 paging 的 `footerStatus` 使用 |
+| `skeleton` | `type`：`card` / `list`；`count`（1~10，默认 3） | 无 | 纯 WXSS shimmer，零图片 |
+| `price` | `value`（**单位分**）、`original`（划线原价，分，≤0/非法不渲染）、`size`：`lg/md/sm` | 无 | 渲染如 `¥56.00` |
+| `countdown` | `target`（目标时间戳 ms）、`prefix`（前缀文案） | `finish`（恰好一次） | 时间戳差值防漂移；hide 停表 / show 续表 / detached 清理 |
+| `auth-sheet` | `show`（受控）、`desc`（说明文案） | `success` / `cancel` | **全站唯一允许调 services 的组件**；取消不跳页 |
+
+### Behaviors props / events 一览
+
+| behavior | 页面需实现 | 注入的关键 data / 方法 |
+|---|---|---|
+| `behaviors/paging` | `fetchPage(pageNum, pageSize)` → `Promise<{list,total,hasNext}>`；json 按需开 `enablePullDownRefresh` | data：`list/total/hasNext/pageNum/pageSize/footerStatus`；方法：`initPaging(size)`（默认 20、上限 100）、`refresh()`、`loadNext()`、`onReachBottom`、`onPullDownRefresh` |
+| `behaviors/load-status` | （可选）`onLoadRetry`（重试）、`onEmptyAction`（空态引导跳转） | data：`status`（loading/content/empty/error）+ 空/错文案字段（页面 data 同名可覆盖）；方法：`setStatus/showLoading/showContent/showEmpty/showError`；wxml 固定绑定 `handleLoadAction` |
+| `behaviors/need-login` | （可选）`afterAuthSuccess()` 钩子 | data：`showAuthSheet/authSheetDesc`；方法：`runWithAuth(action, desc)`（未登录唤起 auth-sheet，成功自动重放 action）、`handleAuthError(error)`（40110 → toast「请先完成实名认证后再继续」兜底，T06 实名页落地后接通回跳） |
+
+### 空态规范文案对照表（PRD §10.4，文案由页面传入，组件不写死）
+
+| 场景 | title | desc（建议） | actionText |
+|---|---|---|---|
+| 票券 | 票券空空捏 | 去逛逛在售活动吧 | 去发现活动 |
+| 通行证 | 证件空空捏 | 该活动暂无可展示的通行证 | — |
+| 订单 | 暂无订单 | 买好票就会出现在这里哦 | 去发现活动 |
+| 报名 | 暂无报名记录 | 报名通过后会在这里展示 | 去发现活动 |
+| 错误 | 加载失败 | 网络不太顺畅，请稍后重试 | 点击重试 |
+
+### 纪律与清理时点
+
+- **金额出口唯一**：全站金额只准走 `components/price` 或 `utils/format.js`（`fen2yuan`/`yuan`），
+  页面/组件内**禁止**再出现金额 `/100` 或 `toFixed`（`format.js` 之外零命中，QA 会 grep）。
+- **组件零网络**：组件只渲染与 emit；`auth-sheet` 调 `services/auth` 是唯一显式例外。
+- **临时演示页**：`pages/dev/board`（文件头标 `TEMP-T03`）仅开发期验证组件用，
+  **T05 批次收口时必须删除四件套并从 `app.json` 的 pages 移除**（QA grep「TEMP-T03」验证）。
+- 组件 wxss 一律扁平书写（禁 `&` 嵌套），主色统一引用 `--color-primary` 等全局 CSS 变量。
+
 ## 使用步骤（微信开发者工具）
 
 1. 打开微信开发者工具 → 「导入项目」→ 目录选择 **`manzhan-miniapp/`**（`miniprogramRoot` 为 `./`，无构建产物）。
@@ -162,7 +215,8 @@ manzhan-miniapp/
 | 批次 | 页面 | 说明 |
 |---|---|---|
 | T01 | `pages/index`、`pages/signup`、`pages/user` | 购票首页占位（develop 连通性自测）、报名首页占位、我的占位；tabBar 三项 |
-| T02（本批） | 无新页面 | 网络底座（契约头 / 401 静默续期）、services 契约层（43 条 P0 + §6 消费点）、mock adapter、幂等键生命周期 |
+| T02 | 无新页面 | 网络底座（契约头 / 401 静默续期）、services 契约层（43 条 P0 + §6 消费点）、mock adapter、幂等键生命周期 |
+| T03（本批） | 无业务页面（+ `pages/dev/board` 临时演示页） | 公共组件 6 个 + behaviors 3 个（空态/分页/金额/倒计时/登录拦截，SYS-004 达成「满足」） |
 | 后续 | 活动 / 购物车 / 订单 / 票券 / 报名 / 实名 / 留言 / 退款 / 通行证 / 转让 / 登录 | 随后端 T03 接口批次同步补充页面与 `app.json` 路由 |
 
 ## 遗留事项

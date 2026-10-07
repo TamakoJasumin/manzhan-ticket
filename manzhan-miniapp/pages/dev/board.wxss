@@ -1,0 +1,107 @@
+/* TEMP-T03 演示页样式（随页面一并删除） */
+.board {
+  padding: 24rpx 24rpx 60rpx;
+}
+
+.header {
+  padding: 16rpx 0 8rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: var(--color-text, #222222);
+}
+
+.section {
+  margin-top: 32rpx;
+  padding: 24rpx;
+  background-color: #ffffff;
+  border-radius: 16rpx;
+}
+
+.section-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--color-text, #222222);
+  margin-bottom: 20rpx;
+}
+
+.btn-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.btn {
+  margin: 0 16rpx 16rpx 0;
+  font-size: 24rpx;
+  padding: 0 24rpx;
+  line-height: 56rpx;
+  height: 56rpx;
+  background-color: #f6f6f6;
+  color: var(--color-text-sub, #666666);
+  border-radius: 8rpx;
+}
+
+.btn::after {
+  border: none;
+}
+
+.btn-active {
+  background-color: var(--color-primary-light, #fff1f1);
+  color: var(--color-primary, #ff5a5f);
+}
+
+.btn-primary {
+  background-color: var(--color-primary, #ff5a5f);
+  color: #ffffff;
+}
+
+.stage {
+  min-height: 200rpx;
+  border: 2rpx dashed var(--color-border, #dddddd);
+  border-radius: 12rpx;
+  overflow: hidden;
+  padding: 8rpx 0;
+}
+
+.stage-footer {
+  padding: 0;
+}
+
+.stage-content {
+  padding: 80rpx 40rpx;
+  text-align: center;
+  color: var(--color-text-sub, #666666);
+}
+
+.price-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.price-label {
+  width: 240rpx;
+  font-size: 24rpx;
+  color: var(--color-text-sub, #666666);
+}
+
+.hint {
+  font-size: 24rpx;
+  color: var(--color-text-weak, #999999);
+  margin: 12rpx 0 16rpx;
+}
+
+.page-list {
+  min-height: 80rpx;
+}
+
+.page-item {
+  padding: 20rpx 24rpx;
+  margin-bottom: 12rpx;
+  background-color: #f6f6f6;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+  color: var(--color-text, #222222);
+}

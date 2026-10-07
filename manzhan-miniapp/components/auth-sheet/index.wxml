@@ -1,0 +1,14 @@
+<view wx:if="{{show}}" class="mask" catchtap="onCancel" catchtouchmove="noop">
+  <view class="panel" catchtap="noop">
+    <view class="title">微信一键登录</view>
+    <view class="desc">{{desc}}</view>
+    <button
+      class="login-btn"
+      loading="{{loading}}"
+      disabled="{{loading}}"
+      hover-class="login-btn-hover"
+      bindtap="onLogin"
+    >微信一键登录</button>
+    <view class="cancel" hover-class="cancel-hover" bindtap="onCancel">取消</view>
+  </view>
+</view>

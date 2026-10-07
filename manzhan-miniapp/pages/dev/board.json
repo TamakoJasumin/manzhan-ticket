@@ -1,0 +1,11 @@
+{
+  "navigationBarTitleText": "组件演示（T03）",
+  "usingComponents": {
+    "empty-state": "../../components/empty-state/index",
+    "list-footer": "../../components/list-footer/index",
+    "skeleton": "../../components/skeleton/index",
+    "price": "../../components/price/index",
+    "countdown": "../../components/countdown/index",
+    "auth-sheet": "../../components/auth-sheet/index"
+  }
+}

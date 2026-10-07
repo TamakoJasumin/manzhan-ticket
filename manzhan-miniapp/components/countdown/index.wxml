@@ -1,0 +1,4 @@
+<view class="countdown">
+  <text wx:if="{{prefix}}" class="prefix">{{prefix}}</text>
+  <text class="text">{{text}}</text>
+</view>

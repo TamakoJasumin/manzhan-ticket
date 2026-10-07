@@ -2,7 +2,8 @@
   "pages": [
     "pages/index/index",
     "pages/signup/index",
-    "pages/user/index"
+    "pages/user/index",
+    "pages/dev/board"
   ],
   "window": {
     "backgroundTextStyle": "light",

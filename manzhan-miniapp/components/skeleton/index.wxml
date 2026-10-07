@@ -1,0 +1,19 @@
+<view wx:if="{{type === 'card'}}" class="skeleton">
+  <view class="card" wx:for="{{items}}" wx:key="*this">
+    <view class="shimmer cover"></view>
+    <view class="lines">
+      <view class="shimmer line w70"></view>
+      <view class="shimmer line w50"></view>
+      <view class="shimmer line w30"></view>
+    </view>
+  </view>
+</view>
+<view wx:else class="skeleton">
+  <view class="row" wx:for="{{items}}" wx:key="*this">
+    <view class="shimmer avatar"></view>
+    <view class="row-lines">
+      <view class="shimmer line w60"></view>
+      <view class="shimmer line w40"></view>
+    </view>
+  </view>
+</view>
