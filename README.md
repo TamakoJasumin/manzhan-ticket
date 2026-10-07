@@ -2,7 +2,9 @@
 
 > 面向漫展（ACG 展会）的**票务 + 活动报名**一体化系统
 > 微信小程序 C 端 + Web 管理端 + Java 后端（双应用独立部署）
-> 📦 本仓库仅含**后端**（Java / Maven 多模块）；Web 管理端为独立仓库：https://github.com/TamakoJasumin/manzhan-admin-web
+> 📦 本仓库仅含**后端**（Java / Maven 多模块），两个前端均为**平级独立仓库**：
+> - Web 管理端 → https://github.com/TamakoJasumin/manzhan-admin-web
+> - 微信小程序 C 端 → https://github.com/TamakoJasumin/manzhan-miniapp（2026-10-08 起从本仓拆出，微信原生、无构建步骤）
 
 项目以竞品「良牙文化」小程序的界面为功能对标基线，完成从需求反推到接口契约的完整设计。当前处于**编码阶段**：设计文档已全部交付，**检查点 1（工程骨架 + 建库跑通）已完成**，业务编码自检查点 2 起推进。
 
@@ -93,9 +95,12 @@ manzhan-ticket/                       (parent pom · Java 21 · Spring Boot 3.5.
 ├── manzhan-api-c/                    ✅ 小程序端  :8080 ｜ com.manzhan.api.miniapp
 ├── manzhan-api-admin/                ✅ 管理端    :8081 ｜ com.manzhan.api.admin（唯一执行 Flyway）
 ├── manzhan-admin-web/                ✅ 管理端前端：Vue3 + Vite + TypeScript + Arco Design Pro（脚手架就绪，代理 /api → :8081）
-├── manzhan-miniapp/                  ⬜ 小程序端：微信小程序原生工程
 └── docs/                             ✅ 需求与设计文档
 ```
+
+> `manzhan-miniapp/`（微信小程序，原生工程）已于 2026-10-08 迁出为独立仓库
+> https://github.com/TamakoJasumin/manzhan-miniapp ，不再作为本仓子目录。
+> 其历史提交仍保留在本仓 git 记录中。
 
 > `manzhan-common` 中的 `db/migration` 是两个应用共享的唯一一份迁移脚本；
 > **只有 `manzhan-api-admin` 引入 Flyway 并执行迁移**，C 端不引入该依赖，从物理上杜绝双进程重复迁移。
@@ -184,7 +189,7 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 | 管理端后端（检查点 2） | ✅ **≈92%** —— 139 个 mapping / 20 个控制器（契约 143 条）；domain 层 132 文件 / 11450 行 |
 | 管理端前端 | ✅ 完成 —— 36 个业务菜单页全部真实化，无占位页；`npm run build` 通过 |
 | C 端后端（检查点 3） | ⬜ 未开工 —— 仅 215 行骨架（启动类 + 4 个 config）；⚠️ **当前无法启动**（`@ComponentScan` 扫描冲突，见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §1.2） |
-| 小程序前端 | ⬜ 未创建（`manzhan-miniapp/`） |
+| 小程序前端 | 🔄 进行中 —— 已拆为独立仓库 [`manzhan-miniapp`](https://github.com/TamakoJasumin/manzhan-miniapp)；T01 地基 / T02 网络底座 / T03 公共组件与 behaviors 已完成，页面主链路未开工 |
 | 定时任务 | ⬜ 未实现 —— `@Scheduled` 方法数 = 0，BUSINESS-RULES §10.3 全部待办 |
 
 **待办汇总**：管理端 11 项契约缺口（3 项 P0 + 8 项 P2）+ 4 项既存缺陷 + C 端 43 个接口，批次编排与开工前置见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §4。
