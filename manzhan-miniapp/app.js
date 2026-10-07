@@ -4,21 +4,31 @@
  * 说明：
  * - 环境不再由手工常量决定：`config/env.js` 依据微信宿主的 `envVersion` 自动选 BaseURL，
  *   彻底消除「release 忘改环境开关 → 线上白屏」的事故面（T01-03）；
- * - onLaunch 中做「基础库版本 + 环境」自检，并把环境信息挂到 globalData，
- *   便于页面在调试时定位当前指向的后端地址；
- * - 网络请求统一走 utils/request.js（自动带 token、统一解 R<T> 响应体）；
- * - 页面层一律不得出现 wx.request，调试诊断能力收口在 App 实例（T01-05）。
+ * - globalData 收敛为三个字段（T02-03）：`env`（环境快照）/ `session`（登录会话快照）/
+ *   `redirectUrl`（实名/过期出口的来源页回跳记录，T06 实名页落地后消费）；
+ * - 订阅事件总线（T02-03）：`auth:expired` / `auth:need-realname` / `rate:limited` /
+ *   `auth:logout` 四个全局出口事件在此统一分类处理，页面侧零感知；
+ * - 网络请求统一走 services/*（内部经 utils/request.js）；页面层不得出现 wx.request；
+ * - mock 总开关在 `config/env.js#useMock`（T02-04）。
  */
 'use strict'
 
 const env = require('./config/env')
-const { API_BASE_URL } = require('./utils/config')
+const emitter = require('./utils/emitter')
+const auth = require('./services/auth')
+const codes = require('./constants/codes')
 
 /** 后端自测地址的健康端点（**非契约接口**，见 pingHealth 注释） */
 const HEALTH_PATH = '/actuator/health'
 
 /** 自测请求超时时间（毫秒） */
 const HEALTH_TIMEOUT = 10000
+
+/** 限流 toast 节流窗口（毫秒）：连击轰炸防护，窗口内只弹一次（T02-03） */
+const RATE_TOAST_THROTTLE_MS = 3000
+
+/** 最近一次限流 toast 时间戳 */
+let lastRateToastAt = 0
 
 /**
  * 取基础库版本号（仅用于启动自检打印）。
@@ -44,34 +54,118 @@ function getSdkVersion() {
   return ''
 }
 
+/**
+ * 取当前页全路径（含参数），供 redirectUrl 记录与 T06 回跳重放。
+ *
+ * @returns {string} 如 '/pages/event/detail?id=188001...'；无页面栈时返回空串
+ */
+function getCurrentFullPath() {
+  const pages = getCurrentPages()
+  if (!pages || !pages.length) return ''
+  const current = pages[pages.length - 1]
+  const route = current.route || ''
+  const options = current.options || {}
+  const pairs = Object.keys(options).map(function (key) {
+    return key + '=' + options[key]
+  })
+  return '/' + route + (pairs.length ? '?' + pairs.join('&') : '')
+}
+
+/**
+ * 刷新 globalData.session（以本地会话快照为准）。
+ *
+ * @returns {void}
+ */
+function refreshSession() {
+  this.globalData.session = auth.getSession()
+}
+
 App({
   globalData: {
-    /** 后端网关地址（由 config/env.js 按运行环境自动给出） */
-    apiBaseUrl: API_BASE_URL,
-    /** 当前环境标识：develop / trial / release（微信官方返回） */
-    envVersion: env.envVersion,
-    /** 是否开发环境（仅此环境允许渲染调试入口） */
-    isDevelop: env.isDevelop,
-    /** 是否已登录（仅供 UI 粗判，接口以 401 为准） */
-    hasToken: false,
+    /** 环境快照（T02-03 收敛：环境相关字段统一挂 env 子对象） */
+    env: {
+      envVersion: env.envVersion,
+      apiBaseUrl: env.apiBaseUrl,
+      isDevelop: env.isDevelop,
+      isTrial: env.isTrial,
+      isRelease: env.isRelease,
+      useMock: env.useMock,
+      mockScene: env.mockScene,
+    },
+    /** 登录会话快照（auth.getSession 的镜像，onLaunch / onShow / 登录态变化时刷新） */
+    session: { userId: '', userNo: '', nickname: '', avatarUrl: '', hasToken: false, realnameVerified: false },
+    /**
+     * 来源页回跳记录（T02-03 / D-4R 闭环前置埋点）。
+     * 形态：{ path: '/pages/event/detail?id=x', action: '购买' }
+     * - `auth:expired` / `auth:need-realname` 出口时记录**当前页全路径（含参数）+ 来源动作**；
+     * - 实名页（T06）落地后消费：完成实名 → 回跳 path 并重放 action。
+     */
+    redirectUrl: null,
   },
 
   onLaunch() {
     // 基础库版本自检：低于 2.10.0 时不保证 Promise.finally 等 API 可用
-    // 取版本号的方式见 getSdkVersion() 注释（getSystemInfoSync 已废弃，做能力探测回落）
     console.log(
       '[manzhan] envVersion=' + env.envVersion,
       'baseURL=' + env.apiBaseUrl,
+      'useMock=' + env.useMock,
       'SDK=' + getSdkVersion()
     )
 
-    // 登录态粗判：真正的有效性由服务端 401 + 40001 判定
-    this.globalData.hasToken = !!wx.getStorageSync('accessToken')
+    this.refreshSession()
+    this.setupGlobalExits()
   },
 
   onShow() {
-    // 回到前台时刷新一次登录态粗判（避免登出后 UI 仍显示登录态）
-    this.globalData.hasToken = !!wx.getStorageSync('accessToken')
+    // 回到前台时刷新登录态粗判（避免登出后 UI 仍显示登录态）
+    this.refreshSession()
+  },
+
+  /**
+   * 挂载全局出口事件订阅（T02-03）。
+   *
+   * 事件 → 出口动作：
+   * - `auth:expired`（401 静默续期真失败）：清态已在 request 层完成 → 这里记录
+   *   redirectUrl + 刷新 session + 提示 + 回首页 tab（登录页 T04 落地后改 reLaunch 登录页）；
+   * - `auth:need-realname`（40110 未实名门槛）：记录 redirectUrl（当前页全路径 + 来源动作），
+   *   实名页落地前先 Console 告警 + toast 兜底（T03-04 / T06 接通回跳重放）；
+   * - `rate:limited`（429 / 40004）：仅一次限流 toast（3s 节流，防连击轰炸）；
+   * - `auth:logout`：刷新 session 镜像。
+   *
+   * @returns {void}
+   */
+  setupGlobalExits() {
+    const self = this
+
+    emitter.on('auth:expired', function () {
+      self.globalData.redirectUrl = { path: getCurrentFullPath(), action: '' }
+      self.refreshSession()
+      wx.showToast({ title: codes.messageOf(codes.CODE_REFRESH_INVALID, ''), icon: 'none' })
+      // 登录页 T04 落地后改为：wx.reLaunch({ url: '/pages/auth/login' }) 并回放 redirectUrl
+      wx.switchTab({ url: '/pages/index/index' })
+    })
+
+    emitter.on('auth:need-realname', function (payload) {
+      const action = (payload && payload.action) || ''
+      self.globalData.redirectUrl = { path: getCurrentFullPath(), action: action }
+      // 实名页 T06 落地前的兜底：Console 告警 + toast（页面/组件层不再重复处理 40110 跳转）
+      console.warn('[manzhan] auth:need-realname', self.globalData.redirectUrl, payload)
+      wx.showToast({ title: codes.messageOf(codes.CODE_NEED_REALNAME, ''), icon: 'none' })
+    })
+
+    emitter.on('rate:limited', function (payload) {
+      const now = Date.now()
+      if (now - lastRateToastAt < RATE_TOAST_THROTTLE_MS) return
+      lastRateToastAt = now
+      wx.showToast({
+        title: (payload && payload.message) || codes.messageOf(codes.CODE_RATE_LIMITED, ''),
+        icon: 'none',
+      })
+    })
+
+    emitter.on('auth:logout', function () {
+      self.refreshSession()
+    })
   },
 
   /**

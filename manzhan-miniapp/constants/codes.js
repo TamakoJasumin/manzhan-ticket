@@ -18,6 +18,14 @@
 /** 成功 */
 const CODE_SUCCESS = 0
 
+// --- 客户端本地码（服务端未参与，不来自契约 §3，仅前端网络层使用） ---
+/** 网络层失败（请求未到达服务端 / 超时 / 断网），`ApiError.isNetworkError()` 依据 */
+const CODE_NETWORK_ERROR = -1
+/** 响应格式异常（HTTP 有响应但响应体不是契约 R<T> 结构），T02-01 新增：
+ *  之所以不复用 -1：-1 语义是「网络不通」，401/429 空响应体若也落 -1，
+ *  页面将无法区分「该续期了」和「该重试了」（T01 复验缺陷 D-4R 根因） */
+const CODE_RESPONSE_FORMAT = -2
+
 // --- 通用 ---
 /** 系统繁忙（未捕获异常 / DB / Redis 异常） */
 const CODE_SYSTEM_BUSY = 40000
@@ -239,6 +247,8 @@ const FALLBACK_MESSAGE = '请求失败，请稍后重试'
  */
 const CODE_MESSAGE = {
   0: 'success',
+  [-2]: '响应格式异常，请稍后重试',
+  [-1]: '网络异常，请检查网络后重试',
   40000: '系统繁忙，请稍后重试',
   40002: '参数不合法',
   40004: '操作过于频繁，请稍后再试',
@@ -378,19 +388,13 @@ function isSuccess(code) {
 }
 
 /**
- * 是否为越权（资源归属校验失败）。
- *
- * @param {number|string} code 业务码
- * @returns {boolean} true 表示越权
- */
-function isForbidden(code) {
-  return Number(code) === CODE_FORBIDDEN
-}
-
-/**
- * ⚠️ 状态判定方法已在 T01 缺陷修复（D-4）中**迁移到 `utils/api-error.js` 的 ApiError 实例方法**
- * （`isExpired()` / `isRealnameRequired()` / `isRateLimited()`，后者还能同时吃 HTTP 401 / 429），
- * 本文件只保留**码常量本身**，不再提供判定函数，避免出现两处口径。
+ * ⚠️ 判定函数收口说明（T02-03 D-4R）：
+ * - 状态类判定（`isExpired` / `isRealnameRequired` / `isRateLimited` / `isForbidden`）
+ *   **全部只在 `utils/api-error.js` 的 ApiError 实例方法上提供**；
+ *   本文件曾并存一份 `isForbidden(code)`，已于 D-4R 删除（码常量 `CODE_FORBIDDEN` 保留），
+ *   消除「同一判定散落两处」的口径漂移风险；
+ * - 本文件只保留：码常量、兜底文案、`messageOf` / `isSuccess` /
+ *   与「错误对象无关」的纯码值判定（`isPartialFailure` / `isDuplicateSubmit`）。
  */
 
 /**
@@ -415,6 +419,8 @@ function isDuplicateSubmit(code) {
 
 module.exports = {
   CODE_SUCCESS,
+  CODE_NETWORK_ERROR,
+  CODE_RESPONSE_FORMAT,
   CODE_SYSTEM_BUSY,
   CODE_PARAM_INVALID,
   CODE_RATE_LIMITED,
@@ -507,7 +513,6 @@ module.exports = {
   CODE_MESSAGE,
   messageOf,
   isSuccess,
-  isForbidden,
   isPartialFailure,
   isDuplicateSubmit,
 }

@@ -50,6 +50,12 @@ const BASE_URL_TABLE = {
 }
 
 /**
+ * 客户端版本号（T02-01：契约头 `X-Client-Version` 的取值来源，契约 §2.7）。
+ * 发版时与 `project.config.json` 的版本号同步维护。
+ */
+const CLIENT_VERSION = '1.0.0'
+
+/**
  * 读取微信小程序宿主的 envVersion。
  *
  * 容错策略：
@@ -90,6 +96,26 @@ const isTrial = envVersion === ENV_TRIAL
 /** 是否正式版 */
 const isRelease = envVersion === ENV_RELEASE
 
+/**
+ * 是否启用 mock 数据（T02-04，评审 X-1 的解药）。
+ *
+ * - `true`：14 个 services 全部走 `services/mock` 本地 fixture，**不发真实网络请求**，
+ *   前端可完全脱离后端进度独立推进页面开发；
+ * - `false`：services 透传到 `utils/request.js` 走真实后端。
+ * - 切换纪律：**后端某一组接口就绪并通过契约联调后，只需把本值置 false，页面零改动**。
+ *   ⚠️ release 发版前必须确认为 false（正式包不吃 mock 数据）。
+ */
+const useMock = true
+
+/**
+ * mock 场景（仅 `useMock = true` 时生效），取值 `ok / empty / error / loading`：
+ * - `ok`：返回 fixtures 的正常数据；
+ * - `empty`：返回空列表 / 空对象（验证空态组件）；
+ * - `error`：reject 携带业务码的 ApiError（验证错误出口与重试）；
+ * - `loading`：延迟约 800ms 后再返回正常数据（验证骨架屏）。
+ */
+const mockScene = 'ok'
+
 module.exports = {
   ENV_DEVELOP,
   ENV_TRIAL,
@@ -98,10 +124,13 @@ module.exports = {
   TEST_BASE_URL,
   PROD_BASE_URL,
   BASE_URL_TABLE,
+  CLIENT_VERSION,
   getEnvVersion,
   envVersion,
   apiBaseUrl,
   isDevelop,
   isTrial,
   isRelease,
+  useMock,
+  mockScene,
 }

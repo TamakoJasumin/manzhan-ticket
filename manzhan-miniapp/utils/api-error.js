@@ -66,6 +66,19 @@ class ApiError extends Error {
   }
 
   /**
+   * 是否为响应格式异常（HTTP 有响应，但响应体不是契约 R<T> 结构，如网关返回 HTML）。
+   *
+   * T02-01 新增：与 `isNetworkError()`（-1）区分——
+   * 401 / 429 的空响应体现在会透传 httpStatus 并命中 `isExpired()` / `isRateLimited()`，
+   * 不再落在本码上（T01 复验缺陷 D-4R 根因修复）。
+   *
+   * @returns {boolean} true 表示响应体不可解析
+   */
+  isResponseFormatError() {
+    return this.code === codes.CODE_RESPONSE_FORMAT
+  }
+
+  /**
    * 是否为登录失效（对应 `auth:expired`）。
    *
    * 命中：业务码 40001 / 40014，或 HTTP 401。

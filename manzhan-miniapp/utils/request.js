@@ -2,50 +2,82 @@
  * 统一网络层（微信原生 wx.request Promise 封装）。
  *
  * 对齐后端契约 docs/API-CONTRACT-MINIAPP.md §2：
- * - 统一 base URL（utils/config.js）+ 契约前缀 /api（调用时只写契约路径，如 /events）；
+ * - 统一 base URL（config/env.js）+ 契约前缀 /api（调用时只写契约路径，如 /events）；
  * - 自动携带 Authorization: Bearer <accessToken>（storage key = accessToken）；
- * - 每次请求透传 X-Request-Id；需要幂等时传 X-Idempotency-Key；
+ * - 契约头（T02-01）：X-Request-Id（36 位 UUID）、X-Client-Version、X-Channel: MINIAPP、
+ *   content-type: application/json;charset=UTF-8；X-Trace-Id 优先取响应头存储；
+ * - 需要幂等时传 X-Idempotency-Key（键的生成/持有统一走 utils/idgen.js）；
  * - 统一处理 R<T> = { code, message, data, traceId }：code=0 才 resolve(data)；
- * - HTTP 401 或 code ∈ {40001, 40014} → 清登录态 + 提示（登录页待 T03 批次落地）；
- * - HTTP 429 或 code=40004 → 限流提示；
- * - 失败 reject ApiError（含 code / message / traceId），便于页面按码分支。
+ * - HTTP 401 / code=40001 → **先静默续期再重放一次**（T02-02 单飞队列，页面无感）；
+ *   续期真失败（40014 等）→ 清态 + emit('auth:expired')，由 app.js 全局出口提示；
+ * - HTTP 429 / code=40004 → emit('rate:limited')，由 app.js 限流节流 toast（防连击轰炸）；
+ * - code=40110 → emit('auth:need-realname')，由 app.js 记录 redirectUrl 供实名页回跳；
+ * - 失败 reject ApiError（含 code / message / traceId / httpStatus），便于页面按码分支。
+ *
+ * 向后兼容承诺（T02-01）：`request / get / post / put / del / setTokens / clearTokens /
+ * getAccessToken / ApiError` 导出名与 `post(url, body, idempotencyKey)` 三参签名均不变。
  */
+'use strict'
+
 const { API_BASE_URL, STORAGE_KEYS } = require('./config')
-// T01-04：ApiError 已抽到 utils/api-error.js（全站唯一定义），此处仅做转发，保持导出名不变
+const env = require('../config/env')
 const { ApiError, NETWORK_ERROR_CODE } = require('./api-error')
+const codes = require('../constants/codes')
+const emitter = require('./emitter')
+const idgen = require('./idgen')
 
 /** 契约前缀：C 端所有业务接口都在 /api 下 */
 const API_PREFIX = '/api'
 
-/** 业务码：成功 */
-const CODE_SUCCESS = 0
-/** 业务码：登录过期 */
-const CODE_UNAUTHORIZED = 40001
-/** 业务码：刷新令牌失效 */
-const CODE_REFRESH_INVALID = 40014
-/** 业务码：限流 */
-const CODE_RATE_LIMITED = 40004
+/** 单请求超时（毫秒），契约 §2.2 弱网兜底（T02-01） */
+const REQUEST_TIMEOUT = 15000
 
-/**
- * 登录过期后的落地页。
- *
- * ⚠️ 现阶段登录页尚未落地，跳到不存在的 /pages/login/index 会报错，
- *    因此先跳首页 tab；登录页在 T03 批次落地后改为 '/pages/login/index'，
- *    并把下方跳转方式由 switchTab 改为 reLaunch。
- */
-const LOGIN_FALLBACK_PAGE = '/pages/index/index'
+/** 错误 toast 节流窗口（毫秒）：弱网下并发请求同时失败只弹一次（T02-01） */
+const TOAST_THROTTLE_MS = 2000
+
+/** 最近一次错误 toast 时间戳（节流用） */
+let lastErrorToastAt = 0
+
+/** 最近一次响应携带的 X-Trace-Id（响应头优先，便于排障对账） */
+let lastTraceId = ''
 
 // ==================== 登录态存取 ====================
 
+/**
+ * 取 accessToken。
+ *
+ * @returns {string} 空串表示无 token
+ */
 function getAccessToken() {
   return wx.getStorageSync(STORAGE_KEYS.ACCESS_TOKEN) || ''
 }
 
+/**
+ * 取 refreshToken（内部用）。
+ *
+ * @returns {string} 空串表示无 refreshToken
+ */
+function getRefreshToken() {
+  return wx.getStorageSync(STORAGE_KEYS.REFRESH_TOKEN) || ''
+}
+
+/**
+ * 写入双 token（登录 / 刷新成功后由 services/auth.js 调用）。
+ *
+ * @param {string} accessToken 访问令牌
+ * @param {string} refreshToken 刷新令牌
+ * @returns {void}
+ */
 function setTokens(accessToken, refreshToken) {
   wx.setStorageSync(STORAGE_KEYS.ACCESS_TOKEN, accessToken)
   wx.setStorageSync(STORAGE_KEYS.REFRESH_TOKEN, refreshToken)
 }
 
+/**
+ * 清除双 token（登出 / 续期失败）。
+ *
+ * @returns {void}
+ */
 function clearTokens() {
   wx.removeStorageSync(STORAGE_KEYS.ACCESS_TOKEN)
   wx.removeStorageSync(STORAGE_KEYS.REFRESH_TOKEN)
@@ -53,37 +85,208 @@ function clearTokens() {
 
 // ==================== 内部工具 ====================
 
-/** 客户端链路 ID：时间戳 + 随机段，够排查对账用即可 */
-function newRequestId() {
-  return (
-    Date.now().toString(36) +
-    Math.random().toString(36).slice(2, 10)
-  )
-}
-
-/** 统一失败提示 */
-function toastError(message) {
+/**
+ * 统一失败提示（带节流：TOAST_THROTTLE_MS 窗口内只弹一次，防弱网连击轰炸）。
+ *
+ * @param {string} message 提示文案
+ * @returns {void}
+ */
+function toastErrorThrottled(message) {
+  const now = Date.now()
+  if (now - lastErrorToastAt < TOAST_THROTTLE_MS) return
+  lastErrorToastAt = now
   wx.showToast({ title: message || '请求失败，请稍后重试', icon: 'none' })
 }
 
-/** 登录过期统一出口：清态 + 提示 + 回首页 tab */
-function handleUnauthorized(traceId) {
-  clearTokens()
-  const app = getApp()
-  if (app && app.globalData) {
-    app.globalData.hasToken = false
+/**
+ * 从响应头取 X-Trace-Id（微信返回的 header 键大小写不保证，做不区分大小写查找）。
+ *
+ * @param {object} header 响应头对象
+ * @returns {string} traceId（可空串）
+ */
+function pickTraceIdFromHeader(header) {
+  if (!header) return ''
+  const keys = Object.keys(header)
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === 'x-trace-id') {
+      const value = header[keys[i]]
+      return typeof value === 'string' ? value : ''
+    }
   }
-  wx.showToast({ title: '登录已过期，请重新登录', icon: 'none' })
-  // 登录页落地后：改为 wx.reLaunch({ url: '/pages/login/index' })
-  wx.switchTab({ url: LOGIN_FALLBACK_PAGE })
+  return ''
 }
 
-// ApiError 定义见 utils/api-error.js（T01-04 抽出，本文件不重复定义）
+/**
+ * 规整请求参数（补默认值，统一出口）。
+ *
+ * @param {object} options 调用方传入的选项
+ * @returns {object} 规整后的选项
+ */
+function normalizeOptions(options) {
+  const opts = options || {}
+  return {
+    url: opts.url,
+    method: opts.method || 'GET',
+    data: opts.data,
+    idempotencyKey: opts.idempotencyKey,
+    toastOnError: opts.toastOnError !== false,
+    skipAuth: !!opts.skipAuth,
+    /** 来源动作（可选）：40110 实名门槛时随事件透出，供 redirectUrl 记录「来源动作」 */
+    action: opts.action || '',
+  }
+}
 
-// ==================== 核心请求方法 ====================
+// ==================== 核心请求（单次 HTTP 交换 + 状态分类） ====================
 
 /**
- * 发起契约请求。
+ * 发起一次 HTTP 交换并对响应做状态分类。
+ *
+ * @param {object} opts 规整后的请求选项
+ * @param {boolean} isRetry 是否为 401 续期后的重放
+ * @returns {Promise<any>} 业务数据（R<T> 的 data 字段）
+ * @private
+ */
+function attempt(opts, isRetry) {
+  return new Promise((resolve, reject) => {
+    const header = {
+      'content-type': 'application/json;charset=UTF-8',
+      'X-Request-Id': idgen.uuid(),
+      'X-Client-Version': env.CLIENT_VERSION,
+      'X-Channel': 'MINIAPP',
+    }
+    const token = getAccessToken()
+    if (!opts.skipAuth && token) {
+      header.Authorization = 'Bearer ' + token
+    }
+    if (opts.idempotencyKey) {
+      header['X-Idempotency-Key'] = opts.idempotencyKey
+    }
+
+    wx.request({
+      url: API_BASE_URL + API_PREFIX + opts.url,
+      method: opts.method,
+      data: opts.data,
+      header,
+      timeout: REQUEST_TIMEOUT,
+      success(res) {
+        const statusCode = res.statusCode
+        // X-Trace-Id 优先取响应头并存储（T02-01），响应体内 traceId 兜底
+        const headerTraceId = pickTraceIdFromHeader(res.header)
+        if (headerTraceId) lastTraceId = headerTraceId
+        const body = res.data && typeof res.data === 'object' ? res.data : {}
+        const traceId = (typeof body.traceId === 'string' && body.traceId) || headerTraceId
+        const hasBizCode = typeof body.code === 'number'
+        // 响应体无业务码时按 HTTP 通道补码：401→40001、429→40004，其余归 -2（响应格式异常）；
+        // 不再复用 -1（网络不通），保证「空体 401」能被 isExpired() 识别（T01 缺陷 D-4R 修复）
+        const code = hasBizCode
+          ? body.code
+          : statusCode === 401
+            ? codes.CODE_UNAUTHORIZED
+            : statusCode === 429
+              ? codes.CODE_RATE_LIMITED
+              : codes.CODE_RESPONSE_FORMAT
+
+        // ---- 刷新令牌已失效（40014）：终局，不再尝试续期 ----
+        // skipAuth 请求（登录/刷新本身）不在此广播，由调用方（services/auth.js）自行处理
+        if (code === codes.CODE_REFRESH_INVALID) {
+          if (!opts.skipAuth) {
+            clearTokens()
+            emitter.emit('auth:expired', { traceId, url: opts.url })
+          }
+          reject(
+            new ApiError(
+              codes.CODE_REFRESH_INVALID,
+              codes.messageOf(codes.CODE_REFRESH_INVALID, body.message),
+              traceId,
+              statusCode
+            )
+          )
+          return
+        }
+
+        // ---- 未认证（HTTP 401 或 40001）：进入静默续期 + 重放一次 ----
+        if (statusCode === 401 || code === codes.CODE_UNAUTHORIZED) {
+          const error = new ApiError(
+            codes.CODE_UNAUTHORIZED,
+            codes.messageOf(codes.CODE_UNAUTHORIZED, body.message),
+            traceId,
+            statusCode
+          )
+          if (!opts.skipAuth && !isRetry && getRefreshToken()) {
+            // 标记「可续期重试」，交给 request() 外层统一走单飞续期
+            error.__authRetryable = true
+            reject(error)
+            return
+          }
+          // 无法续期（未登录 / 已重放过 / skipAuth）：清态 + 广播，由 app.js 全局出口处理
+          if (!opts.skipAuth) {
+            clearTokens()
+            emitter.emit('auth:expired', { traceId, url: opts.url })
+          }
+          reject(error)
+          return
+        }
+
+        // ---- 限流（HTTP 429 或 40004）：只广播，toast 由 app.js 节流出口统一弹 ----
+        if (statusCode === 429 || code === codes.CODE_RATE_LIMITED) {
+          const message = codes.messageOf(codes.CODE_RATE_LIMITED, body.message)
+          emitter.emit('rate:limited', { message, traceId, url: opts.url })
+          reject(new ApiError(code, message, traceId, statusCode))
+          return
+        }
+
+        // ---- 其他非 2xx：统一文案，不向用户暴露内部细节 ----
+        if (statusCode < 200 || statusCode >= 300) {
+          // 响应体非契约 R<T>（网关改写 HTML 等）：用 -2 专用兜底文案；
+          // 其余按状态段给笼统文案
+          const message =
+            code === codes.CODE_RESPONSE_FORMAT
+              ? codes.messageOf(codes.CODE_RESPONSE_FORMAT, '')
+              : statusCode >= 500
+                ? '系统繁忙，请稍后重试'
+                : '请求失败，请稍后重试'
+          if (opts.toastOnError) toastErrorThrottled(message)
+          reject(new ApiError(code, message, traceId, statusCode))
+          return
+        }
+
+        // ---- 业务失败（HTTP 200 但 code != 0）----
+        if (code !== codes.CODE_SUCCESS) {
+          const message = codes.messageOf(code, body.message)
+          if (opts.toastOnError) toastErrorThrottled(message)
+          // 未实名门槛（40110）：额外广播事件，app.js 记录 redirectUrl 供实名页回跳重放
+          if (code === codes.CODE_NEED_REALNAME) {
+            emitter.emit('auth:need-realname', {
+              message,
+              traceId,
+              url: opts.url,
+              action: opts.action,
+            })
+          }
+          reject(new ApiError(code, message, traceId, statusCode))
+          return
+        }
+
+        resolve(body.data)
+      },
+      fail() {
+        // 网络不通（超时 / 断网 / DNS）：-1，与「响应格式异常」(-2) 严格区分
+        const message = '网络异常，请检查网络后重试'
+        if (opts.toastOnError) toastErrorThrottled(message)
+        reject(new ApiError(NETWORK_ERROR_CODE, message, ''))
+      },
+    })
+  })
+}
+
+// ==================== 对外主入口（含 401 单飞续期 + 重放） ====================
+
+/**
+ * 发起契约请求（T02-02：401 先静默续期再重放一次，页面无感）。
+ *
+ * 续期单飞由 services/auth.js#refresh() 保证：并发 401 中只有首个触发一次
+ * /auth/refresh，其余挂起等待；成功后各业务请求换新 token 各重放一次（原 promise
+ * 直接 resolve，页面侧零感知）；失败则清态 + emit('auth:expired') 走全局出口。
  *
  * @param {object} options 请求选项
  * @param {string} options.url 契约路径（如 /events，不要自带 /api）
@@ -92,103 +295,104 @@ function handleUnauthorized(traceId) {
  * @param {string} [options.idempotencyKey] 幂等键（下单 24h / 留言 1h / 报名 10min）
  * @param {boolean} [options.toastOnError=true] 失败是否由本层弹 toast
  * @param {boolean} [options.skipAuth] 跳过 token 自动携带（如登录接口）
+ * @param {string} [options.action] 来源动作（可选，40110 事件透出用）
  * @returns {Promise<any>} 业务数据（R<T> 的 data 字段）
  */
 function request(options) {
-  const {
-    url,
-    method = 'GET',
-    data,
-    idempotencyKey,
-    toastOnError = true,
-    skipAuth = false,
-  } = options || {}
+  const opts = normalizeOptions(options)
 
-  const header = {
-    'content-type': 'application/json',
-    'X-Request-Id': newRequestId(),
-  }
-  const token = getAccessToken()
-  if (!skipAuth && token) {
-    header.Authorization = 'Bearer ' + token
-  }
-  if (idempotencyKey) {
-    header['X-Idempotency-Key'] = idempotencyKey
-  }
-
-  return new Promise((resolve, reject) => {
-    wx.request({
-      url: API_BASE_URL + API_PREFIX + url,
-      method,
-      data,
-      header,
-      success(res) {
-        const statusCode = res.statusCode
-        const body = res.data || {}
-        const traceId = body.traceId || ''
-        const code = typeof body.code === 'number' ? body.code : -1
-
-        // 未认证：HTTP 401 或业务码 40001 / 40014
-        if (statusCode === 401 || code === CODE_UNAUTHORIZED || code === CODE_REFRESH_INVALID) {
-          handleUnauthorized(traceId)
-          reject(new ApiError(code, body.message || '登录已过期，请重新登录', traceId))
-          return
+  return attempt(opts, false).then(
+    undefined,
+    function (error) {
+      // 仅「可续期的 401」进入续期重放；其余错误原样上抛
+      if (!(error && error.__authRetryable)) {
+        throw error
+      }
+      // 惰性 require 打破 request → auth → request 的模块环（运行时两者均已加载）
+      const auth = require('../services/auth')
+      return auth.refresh().then(
+        function () {
+          // 重放一次：换新 token（attempt 内部重新读 storage），isRetry=true 保证不再二次续期
+          return attempt(Object.assign({}, opts), true)
+        },
+        function (refreshError) {
+          // 续期真失败（40014 等）：清态 + 广播 auth:expired，由 app.js 全局出口提示。
+          // （skipAuth 的刷新请求在 attempt 内不广播，故统一在此收口，保证只发一次事件）
+          clearTokens()
+          emitter.emit('auth:expired', {
+            traceId: (refreshError && refreshError.traceId) || '',
+            url: opts.url,
+          })
+          if (refreshError && refreshError instanceof ApiError) {
+            throw refreshError
+          }
+          throw new ApiError(
+            codes.CODE_REFRESH_INVALID,
+            codes.messageOf(codes.CODE_REFRESH_INVALID, ''),
+            ''
+          )
         }
-
-        // 限流：HTTP 429 或业务码 40004
-        if (statusCode === 429 || code === CODE_RATE_LIMITED) {
-          if (toastOnError) toastError(body.message || '操作过于频繁，请稍后再试')
-          reject(new ApiError(code, body.message || '操作过于频繁，请稍后再试', traceId))
-          return
-        }
-
-        // 非 2xx：统一文案，不向用户暴露内部细节
-        if (statusCode < 200 || statusCode >= 300) {
-          const message = statusCode >= 500 ? '系统繁忙，请稍后重试' : '请求失败，请稍后重试'
-          if (toastOnError) toastError(message)
-          reject(new ApiError(code, message, traceId))
-          return
-        }
-
-        // 业务失败（HTTP 200 但 code != 0）
-        if (code !== CODE_SUCCESS) {
-          if (toastOnError) toastError(body.message)
-          reject(new ApiError(code, body.message, traceId))
-          return
-        }
-
-        resolve(body.data)
-      },
-      fail() {
-        const message = '网络异常，请检查网络后重试'
-        if (toastOnError) toastError(message)
-        reject(new ApiError(NETWORK_ERROR_CODE, message, ''))
-      },
-    })
-  })
+      )
+    }
+  )
 }
 
 // ==================== 便捷封装 ====================
 
-/** GET（查询参数走 data） */
+/**
+ * GET（查询参数走 data）。
+ *
+ * @param {string} url 契约路径
+ * @param {object} [params] 查询参数
+ * @returns {Promise<any>} 业务数据
+ */
 function get(url, params) {
   return request({ url, method: 'GET', data: params })
 }
 
-/** POST（需要幂等时传 idempotencyKey） */
+/**
+ * POST（需要幂等时传 idempotencyKey）。
+ *
+ * @param {string} url 契约路径
+ * @param {object} [body] 请求体
+ * @param {string} [idempotencyKey] 幂等键（X-Idempotency-Key）
+ * @returns {Promise<any>} 业务数据
+ */
 function post(url, body, idempotencyKey) {
   return request({ url, method: 'POST', data: body, idempotencyKey })
 }
 
-/** PUT */
+/**
+ * PUT。
+ *
+ * @param {string} url 契约路径
+ * @param {object} [body] 请求体
+ * @returns {Promise<any>} 业务数据
+ */
 function put(url, body) {
   return request({ url, method: 'PUT', data: body })
 }
 
-/** DELETE */
+/**
+ * DELETE。
+ *
+ * @param {string} url 契约路径
+ * @returns {Promise<any>} 业务数据
+ */
 function del(url) {
   return request({ url, method: 'DELETE' })
 }
+
+/**
+ * 取最近一次响应的 X-Trace-Id（响应头优先存储，排障对账用）。
+ *
+ * @returns {string} traceId（可空串）
+ */
+function getLastTraceId() {
+  return lastTraceId
+}
+
+// ApiError 定义见 utils/api-error.js（T01-04 抽出，本文件不重复定义，仅转发导出）
 
 module.exports = {
   request,
@@ -199,5 +403,6 @@ module.exports = {
   setTokens,
   clearTokens,
   getAccessToken,
+  getLastTraceId,
   ApiError,
 }

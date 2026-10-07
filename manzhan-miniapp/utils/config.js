@@ -18,6 +18,8 @@ const env = require('../config/env')
 const STORAGE_KEYS = {
   ACCESS_TOKEN: 'accessToken',
   REFRESH_TOKEN: 'refreshToken',
+  /** 登录会话本地快照（T02-02：services/auth.js 写入，getSession 读取） */
+  SESSION: 'session',
 }
 
 module.exports = {

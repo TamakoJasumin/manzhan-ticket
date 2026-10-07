@@ -14,18 +14,35 @@ manzhan-miniapp/
 ├─ project.config.json     开发者工具配置（miniprogramRoot "./"、appid 占位 ★TODO）
 ├─ sitemap.json            索引配置
 ├─ config/
-│  └─ env.js               环境自动感知：按宿主 envVersion 选 BaseURL（唯一环境真源）
+│  └─ env.js               环境自动感知：按宿主 envVersion 选 BaseURL（唯一环境真源）+ useMock/mockScene
 ├─ constants/
-│  ├─ codes.js             业务码常量 + 中文兜底文案映射（含实名门槛 40110）
+│  ├─ codes.js             业务码常量 + 中文兜底文案映射（含实名门槛 40110、客户端本地码 -1/-2）
 │  └─ enums.js             全站枚举集中定义（活动/票种/票券/订单/退款/报名/实名/留言/通行证/转让…）
 ├─ utils/
 │  ├─ config.js            转发层（转发 config/env.js + storage key），**不再持有环境开关**
-│  ├─ request.js           wx.request 统一封装（见下）
-│  ├─ api-error.js         ApiError：业务错误统一契约对象 + 状态判定（isExpired/isRealnameRequired/isRateLimited）
+│  ├─ request.js           wx.request 统一封装（契约头 / 401 静默续期重放 / 事件广播，见下）
+│  ├─ api-error.js         ApiError：业务错误统一契约对象 + 状态判定（唯一判定收口处）
 │  ├─ format.js            金额（分→元，全站唯一 /100）/ 时间（无时区偏移）/ 脱敏
-│  ├─ idgen.js             uuid() / idemKey(scope)
+│  ├─ idgen.js             uuid() / idemKey(scope) 持有机制 / release / releaseAll
 │  ├─ emitter.js           事件总线（on/once/off/emit/clear）
 │  └─ ui.js                toast / loading / confirm / modal 封装
+├─ services/               **契约层（T02-04）：URL 字面量只准出现在本目录**
+│  ├─ auth.js              登录 / 401 单飞续期 / 登出 / 会话快照（API-C-001/002）
+│  ├─ user.js              用户资料（API-C-003/004；§6 C-105/117/118）
+│  ├─ event.js             活动浏览（API-C-005~008；§6 C-101/102/120）
+│  ├─ cart.js              购物车（API-C-009~012）
+│  ├─ order.js             订单（API-C-013~017，下单幂等 24h；§6 C-106/107）
+│  ├─ pay.js               支付（API-C-018；C-019 为服务端回调、前端禁调；§6 C-113）
+│  ├─ ticket.js            票券（API-C-020~022）
+│  ├─ signup.js            报名（API-C-023~027，提交幂等 10min；§6 C-103/104）
+│  ├─ realname.js          实名（API-C-028~030）
+│  ├─ message.js           留言板（API-C-031/032，发布幂等 1h；§6 C-108/109）
+│  ├─ refund.js            退款（API-C-033~035）
+│  ├─ pass.js              通行证（API-C-036~039；§6 C-110）
+│  ├─ transfer.js          转让（API-C-040~042；§6 C-111/112）
+│  ├─ file.js              文件上传（API-C-043，wx.uploadFile，幂等按 filePath 派生）
+│  ├─ cms.js               CMS 配置（§6 C-114/115/116）
+│  └─ mock/                mock adapter + fixtures（11 组，字段对齐契约 §5）
 ├─ pages/
 │  ├─ index/index.{js,wxml,wxss,json}    首页（tabBar「购票」）占位 + develop 连通性自测
 │  ├─ signup/index.{js,wxml,wxss,json}   报名首页（tabBar「报名」）占位
@@ -58,28 +75,76 @@ manzhan-miniapp/
 
 - **base URL**：取 `config/env.js` 的 `apiBaseUrl`，自动拼契约前缀 `/api`；调用只写契约路径（如 `/events`）。
 - **鉴权**：自动携带 `Authorization: Bearer <accessToken>`（storage key = `accessToken`）。
-- **幂等**：`post(url, body, idempotencyKey)` 自动带 `X-Idempotency-Key`（下单 24h / 留言 1h / 报名 10min）。
-- **链路**：每次请求自动带 `X-Request-Id`。
-- **响应**：统一解 `R<T> = {code, message, data, traceId}`，`code=0` 才 resolve `data`；
-  - HTTP 401 或 `code ∈ {40001, 40014}` → 清 `accessToken`/`refreshToken` + toast「登录已过期，请重新登录」；
-    ⚠️ 登录页尚未落地，现阶段回首页 tab（代码中已标注：T03 批次落地后改 `/pages/login/index` 并用 `reLaunch`）；
-  - HTTP 429 或 `code=40004` → 限流 toast；
-  - 其余非 0 码 → toast `message` 并 reject `ApiError`（含 `code` / `message` / `traceId`）。
-- 页面用法：`const { get, post } = require('../../utils/request')`。
+- **契约头（T02-01）**：每个请求自动携带 `X-Request-Id`（36 位 UUID）、`X-Client-Version`
+  （`config/env.js#CLIENT_VERSION`）、`X-Channel: MINIAPP`、
+  `content-type: application/json;charset=UTF-8`；`X-Trace-Id` 优先取响应头存储
+  （`request.getLastTraceId()` 读取，排障对账用）；弱网 15s 超时，错误 toast 2s 节流只弹一次。
+- **幂等**：`post(url, body, idempotencyKey)` 自动带 `X-Idempotency-Key`（键的生成与持有见下节）。
+- **401 静默续期（T02-02，页面无感）**：HTTP 401 / code=40001 → 进入**单飞队列**——
+  首个 401 触发一次 `/auth/refresh`（`services/auth.js#refresh` 内部单飞），并发的其他 401
+  请求挂起等待；成功 → 各挂起请求换新 token **各重放一次**（原 promise 直接 resolve）；
+  失败（40014）→ 清态 + emit `auth:expired`。页面**无**跳登录、**无**「登录已过期」toast。
+- **错误分类全局出口（T02-03，app.js 订阅 emitter）**：
+  | 事件 | 触发 | 出口动作 |
+  |---|---|---|
+  | `auth:expired` | 401 续期真失败 / 40014 / 未登录 401 | 记录 `globalData.redirectUrl` + 刷新 session + 提示 + 回首页 tab（登录页 T04 落地后改 reLaunch） |
+  | `auth:need-realname` | code=40110 | emit 事件 + `globalData.redirectUrl` 记录当前页全路径（含参数）+ 来源动作；实名页 T06 落地后接通回跳重放 |
+  | `rate:limited` | HTTP 429 / code=40004 | **仅一次**限流 toast（3s 节流，防连击轰炸） |
+  | `auth:logout` | `auth.logout()` | 刷新 session 镜像 |
+- **响应码口径（T02-01）**：`code=0` 才 resolve `data`；所有 `ApiError` 均透传 `httpStatus`；
+  - 响应体无业务码时：HTTP 401 → 补 40001、HTTP 429 → 补 40004、其余 → **-2（响应格式异常）**；
+  - **-1 只表示网络不通**（超时/断网），与 -2 严格区分——空体 401 可被 `error.isExpired()`
+    识别、空体 429 可被 `error.isRateLimited()` 识别（T01 复验缺陷 D-4R 修复）；
+  - 状态判定（`isExpired` / `isRealnameRequired` / `isRateLimited` / `isForbidden` /
+    `isNetworkError` / `isResponseFormatError`）**只收口在 ApiError 实例方法上**
+    （D-4R：`codes.isForbidden` 已删除，勿再新建第二处判定）。
+- **页面用法**：`const event = require('../../services/event')` —— 见下节纪律。
 
-### 页面纪律（T01 起生效）
+### 服务层与页面纪律（T02-04 起生效）
+
+**URL 字面量只准出现在 `services/` 下；`pages/` 下禁止 require `utils/request`、
+禁止出现 `'/api` 字面量。** 页面只依赖 services，services 决定走 mock 还是真实网络。
 
 | # | 纪律 | 校验方式 |
 |---|---|---|
 | 1 | **页面不得出现 `wx.request`** | `grep -rn "wx.request" manzhan-miniapp/pages` 零命中 |
-| 2 | 提示交互统一走 `utils/ui.js` | 页面不得直接调用 `wx.showToast` / `wx.showModal`（除 dev-only 分支） |
-| 3 | 金额展示统一走 `utils/format.js` 的 `fen2yuan` / `yuan` | 全站再无第二处 `/100` |
-| 4 | 枚举与状态文案统一取自 `constants/enums.js` | 页面不得出现第二份状态中文映射 |
-| 5 | **tabBar 页面用 `wx.switchTab`**，非 tabBar 页面用 `wx.navigateTo` / `wx.redirectTo` | — |
+| 2 | **页面禁止 `require utils/request`** | `grep -rn "utils/request" manzhan-miniapp/pages` 零命中 |
+| 3 | **URL 字面量只准出现在 services/** | `grep -rnE "'/api" manzhan-miniapp/pages` 零命中 |
+| 4 | 提示交互统一走 `utils/ui.js` | 页面不得直接调用 `wx.showToast` / `wx.showModal`（除 dev-only 分支） |
+| 5 | 金额展示统一走 `utils/format.js` 的 `fen2yuan` / `yuan` | 全站再无第二处 `/100` |
+| 6 | 枚举与状态文案统一取自 `constants/enums.js` | 页面不得出现第二份状态中文映射 |
+| 7 | **tabBar 页面用 `wx.switchTab`**，非 tabBar 页面用 `wx.navigateTo` / `wx.redirectTo` | — |
 
 > `/actuator/health` **不是契约接口**，且生产 Nginx 只分流 `/api/`（生产不可达），
 > 故：**首页连通性自测按钮只在 `develop` 环境渲染**，真正的请求由 `App#pingHealth()` 发出，
 > 不进 `utils/request.js`（该层固定拼 `/api` 前缀）。
+
+## mock adapter（services/mock，T02-04）
+
+- 总开关 `config/env.js#useMock`（**默认 true**）：`true` 时 14 个 services 全部返回本地
+  fixture，不发真实网络请求——前端脱离后端进度独立推进；**后端某组就绪并联调通过后只置
+  false，页面零改动**。⚠️ release 发版前必须确认为 false。
+- 场景 `config/env.js#mockScene ∈ { ok, empty, error, loading }`：
+  `ok` 正常数据 / `empty` 空态（验空态组件）/ `error` reject 携带业务码的 ApiError
+  （验错误出口）/ `loading` 延迟约 800ms 返回（验骨架屏）。
+- fixtures 11 组（`fixtures/{auth,user,event,cart,order,ticket,signup,realname,message,pass,transfer}.js`），
+  **字段与契约 §5 逐接口响应表逐字段一致，字段漂移即视为缺陷**；`pay / refund` 按领域归属
+  并入 `order.js`，`file / cms` 极短内联在 `mock/index.js` 的 BUILTIN。
+
+## 幂等键生命周期（T02-05，`utils/idgen.js`）
+
+| 业务动作 | 生成时机 | 复用范围 | 失效时机（release 时机） |
+|---|---|---|---|
+| 创建订单 | 打开结算确认弹层时 | 同一弹层内所有重试（TTL 24h） | 下单成功 / 收到明确业务拒绝（非网络错误） |
+| 发布留言 | 打开留言输入框时 | 同一内容的一次提交（TTL 1h） | 发布成功 / 被限流或敏感词拒绝 |
+| 提交报名 | 打开报名表单时 | 同一份表单的多次重试（TTL 10min） | 提交成功 / 明确拒绝 |
+| 文件上传 | 选择文件时按 `filePath` 派生 | 同一文件重传 | 上传成功 |
+
+- 用法：`idgen.idemKey(scope[, ttlMs])` —— 同一 scope 在持有期内重复调用返回**同一个 key**
+  （连点两次「提交」，Network 中两次 `X-Idempotency-Key` 完全相同）；
+  `idgen.releaseIdemKey(scope)` 在成功/明确拒绝时释放；`idgen.releaseAllIdemKeys()` 兜底清空；
+- 网络类失败（code=-1）**不算**明确拒绝：key 保持持有，原样重试仍命中同一幂等键；
+- services/{order,message,signup,file}.js 已接入（含 TTL 与释放时机），页面无需直接操作。
 
 ## 使用步骤（微信开发者工具）
 
@@ -96,7 +161,8 @@ manzhan-miniapp/
 
 | 批次 | 页面 | 说明 |
 |---|---|---|
-| T01（本批） | `pages/index`、`pages/signup`、`pages/user` | 购票首页占位（develop 连通性自测）、报名首页占位、我的占位；tabBar 三项 |
+| T01 | `pages/index`、`pages/signup`、`pages/user` | 购票首页占位（develop 连通性自测）、报名首页占位、我的占位；tabBar 三项 |
+| T02（本批） | 无新页面 | 网络底座（契约头 / 401 静默续期）、services 契约层（43 条 P0 + §6 消费点）、mock adapter、幂等键生命周期 |
 | 后续 | 活动 / 购物车 / 订单 / 票券 / 报名 / 实名 / 留言 / 退款 / 通行证 / 转让 / 登录 | 随后端 T03 接口批次同步补充页面与 `app.json` 路由 |
 
 ## 遗留事项

@@ -1,7 +1,7 @@
 /** 「我的」页（占位）：展示登录态粗判，T04 批次落地个人中心 */
 'use strict'
 
-const { getAccessToken } = require('../../utils/request')
+const auth = require('../../services/auth')
 
 Page({
   data: {
@@ -11,6 +11,7 @@ Page({
 
   onShow() {
     // tabBar 页面每次切回都会触发 onShow，这里刷新登录态粗判
-    this.setData({ hasToken: !!getAccessToken() })
+    // 页面纪律（T02-04）：页面只准依赖 services/，禁止直接引用网络层
+    this.setData({ hasToken: auth.getSession().hasToken })
   },
 })
