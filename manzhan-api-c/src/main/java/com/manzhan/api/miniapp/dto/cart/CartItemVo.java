@@ -1,0 +1,43 @@
+package com.manzhan.api.miniapp.dto.cart;
+
+/**
+ * API-C-010 购物车明细。
+ *
+ * <p><b>{@code priceChanged}</b> 由「当前单价 ≠ 加购时快照」得出，
+ * 前端据此在明细行显示「价格已变动」并把结算金额刷新为现价。
+ *
+ * @param cartItemId     明细 ID
+ * @param ticketTypeId   票种 ID
+ * @param ticketTypeName 票种名快照
+ * @param sessionId      场次 ID
+ * @param sessionName    场次名快照
+ * @param ticketCategory 票种类别
+ * @param unitPrice      当前单价（分）
+ * @param priceSnapshot  加购时单价快照（分）
+ * @param priceChanged   价格是否变动
+ * @param quantity       数量
+ * @param selected       是否勾选（INVALID 项恒 false）
+ * @param status         VALID / INVALID
+ * @param invalidReason  失效原因（INVALID 时非空）
+ * @param availableStock 可售库存
+ * @param entryLimit     入场次数上限
+ * @param limitPerOrder  每单上限（默认 6）
+ */
+public record CartItemVo(
+        Long cartItemId,
+        Long ticketTypeId,
+        String ticketTypeName,
+        Long sessionId,
+        String sessionName,
+        String ticketCategory,
+        long unitPrice,
+        long priceSnapshot,
+        boolean priceChanged,
+        int quantity,
+        boolean selected,
+        String status,
+        String invalidReason,
+        int availableStock,
+        Integer entryLimit,
+        Integer limitPerOrder) {
+}

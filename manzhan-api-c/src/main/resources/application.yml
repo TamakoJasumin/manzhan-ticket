@@ -38,6 +38,46 @@ server:
       charset: UTF-8
       force: true
 
+jwt:
+  c:
+    # ===== 双体系隔离的关键：本密钥必须与管理端的 jwt.admin.secret 不同 =====
+    # 两者不同 => C 端令牌拿去调管理端接口必然验签失败，反之亦然（ARCHITECTURE.md §4）。
+    # 【刻意不设默认值】未配置时启动即失败（fail-fast），避免「没配密钥却以为在跑」。
+    # 生产/远程环境用环境变量 JWT_C_SECRET 注入，严禁入库。
+    # 本地开发在 application-local.yml 中覆盖（该文件被 gitignore 忽略）。
+    secret: ${JWT_C_SECRET}
+    # 冻结值（BUSINESS-RULES.md §10.1 第 40/41 项，2026-10-01 拍板）：access 2h / refresh 30 天
+    access-ttl-seconds: 7200
+    refresh-ttl-seconds: 2592000
+
+manzhan:
+  wx:
+    # 微信实现切换：stub 本地桩（默认，资质未到位）/ real 真实实现（资质到位后启用）
+    provider: stub
+  storage:
+    # 文件存储类型：local 本地磁盘（默认）/ oss 后续批次
+    type: local
+  # ===== C 端业务参数（默认值见 CommonProperties.C，此处显式落配置便于运维调参）=====
+  c:
+    order:
+      pay-timeout-minutes: 15
+      max-items: 6
+    realname:
+      max-count: 5
+    refund:
+      deadline-hours: 24
+    transfer:
+      expire-hours: 24
+      max-times: 1
+    message:
+      rate-window-seconds: 300
+      rate-limit-count: 3
+      hide-on-report: false
+    upload:
+      max-size-mb: 10
+      max-count: 5
+
 ## 说明
 ## - 接口路径前缀为 /api/**，健康检查为 /actuator/health（仅本机可达）
 ## - 接口文档 /doc.html 仅 local / dev / remote 可用，prod 由 application-prod.yml 关闭
+## - 鉴权白名单仅 /api/auth/wx-login、/api/auth/refresh、/api/pay/notify（支付回调验签保真）

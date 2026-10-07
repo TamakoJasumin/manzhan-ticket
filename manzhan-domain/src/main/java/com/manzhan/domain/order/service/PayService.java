@@ -1,0 +1,599 @@
+package com.manzhan.domain.order.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.manzhan.common.constant.RedisPrefix;
+import com.manzhan.common.error.BizException;
+import com.manzhan.domain.event.entity.Event;
+import com.manzhan.domain.event.entity.EventSession;
+import com.manzhan.domain.event.mapper.EventMapper;
+import com.manzhan.domain.event.mapper.EventSessionMapper;
+import com.manzhan.domain.event.service.StockService;
+import com.manzhan.domain.integration.wx.WxPayProvider;
+import com.manzhan.domain.integration.wx.WxPrepay;
+import com.manzhan.domain.order.entity.Order;
+import com.manzhan.domain.order.entity.OrderItem;
+import com.manzhan.domain.order.entity.PaymentRecord;
+import com.manzhan.domain.order.error.COrderErrorCode;
+import com.manzhan.domain.order.mapper.OrderItemMapper;
+import com.manzhan.domain.order.mapper.OrderMapper;
+import com.manzhan.domain.order.mapper.PaymentRecordMapper;
+import com.manzhan.domain.order.model.PayNotifyPayload;
+import com.manzhan.domain.order.model.PayStatusView;
+import com.manzhan.domain.order.model.PrepayView;
+import com.manzhan.domain.ticket.entity.Ticket;
+import com.manzhan.domain.ticket.mapper.TicketMapper;
+import com.manzhan.domain.ticket.service.QrTokenService;
+import com.manzhan.domain.user.entity.Realname;
+import com.manzhan.domain.user.mapper.RealnameMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * C 端支付领域服务（API-C-018 发起支付 / 019 支付回调，TIC-010 / TIC-011）。
+ *
+ * <p><b>【依赖微信】</b>：{@link #prepay} 与 {@link #handleNotify} 经
+ * {@link WxPayProvider} 接口调用微信能力。业务代码只依赖接口，
+ * 桩（{@code manzhan.wx.provider=stub}）与真实实现按配置切换，<b>换真实实现零改业务代码</b>。
+ *
+ * <h3>回调处理的五道防线（§D.3 时序图）</h3>
+ * <ol>
+ *   <li><b>验签</b>（{@code WxPayProvider#verifyNotify}）：失败 → 40402，
+ *       Controller 返回 {@code {"code":"FAIL"}} 触发微信重推；</li>
+ *   <li><b>分布式锁</b> {@code biz:lock:order:pay-notify:{transactionId}}：
+ *       按微信交易号加锁，挡掉同一笔支付的并发重推；</li>
+ *   <li><b>幂等</b>：按 {@code uk_payment_transaction_id} 查 {@code payment_record}，
+ *       已 SUCCESS → 直接返回成功（BR-PAY-003）。这让微信的「至少一次」投递语义安全；</li>
+ *   <li><b>金额校验</b>：{@code amount.total == order.pay_amount}，
+ *       不符 → 40403，<b>不出票、不改状态</b>（BR-PAY-002）—— 防「一元钱买十张票」的最后一道闸；</li>
+ *   <li><b>单事务</b>：order → PAID + INSERT payment_record + 逐张出票 + 锁定转已售，
+ *       任一张失败整体回滚并返回 FAIL（BR-PAY-008）。</li>
+ * </ol>
+ *
+ * <p><b>锁与唯一索引为何都要</b>：锁有持有时长（10s），极端情况会在回调处理中失效；
+ * 唯一索引才是「绝不重复出票」的最终保障。两者是「性能优化」与「正确性兜底」的关系，不可互相替代。
+ *
+ * <p><b>关单后补支付</b>（BR-PAY-005）：订单已 CLOSED 但收到成功回调时<b>以支付为准</b> ——
+ * 置 PAID、锁定库存转已售、出票，并在关闭原因里留「关单后补支付」标记。
+ * 用户确实付了钱就不该损失票，这是「支付语义优先于状态机一致性」的典型取舍。
+ */
+@Service
+public class PayService {
+
+    private static final Logger log = LoggerFactory.getLogger(PayService.class);
+
+    /** 支付回调锁前缀（Part G 约定） */
+    private static final String PAY_NOTIFY_LOCK_PREFIX = RedisPrefix.BIZ_LOCK + "order:pay-notify:";
+
+    /** 下单支付锁前缀（防并发重复下单） */
+    private static final String PAY_LOCK_PREFIX = RedisPrefix.BIZ_LOCK + "order:pay:";
+
+    /** 分布式锁等待时长（秒） */
+    private static final long LOCK_WAIT_SECONDS = 3L;
+
+    /** 分布式锁持有时长（秒）：出票为单事务，10 秒足够 */
+    private static final long LOCK_LEASE_SECONDS = 10L;
+
+    /** 统一时区（与 GlobalConstants 一致） */
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 票券码前缀 */
+    private static final String TICKET_NO_PREFIX = "TK";
+
+    private final OrderMapper orderMapper;
+    private final OrderItemMapper orderItemMapper;
+    private final PaymentRecordMapper paymentRecordMapper;
+    private final TicketMapper ticketMapper;
+    private final RealnameMapper realnameMapper;
+    private final EventMapper eventMapper;
+    private final EventSessionMapper eventSessionMapper;
+    private final StockService stockService;
+    private final QrTokenService qrTokenService;
+    private final OrderQueryService orderQueryService;
+    private final OrderRealnameBindingStore realnameBindingStore;
+    private final WxPayProvider wxPayProvider;
+    private final PayNotifyProperties payNotifyProperties;
+    private final RedissonClient redissonClient;
+
+    public PayService(OrderMapper orderMapper,
+                      OrderItemMapper orderItemMapper,
+                      PaymentRecordMapper paymentRecordMapper,
+                      TicketMapper ticketMapper,
+                      RealnameMapper realnameMapper,
+                      EventMapper eventMapper,
+                      EventSessionMapper eventSessionMapper,
+                      StockService stockService,
+                      QrTokenService qrTokenService,
+                      OrderQueryService orderQueryService,
+                      OrderRealnameBindingStore realnameBindingStore,
+                      WxPayProvider wxPayProvider,
+                      PayNotifyProperties payNotifyProperties,
+                      RedissonClient redissonClient) {
+        this.orderMapper = orderMapper;
+        this.orderItemMapper = orderItemMapper;
+        this.paymentRecordMapper = paymentRecordMapper;
+        this.ticketMapper = ticketMapper;
+        this.realnameMapper = realnameMapper;
+        this.eventMapper = eventMapper;
+        this.eventSessionMapper = eventSessionMapper;
+        this.stockService = stockService;
+        this.qrTokenService = qrTokenService;
+        this.orderQueryService = orderQueryService;
+        this.realnameBindingStore = realnameBindingStore;
+        this.wxPayProvider = wxPayProvider;
+        this.payNotifyProperties = payNotifyProperties;
+        this.redissonClient = redissonClient;
+    }
+
+    // ==================== API-C-018 发起支付 ====================
+
+    /**
+     * 发起支付（微信 JSAPI 统一下单）。
+     *
+     * <p><b>幂等</b>：同一订单重复调用返回缓存的支付参数（{@code c:pay:prepay:{orderId}}），
+     * 不重复调统一下单 —— 统一下单有配额成本且会产生无效预支付单。
+     * <b>并发</b>：订单维度加锁 {@code biz:lock:order:pay:{orderId}}。
+     *
+     * @param userId  当前用户（必须为订单归属人，BR-PAY-011）
+     * @param openid  支付人 openid（可空，为空时由 Controller 从 JWT claims 取）
+     * @throws BizException 40216（不存在 / 越权）/ 40201（已关闭）/ 40217（已超时）/
+     *                      40202（已支付）/ 40204（已退款）/ 40404（微信下单失败）
+     */
+    public PrepayView prepay(Long userId, Long orderId, String openid) {
+        Order order = orderQueryService.requireOwned(userId, orderId);
+
+        if (Order.STATUS_PAID.equals(order.getStatus())
+                || Order.STATUS_COMPLETED.equals(order.getStatus())) {
+            throw new BizException(COrderErrorCode.ORDER_ALREADY_PAID);
+        }
+        if (Order.STATUS_REFUNDED.equals(order.getStatus())) {
+            throw new BizException(COrderErrorCode.ORDER_ALREADY_REFUNDED);
+        }
+        if (!Order.STATUS_PENDING_PAY.equals(order.getStatus())) {
+            throw new BizException(COrderErrorCode.ORDER_CLOSED);
+        }
+        if (order.getExpireTime() != null && order.getExpireTime().isBefore(LocalDateTime.now())) {
+            throw new BizException(COrderErrorCode.ORDER_EXPIRED);
+        }
+        long payAmount = order.getPayAmount() == null ? 0L : order.getPayAmount();
+        if (payAmount <= 0) {
+            throw new BizException(COrderErrorCode.PAY_PRECHECK_FAILED);
+        }
+
+        // 缓存命中直接返回，避免重复统一下单
+        PrepayView cached = readPrepayCache(order);
+        if (cached != null) {
+            return cached;
+        }
+
+        RLock lock = redissonClient.getLock(PAY_LOCK_PREFIX + orderId);
+        if (!tryLock(lock)) {
+            // 锁竞争失败：极可能是同一订单正在统一下单，读缓存（可能已有结果）
+            PrepayView retried = readPrepayCache(order);
+            if (retried != null) {
+                return retried;
+            }
+            throw new BizException(COrderErrorCode.PAY_QUERY_PENDING);
+        }
+        try {
+            // 双检：拿到锁后再看一次缓存（可能在前面的等待期间已被写入）
+            PrepayView retried = readPrepayCache(order);
+            if (retried != null) {
+                return retried;
+            }
+            Event event = eventMapper.selectById(order.getEventId());
+            String description = (event == null ? "漫展门票" : event.getTitle()) + " 门票";
+            WxPrepay prepay = wxPayProvider.jsapiPrepay(order.getOrderNo(), payAmount, openid,
+                    description, payNotifyProperties.getNotifyUrl());
+            if (prepay == null || prepay.prepayId() == null || prepay.prepayId().isBlank()) {
+                throw new BizException(COrderErrorCode.WX_PREPAY_FAILED);
+            }
+            PrepayView view = new PrepayView(order.getOrderNo(), prepay.timeStamp(),
+                    prepay.nonceStr(), prepay.packageValue(), prepay.signType(), prepay.paySign(),
+                    payAmount);
+            writePrepayCache(order, view);
+            return view;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    // ==================== API-C-019 支付回调 ====================
+
+    /**
+     * 支付回调处理（含出票）。
+     *
+     * @param headers 微信验签相关请求头
+     * @param body    回调报文原文（写入 {@code payment_record.callback_content} 供排障）
+     * @param payload 已解析的关键字段
+     * @throws BizException 40402（验签失败）/ 40403（金额不符）/ 40050（订单不存在）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void handleNotify(Map<String, String> headers, String body, PayNotifyPayload payload) {
+        // ---- 防线 1：验签 ----
+        if (!wxPayProvider.verifyNotify(headers, body)) {
+            log.error("支付回调验签失败：outTradeNo={}",
+                    payload == null ? null : payload.outTradeNo());
+            throw new BizException(COrderErrorCode.NOTIFY_VERIFY_FAILED);
+        }
+        if (payload == null || payload.outTradeNo() == null || payload.outTradeNo().isBlank()) {
+            throw new BizException(COrderErrorCode.NOTIFY_VERIFY_FAILED);
+        }
+
+        // ---- 防线 2：分布式锁（按微信交易号，挡并发重推） ----
+        RLock lock = redissonClient.getLock(PAY_NOTIFY_LOCK_PREFIX + payload.transactionId());
+        if (!tryLock(lock)) {
+            // 拿不到锁说明同一笔支付正在处理：按幂等成功返回，避免微信无谓重推
+            log.info("支付回调并发命中锁，按幂等返回：transactionId={}", payload.transactionId());
+            return;
+        }
+        try {
+            handleNotifyLocked(payload, body);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * 锁内的回调处理（防线 3~5）。
+     *
+     * <p>抽成独立方法是为了让 {@link #handleNotify} 的锁边界一目了然；
+     * <b>必须在已持有锁的前提下调用</b>，本方法自己不加锁。
+     */
+    private void handleNotifyLocked(PayNotifyPayload payload, String body) {
+        // ---- 防线 3：幂等（uk_payment_transaction_id） ----
+        PaymentRecord existing = findByTransactionId(payload.transactionId());
+        if (existing != null && PaymentRecord.STATUS_SUCCESS.equals(existing.getStatus())) {
+            log.info("支付回调已处理过，按幂等返回：transactionId={}", payload.transactionId());
+            return;
+        }
+
+        Order order = orderQueryService.findByOrderNo(payload.outTradeNo());
+        if (order == null) {
+            // 订单不存在：回 FAIL 让微信重推，同时告警 —— 可能是我方数据缺失
+            log.error("支付回调订单不存在：outTradeNo={}", payload.outTradeNo());
+            throw new BizException(40050, "订单不存在");
+        }
+
+        // ---- 防线 4：金额校验（不符则不出票、不改状态） ----
+        long payAmount = order.getPayAmount() == null ? 0L : order.getPayAmount();
+        if (payload.totalAmount() == null || payload.totalAmount() != payAmount) {
+            log.error("支付回调金额不符，拒绝出票：orderNo={}, notify={}, order={}",
+                    payload.outTradeNo(), payload.totalAmount(), payAmount);
+            throw new BizException(COrderErrorCode.PAY_AMOUNT_MISMATCH);
+        }
+
+        // 订单已支付但流水缺失（如流水曾写失败被人工修过）：补写流水后返回
+        if (Order.STATUS_PAID.equals(order.getStatus())
+                || Order.STATUS_COMPLETED.equals(order.getStatus())) {
+            writePaymentRecord(order, payload, body, PaymentRecord.STATUS_SUCCESS);
+            return;
+        }
+
+        boolean afterClosed = Order.STATUS_CLOSED.equals(order.getStatus());
+        if (!afterClosed && !Order.STATUS_PENDING_PAY.equals(order.getStatus())) {
+            throw new BizException(COrderErrorCode.ORDER_STATUS_NOT_ALLOWED);
+        }
+
+        // ---- 防线 5：单事务落库 ----
+        LocalDateTime now = LocalDateTime.now();
+        order.setStatus(Order.STATUS_PAID);
+        order.setPayType(PayType.WXPAY);
+        order.setPayTime(now);
+        order.setPaidAmount(payload.totalAmount());
+        if (afterClosed) {
+            order.setCloseReason("关单后补支付（以支付为准）");
+        }
+        orderMapper.updateById(order);
+
+        writePaymentRecord(order, payload, body, PaymentRecord.STATUS_SUCCESS);
+
+        List<OrderItem> items = orderItemsOf(order.getId());
+        List<Ticket> issued = issueTickets(order, items);
+
+        // 锁定库存 → 已售（按票种聚合，一次调用）
+        for (OrderItem item : items) {
+            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (quantity > 0) {
+                stockService.sell(item.getTicketTypeId(), quantity, order.getId());
+            }
+        }
+
+        order.setTicketCount(issued.size());
+        orderMapper.updateById(order);
+
+        log.info("支付成功出票：orderNo={}, transactionId={}, tickets={}{}",
+                order.getOrderNo(), payload.transactionId(), issued.size(),
+                afterClosed ? "（关单后补支付）" : "");
+    }
+
+    // ==================== 出票 ====================
+
+    /**
+     * 逐张出票（{@code status = UNUSED}、唯一 {@code ticket_no}、带 HMAC 二维码）。
+     *
+     * <p><b>实名来源</b>：{@code order_item} 不存实名（实名只落票级），
+     * 故按「票种 → 出票顺序」从 {@link OrderRealnameBindingStore} 取回下单时绑定的实名序列。
+     * <b>取不到就整单回滚</b>（抛 40214）：宁可支付回调返回 FAIL 走人工，
+     也不能用空实名出票 —— 核销要做人证一致性比对，没有实名等于核销失效。
+     */
+    private List<Ticket> issueTickets(Order order, List<OrderItem> items) {
+        List<Ticket> issued = new ArrayList<>();
+        LocalDateTime expireTime = resolveExpireTime(order);
+        long expireEpoch = expireTime == null ? 0L : expireTime.atZone(ZONE).toEpochSecond();
+
+        for (OrderItem item : items) {
+            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+            List<Long> realnameIds = realnameBindingStore.realnamesOf(order.getId(),
+                    item.getTicketTypeId());
+            if (realnameIds.size() < quantity) {
+                log.error("订单实名绑定数量不足，无法出票：orderId={}, ticketTypeId={}, need={}, has={}",
+                        order.getId(), item.getTicketTypeId(), quantity, realnameIds.size());
+                throw new BizException(COrderErrorCode.REALNAME_MISSING);
+            }
+            for (int i = 0; i < quantity; i++) {
+                issued.add(insertTicket(order, item, realnameIds.get(i), expireTime, expireEpoch));
+            }
+            item.setTicketCount(quantity);
+            orderItemMapper.updateById(item);
+        }
+        return issued;
+    }
+
+    /** 插入单张票券（票号撞号时重试一次）。 */
+    private Ticket insertTicket(Order order, OrderItem item, Long realnameId,
+                                LocalDateTime expireTime, long expireEpoch) {
+        Realname realname = realnameMapper.selectById(realnameId);
+        if (realname == null) {
+            throw new BizException(COrderErrorCode.REALNAME_MISSING);
+        }
+        Ticket ticket = new Ticket();
+        ticket.setTicketNo(generateTicketNo());
+        ticket.setQrVersion(1);
+        ticket.setUserId(order.getUserId());
+        ticket.setOrderId(order.getId());
+        ticket.setOrderItemId(item.getId());
+        ticket.setEventId(item.getEventId());
+        ticket.setSessionId(item.getSessionId());
+        ticket.setTicketTypeId(item.getTicketTypeId());
+        ticket.setTicketTypeName(item.getTicketTypeName());
+        ticket.setSessionName(item.getSessionName());
+        ticket.setTicketCategory(item.getTicketCategory());
+        ticket.setRealnameId(realname.getId());
+        ticket.setRealnameMask(realname.getRealNameMask());
+        ticket.setUsedCount(0);
+        ticket.setEntryLimit(item.getEntryLimitSnapshot() == null ? 1 : item.getEntryLimitSnapshot());
+        ticket.setStatus(Ticket.STATUS_UNUSED);
+        ticket.setTransferCount(0);
+        ticket.setSource(Ticket.SOURCE_PURCHASE);
+        ticket.setExpireTime(expireTime);
+        ticket.setCreatedBy(order.getUserId());
+        ticket.setUpdatedBy(order.getUserId());
+        ticket.setQrToken(qrTokenService.signTicket(ticket.getTicketNo(), 1, expireEpoch));
+        try {
+            ticketMapper.insert(ticket);
+        } catch (DuplicateKeyException ex) {
+            // uk_ticket_no 撞号：极低概率（时间戳 + 6 位随机），换号重试一次
+            ticket.setTicketNo(generateTicketNo());
+            ticket.setQrToken(qrTokenService.signTicket(ticket.getTicketNo(), 1, expireEpoch));
+            ticketMapper.insert(ticket);
+        }
+        return ticket;
+    }
+
+    /**
+     * 票券失效时间：场次结束时间优先，无场次则取活动结束时间。
+     *
+     * <p>与 {@code pass.valid_end} 恒取 {@code event.end_time} 的口径一致；
+     * 票券有场次概念，故场次优先（按天购票的票不能活到展期结束）。
+     */
+    private LocalDateTime resolveExpireTime(Order order) {
+        for (OrderItem item : orderItemsOf(order.getId())) {
+            if (item.getSessionId() != null) {
+                EventSession session = eventSessionMapper.selectById(item.getSessionId());
+                if (session != null && session.getEndTime() != null) {
+                    return session.getEndTime();
+                }
+            }
+        }
+        Event event = eventMapper.selectById(order.getEventId());
+        return event == null ? null : event.getEndTime();
+    }
+
+    // ==================== 主动查单（BR-PAY-006） ====================
+
+    /**
+     * 主动查单并按需补出票（兜底回调丢失）。
+     *
+     * <p>由定时任务 {@code order-pay-query} 对接近超时的 {@code PENDING_PAY} 订单调用。
+     * 微信侧已 SUCCESS 时复用 {@link #handleNotifyLocked} 的出票逻辑（同样加锁 + 幂等）。
+     *
+     * @return 本地支付状态视图
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PayStatusView queryAndSync(Order order) {
+        if (order == null) {
+            return null;
+        }
+        boolean alreadyPaid = Order.STATUS_PAID.equals(order.getStatus())
+                || Order.STATUS_COMPLETED.equals(order.getStatus());
+        if (!alreadyPaid) {
+            WxPayProvider.WxOrder wxOrder = wxPayProvider.queryOrder(order.getOrderNo());
+            if (wxOrder != null && PayNotifyPayload.TRADE_STATE_SUCCESS.equals(wxOrder.tradeState())) {
+                PayNotifyPayload payload = new PayNotifyPayload(order.getOrderNo(),
+                        wxOrder.transactionId(), wxOrder.tradeState(), order.getPayAmount(), null);
+                RLock lock = redissonClient.getLock(PAY_NOTIFY_LOCK_PREFIX
+                        + String.valueOf(wxOrder.transactionId()));
+                if (tryLock(lock)) {
+                    try {
+                        handleNotifyLocked(payload, null);
+                    } finally {
+                        lock.unlock();
+                    }
+                }
+            }
+        }
+        Order latest = orderQueryService.findById(order.getId());
+        return statusOf(latest == null ? order : latest);
+    }
+
+    /** 支付状态视图（不调微信，仅读本地）。 */
+    public PayStatusView statusOf(Order order) {
+        if (order == null) {
+            return null;
+        }
+        PaymentRecord record = findByOutTradeNo(order.getOrderNo());
+        boolean paid = Order.STATUS_PAID.equals(order.getStatus())
+                || Order.STATUS_COMPLETED.equals(order.getStatus());
+        return new PayStatusView(order.getId(), order.getOrderNo(), order.getStatus(),
+                OrderQueryService.statusText(order.getStatus()),
+                record == null ? null : record.getStatus(), paid,
+                order.getPaidAmount() == null ? 0L : order.getPaidAmount(),
+                order.getPayTime(), order.getTicketCount() == null ? 0 : order.getTicketCount(),
+                order.getExpireTime(), order.getCloseReason(), LocalDateTime.now());
+    }
+
+    // ==================== 供 TicketQueryService 等复用的只读能力 ====================
+
+    /** 支付流水（按商户订单号）。 */
+    public PaymentRecord findByOutTradeNo(String outTradeNo) {
+        if (outTradeNo == null || outTradeNo.isBlank()) {
+            return null;
+        }
+        return paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getOutTradeNo, outTradeNo).last("LIMIT 1"));
+    }
+
+    /** 支付流水（按微信交易号）。 */
+    public PaymentRecord findByTransactionId(String transactionId) {
+        if (transactionId == null || transactionId.isBlank()) {
+            return null;
+        }
+        return paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getTransactionId, transactionId).last("LIMIT 1"));
+    }
+
+    // ==================== 内部工具 ====================
+
+    private List<OrderItem> orderItemsOf(Long orderId) {
+        return orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
+                .eq(OrderItem::getOrderId, orderId).orderByAsc(OrderItem::getId));
+    }
+
+    private void writePaymentRecord(Order order, PayNotifyPayload payload, String body, String status) {
+        PaymentRecord record = findByTransactionId(payload.transactionId());
+        if (record == null) {
+            record = new PaymentRecord();
+            record.setOrderId(order.getId());
+            record.setOrderNo(order.getOrderNo());
+            record.setUserId(order.getUserId());
+            record.setOutTradeNo(order.getOrderNo());
+            record.setTransactionId(payload.transactionId());
+            record.setAmount(payload.totalAmount() == null
+                    ? (order.getPayAmount() == null ? 0L : order.getPayAmount()) : payload.totalAmount());
+            record.setPayType(PayType.WXPAY);
+            record.setCreatedBy(order.getUserId());
+            record.setUpdatedBy(order.getUserId());
+        }
+        record.setStatus(status);
+        record.setTradeState(payload.tradeState());
+        if (payload.payerOpenid() != null) {
+            record.setOpenid(payload.payerOpenid());
+        }
+        if (body != null) {
+            record.setCallbackContent(body);
+        }
+        record.setCallbackTime(LocalDateTime.now());
+        try {
+            if (record.getId() == null) {
+                paymentRecordMapper.insert(record);
+            } else {
+                paymentRecordMapper.updateById(record);
+            }
+        } catch (DuplicateKeyException ex) {
+            // uk_payment_transaction_id 撞号 = 并发重复回调已插入：按幂等吞掉
+            log.info("支付流水并发插入，按幂等忽略：transactionId={}", payload.transactionId());
+        }
+    }
+
+    private boolean tryLock(RLock lock) {
+        try {
+            return lock.tryLock(LOCK_WAIT_SECONDS, LOCK_LEASE_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** 票券码：{@code TK} + 时间戳 + 6 位随机（与 {@code TicketService#genTicketNo} 同格式）。 */
+    private String generateTicketNo() {
+        return TICKET_NO_PREFIX + System.currentTimeMillis()
+                + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+    }
+
+    /**
+     * 读预支付参数缓存。
+     *
+     * <p>缓存属 api-c 的 {@code c:pay:prepay:{orderId}}（Part G 约定），
+     * <b>领域层不直接读写 C 端命名空间</b>（两端各写一份序列化格式必然漂移），
+     * 故本方法委托 {@link PayNotifyProperties} 之外的缓存组件在 T03 注入后生效；
+     * 当前返回 {@code null} 表示「无缓存」，即每次都调统一下单 ——
+     * 功能正确（多一次微信调用），仅浪费一次配额。
+     *
+     * <p>T03 落地时把 {@code IdempotencySupport} 风格的缓存组件注入本类即可启用。
+     */
+    private PrepayView readPrepayCache(Order order) {
+        return prepayCache == null ? null : prepayCache.get(order);
+    }
+
+    /** 写预支付参数缓存（未配置缓存组件时为空实现）。 */
+    private void writePrepayCache(Order order, PrepayView view) {
+        if (prepayCache != null) {
+            prepayCache.put(order, view);
+        }
+    }
+
+    /** 预支付参数缓存（可选组件；由 T03 注入）。 */
+    private PrepayCache prepayCache;
+
+    /**
+     * 预支付参数缓存抽象。
+     *
+     * <p>抽成接口而非直接用 Redis，是为了让「缓存放哪」由 Web 层决定
+     * （api-c 用 {@code c:pay:prepay:{orderId}}），领域层只表达「需要缓存」这一意图。
+     */
+    public interface PrepayCache {
+
+        /** 读缓存；无则 {@code null}。 */
+        PrepayView get(Order order);
+
+        /** 写缓存，TTL 至订单 {@code expire_time}。 */
+        void put(Order order, PrepayView view);
+    }
+
+    /** 注入预支付缓存（可选；不注入时每次统一下单）。 */
+    public void setPrepayCache(PrepayCache prepayCache) {
+        this.prepayCache = prepayCache;
+    }
+
+    /** 支付方式常量。 */
+    public static final class PayType {
+        /** 微信支付 */
+        public static final String WXPAY = "WXPAY";
+
+        private PayType() {
+        }
+    }
+}

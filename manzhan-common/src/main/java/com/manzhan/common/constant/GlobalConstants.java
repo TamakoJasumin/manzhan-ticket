@@ -28,6 +28,20 @@ public final class GlobalConstants {
     /** 令牌前缀 */
     public static final String TOKEN_PREFIX = "Bearer ";
 
+    // ==================== C 端请求头（契约 API-CONTRACT-MINIAPP §2） ====================
+
+    /** 请求链路 ID（客户端生成、服务端透传回响应头，便于两端对账同一请求） */
+    public static final String REQUEST_ID_HEADER = "X-Request-Id";
+
+    /** 幂等键请求头（下单 24h / 留言 1h / 报名 10min，见 ARCHITECTURE-C-EXPANSION Part G） */
+    public static final String IDEMPOTENCY_KEY_HEADER = "X-Idempotency-Key";
+
+    /** 客户端版本号（灰度与问题定位用） */
+    public static final String CLIENT_VERSION_HEADER = "X-Client-Version";
+
+    /** 渠道号（运营统计用） */
+    public static final String CHANNEL_HEADER = "X-Channel";
+
     private GlobalConstants() {
     }
 }

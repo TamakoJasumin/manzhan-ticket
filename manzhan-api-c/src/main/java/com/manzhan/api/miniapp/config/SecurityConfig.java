@@ -1,0 +1,176 @@
+package com.manzhan.api.miniapp.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manzhan.api.miniapp.security.CJwtAuthFilter;
+import com.manzhan.api.miniapp.security.CJwtTokenProvider;
+import com.manzhan.api.miniapp.security.CSessionStore;
+import com.manzhan.common.constant.GlobalConstants;
+import com.manzhan.common.core.R;
+import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.common.util.TraceIdUtils;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * C 端 Spring Security 配置（双体系中的「C 端那一套」）。
+ *
+ * <p>与管理端的隔离方式（ARCHITECTURE.md §4 四重保障）：本配置只存在于
+ * {@code manzhan-api-c} 模块，管理端有自己的过滤链；主体表不同（{@code user} vs
+ * {@code admin_user}）、密钥不同（{@code jwt.c.secret} ≠ {@code jwt.admin.secret}）、
+ * Redis 前缀不同（{@code c:} vs {@code admin:}）—— 两端令牌互不通用。
+ *
+ * <p>放行清单（契约 §4「需登录」列）：登录 / 刷新 / 支付回调 / 探活 / 接口文档，
+ * 其余一律要求认证。
+ */
+@Configuration
+@EnableWebSecurity
+@EnableConfigurationProperties(CJwtProperties.class)
+public class SecurityConfig {
+
+    /**
+     * 无需认证的 C 端接口（契约「鉴权」列标注「免登录（白名单）」的全部接口）。
+     *
+     * <p><b>⚠️ 必须带 HTTP 方法，不能只写路径</b>（2026-10-06 修正）：
+     * {@code requestMatchers("/api/events/{id}/messages")} 只按<b>路径</b>匹配，
+     * <b>不看 HTTP 方法</b> —— 而 {@code API-C-031 留言列表(GET，免登录)} 与
+     * {@code API-C-032 发布留言(POST，需登录)} <b>共用同一路径</b>。
+     * 只写路径会让 <b>POST 也被放行</b>，等于<b>把「发留言」变成免登录</b>
+     * —— 任何人都能匿名刷留言、绕过封禁与频控。
+     * 故本白名单拆成 {@link #PUBLIC_GET_PATHS}（浏览）与 {@link #PUBLIC_POST_PATHS}
+     * （认证 / 回调）两组，并在 {@code authorizeHttpRequests} 里<b>逐组带 {@code HttpMethod}</b> 声明，
+     * 让「浏览公开 / 发布需登录」在同一路径上被框架层正确区分，
+     * <b>而不是依赖每个 Controller 都记得调 {@code CSecurityUtils.currentUserId()}</b>。
+     *
+     * <p>放行清单与契约「鉴权」列<b>逐条对应</b>（共 9 条）：
+     * <ul>
+     *   <li>{@code POST /api/auth/wx-login}（001）、{@code POST /api/auth/refresh}（002）；</li>
+     *   <li>{@code POST /api/pay/notify}（019）—— 微信服务器回调，
+     *       不携带也不应携带 C 端 JWT，真实性由平台证书验签保证；</li>
+     *   <li>{@code GET /api/events}（005）、{@code GET /api/events/{id}}（006）、
+     *       {@code GET /api/events/{id}/sessions}（007）、
+     *       {@code GET /api/events/{id}/ticket-types}（008）；</li>
+     *   <li>{@code GET /api/events/{id}/signup-items}（023）；</li>
+     *   <li>{@code GET /api/events/{id}/messages}（031）——
+     *       <b>只有 GET</b>；同路径的 POST（032）仍需登录。</li>
+     * </ul>
+     *
+     * <p>其余 34 个接口全部 {@code authenticated()}。
+     */
+    /**
+     * 免登录白名单：<b>浏览类（GET）</b>。
+     *
+     * <p>对应契约 API-C-005/006/007/008（活动列表 / 详情 / 场次 / 票种）、
+     * API-C-023（报名项目）、API-C-031（留言列表）。
+     *
+     * <p><b>★ 刻意逐条带 {@link HttpMethod} 声明</b>：{@code requestMatchers(String...)}
+     * <b>只按路径匹配、不看 HTTP 方法</b>，而 API-C-031（GET，免登录）与
+     * API-C-032（POST，需登录）<b>共用 {@code /api/events/{id}/messages} 同一路径</b>。
+     * 只写路径会让 POST 也被放行 —— 等于把「发留言」变成免登录，
+     * 任何人可匿名刷留言、绕过敏感词拦截与频控。
+     */
+    private static final String[] PUBLIC_GET_PATHS = {
+            "/api/events",
+            "/api/events/{id}",
+            "/api/events/{id}/sessions",
+            "/api/events/{id}/ticket-types",
+            "/api/events/{id}/signup-items",
+            // API-C-031 留言列表（免登录）。★ 仅 GET；同路径的 POST（032）仍需登录
+            "/api/events/{id}/messages"
+    };
+
+    /**
+     * 免登录白名单：<b>认证与回调类（POST）</b>。
+     *
+     * <p>对应契约 API-C-001（微信登录）、API-C-002（刷新令牌）、
+     * API-C-019（微信支付回调，「免 JWT」，真实性由 APIv3 平台证书验签保证）。
+     */
+    private static final String[] PUBLIC_POST_PATHS = {
+            "/api/auth/wx-login",
+            "/api/auth/refresh",
+            "/api/pay/notify"
+    };
+
+    /** 探活与接口文档（文档路径在 prod profile 下由配置关闭，此处放行不影响安全性） */
+    private static final String[] INFRA_WHITELIST = {
+            "/actuator/health",
+            "/actuator/health/**",
+            "/actuator/info",
+            "/doc.html",
+            "/webjars/**",
+            "/v3/api-docs",
+            "/v3/api-docs/**",
+            "/swagger-ui/**",
+            "/swagger-ui.html",
+            "/swagger-resources/**",
+            "/favicon.ico",
+            "/error"
+    };
+
+    @Bean
+    public SecurityFilterChain cSecurityFilterChain(HttpSecurity http,
+                                                    CJwtTokenProvider tokenProvider,
+                                                    CSessionStore sessionStore,
+                                                    ObjectMapper objectMapper) throws Exception {
+        http
+                .csrf(AbstractHttpConfigurer::disable)
+                // 跨域交给 MVC 的 WebConfig（仅 local/dev 生效），此处启用 Security 的 CORS 协作，
+                // 否则预检 OPTIONS 请求会先被认证拦下
+                .cors(Customizer.withDefaults())
+                .formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                // 无状态：会话状态存在 Redis（CSessionStore），不靠 HttpSession
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        // ★ 免登录放行：必须带 HttpMethod，理由见 PUBLIC_GET_PATHS 注释
+                        .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS).permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_POST_PATHS).permitAll()
+                        .requestMatchers(INFRA_WHITELIST).permitAll()
+                        .anyRequest().authenticated())
+                .exceptionHandling(handling -> handling
+                        // 未认证 → 401 + 40001（契约 §3.2：JWT 缺失/过期/签名错误/会话已失效）
+                        .authenticationEntryPoint((request, response, ex) ->
+                                writeError(response, objectMapper,
+                                        CommonErrorCode.UNAUTHORIZED.code(),
+                                        CommonErrorCode.UNAUTHORIZED.message(),
+                                        HttpServletResponse.SC_UNAUTHORIZED))
+                        // 已认证但越权（资源归属校验失败）→ 403 + 40003（契约 §3.2）
+                        .accessDeniedHandler((request, response, ex) ->
+                                writeError(response, objectMapper,
+                                        CommonErrorCode.ACCESS_DENIED.code(),
+                                        CommonErrorCode.ACCESS_DENIED.message(),
+                                        HttpServletResponse.SC_FORBIDDEN)))
+                .addFilterBefore(new CJwtAuthFilter(tokenProvider, sessionStore, objectMapper),
+                        UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    /** 写出统一响应体（含 traceId 与响应头），保证 401/403 与业务响应的结构一致。 */
+    private void writeError(HttpServletResponse response, ObjectMapper objectMapper,
+                            int code, String message, int httpStatus) throws IOException {
+        String traceId = TraceIdUtils.getFromMdc();
+        R<Void> body = R.fail(code, message);
+        body.setTraceId(traceId);
+
+        response.setStatus(httpStatus);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setHeader(GlobalConstants.TRACE_ID_HEADER, traceId);
+        objectMapper.writeValue(response.getOutputStream(), body);
+    }
+}

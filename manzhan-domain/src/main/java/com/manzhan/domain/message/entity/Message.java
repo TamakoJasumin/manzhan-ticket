@@ -24,6 +24,16 @@ public class Message extends BaseEntity {
     private Long userId;
     private String content;
 
+    /**
+     * 图片 URL 数组（{@code images} JSON 列）。
+     *
+     * <p>Java 侧以 {@link String} 承载 JSON 文本，与 {@code signup_record.form_data}、
+     * {@code pass_apply.form_data} 同口径 —— 统一用 String 而非 {@code List<String>}，
+     * 避免为了三个 JSON 列各引一次 Jackson 序列化配置；
+     * 出网时由 Controller 层的 DTO 转成 {@code array<string>}。
+     */
+    private String images;
+
     /** 是否命中拦截词 */
     private Boolean hitSensitive;
 

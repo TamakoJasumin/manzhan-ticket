@@ -1,0 +1,76 @@
+package com.manzhan.domain.ticket.error;
+
+import com.manzhan.common.core.ErrorCode;
+
+/**
+ * C 端转让与通行证错误码（号段 {@code 40811~40815}、{@code 40901~40907}）。
+ *
+ * <p>与 docs/API-CONTRACT-MINIAPP.md §3.8 / §3.9 逐条对齐。
+ * {@code 40812} 在契约中承载三种触发条件（未实名 / 自领 / 已过期），对应三个枚举项。
+ */
+public enum CTicketErrorCode implements ErrorCode {
+
+    // ==================== 转让（408xx） ====================
+
+    /** 已核销/已失效/退款中的票券不支持转让（BR-MSG-010） */
+    TRANSFER_PRECONDITION_FAILED(40811, "已核销/已失效/退款中的票券不支持转让"),
+
+    /** 领取人未实名（BR-MSG-011） */
+    CLAIM_NEED_REALNAME(40812, "请先完成实名认证后再领取"),
+
+    /** 不能领取自己发起的转让（BR-MSG-011） */
+    CLAIM_SELF_FORBIDDEN(40812, "不能领取自己发起的转让"),
+
+    /** 转让单已过期 / 已取消（BR-MSG-011） */
+    CLAIM_EXPIRED(40812, "该转让已过期"),
+
+    /** 并发领取失败：已被他人领取（BR-MSG-012） */
+    CLAIM_TAKEN(40813, "该票券已被他人领取"),
+
+    /** 超过 transfer.max_times（BR-MSG-010） */
+    TRANSFER_LIMIT_EXCEEDED(40814, "该票券已转让过，不可再次转让"),
+
+    /** 通行证不支持转让（产品决策 #4：本期全部禁止） */
+    PASS_TRANSFER_NOT_SUPPORTED(40815, "该类型通行证不支持转让"),
+
+    // ==================== 通行证（409xx） ====================
+
+    /** pass.type 不在七值枚举内（BR-PASS-001） */
+    PASS_TYPE_INVALID(40901, "通行证类型不合法"),
+
+    /** 同活动同类型存在有效通行证 / 非终态申请（BR-PASS-002） */
+    PASS_DUPLICATE_APPLY(40902, "您已持有该活动的通行证，请勿重复申请"),
+
+    /** COSER_FREE 材料缺失（BR-PASS-003） */
+    PASS_COSER_MATERIAL_MISSING(40903, "请完整填写 coser 信息并上传 cos 作品"),
+
+    /** OFFICIAL_PHOTOGRAPHER 材料缺失（BR-PASS-004） */
+    PASS_PHOTOGRAPHER_MATERIAL_MISSING(40904, "请上传摄影作品集以证明摄影资质"),
+
+    /** 自助申请 STAFF 被拒（BR-PASS-005） */
+    PASS_STAFF_BY_ORGANIZER_ONLY(40905, "工作人员通行证需由主办方发放"),
+
+    /** 越权访问通行证（BR-VAL-003） */
+    PASS_NOT_FOUND(40906, "通行证不存在或无权访问"),
+
+    /** 活动未开放对应类型申请 */
+    PASS_APPLY_CLOSED(40907, "该活动暂不开放通行证申请");
+
+    private final int code;
+    private final String message;
+
+    CTicketErrorCode(int code, String message) {
+        this.code = code;
+        this.message = message;
+    }
+
+    @Override
+    public int code() {
+        return code;
+    }
+
+    @Override
+    public String message() {
+        return message;
+    }
+}

@@ -57,3 +57,17 @@ jwt:
 logging:
   level:
     com.manzhan: debug
+  # ===== 敏感数据加解密（manzhan.crypto.*）=====
+  # 【为什么本地也必须显式写出来】新增实名（API-C-029）会走 AES-256-GCM 加密，
+  # 密钥缺失或长度不对时接口返回 40002「敏感数据加密密钥长度必须为 32 字节」。
+  # 该报错指向的是加密实现，容易让人误判为「用户输入有问题」，故在此显式给出。
+  crypto:
+    # AES-256-GCM 主密钥，**Base64 编码且解码后必须恰好 32 字节**。
+    # 下面这个值解码后是 manzhan-t03-local-32byte-aeskey!（已实测 32 字节）。
+    # 生产用环境变量 MANZHAN_CRYPTO_AES_KEY 注入，不要沿用本地值。
+    aes-key: bWFuemhhbi10MDMtbG9jYWwtMzJieXRlLWFlc2tleSE=
+    # 证件号 / 手机号检索用 HMAC-SHA256 密钥（与 aes-key 必须不同：
+    # 共用会让「拿到哈希即可离线枚举明文」成为可能）
+    hmac-key: manzhan-local-crypto-hmac-key-change-me-please
+    # 二维码签名密钥（核销端校验用；独立于 JWT 密钥）
+    qr-sign-secret: manzhan-local-qr-sign-secret-change-me-please

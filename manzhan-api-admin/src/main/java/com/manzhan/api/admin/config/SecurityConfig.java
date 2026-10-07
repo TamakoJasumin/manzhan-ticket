@@ -84,6 +84,29 @@ public class SecurityConfig {
             "/error"
     };
 
+    /**
+     * 本地存储的<b>签名 URL</b>下载（2026-06 新增，对应 {@code LocalFileController}）。
+     *
+     * <p><b>为什么免鉴权是安全的</b>：凭证就是 URL 本身 ——
+     * {@code LocalFileStorage#verifySignature} 校验 HMAC-SHA256 签名与过期时间戳，
+     * 校验用常量时间比较。签名由服务端用 {@code manzhan.storage.sign-key} 生成，
+     * 该密钥不出服务器；且 TTL ≤ 30 分钟（契约 API-SIG-09「有效期 ≤ 30 分钟」）。
+     *
+     * <p><b>为什么必须免鉴权</b>：契约把 {@code downloadUrl} 直接下发给前端，
+     * 前端要能放进 {@code <img src>} 或 {@code window.open} 预览 ——
+     * 这些请求<b>不携带 Authorization 头</b>。若同时要求登录态，
+     * 签名 URL 的「可脱机使用」价值就完全丧失（等价于又变回站内路径）。
+     *
+     * <p><b>为什么放行整段 {@code /**} 而不按扩展名收窄</b>：
+     * 报名材料含 pdf / jpg 多种类型（且未来可能有其它类型），
+     * 按扩展名枚举白名单必然漏项 —— 漏项的后果是「接口返回成功但预览 401」，
+     * 正是本次修复的那类隐蔽故障。范围由「必须持有有效签名」严格约束，
+     * 不依赖路径形状，故整段放行是安全且不易漏的。
+     */
+    private static final String[] SIGNED_FILE_WHITELIST = {
+            "/api/admin/common/file/**"
+    };
+
     @Bean
     public SecurityFilterChain adminSecurityFilterChain(HttpSecurity http,
                                                         JwtTokenProvider tokenProvider,
@@ -103,6 +126,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(WHITELIST).permitAll()
                         .requestMatchers(PUBLIC_IMAGE_WHITELIST).permitAll()
+                        .requestMatchers(SIGNED_FILE_WHITELIST).permitAll()
                         .requestMatchers(INFRA_WHITELIST).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling

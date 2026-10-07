@@ -45,10 +45,39 @@ public final class RedisPrefix {
     /** 登录失败计数：admin:login:fail:{account} */
     public static final String ADMIN_LOGIN_FAIL = ADMIN + "login:fail:";
 
+    // ==================== C 端常用 key（仅 manzhan-api-c 读写） ====================
+
+    /** C 端会话：c:session:{userId} = 当前 access 会话 jti（新登录顶掉旧会话，滑动 TTL） */
+    public static final String C_SESSION = C + "session:";
+
+    /** C 端刷新令牌：c:refresh:{jti} = userId（一次性轮换，消费即删） */
+    public static final String C_REFRESH = C + "refresh:";
+
+    /** C 端幂等键：c:idem:{scene}:{userId}:{key}（scene ∈ order / msg / signup …） */
+    public static final String C_IDEM = C + "idem:";
+
+    /** C 端限流：c:limit:{scene}:{dim}（固定窗口计数） */
+    public static final String C_LIMIT = C + "limit:";
+
+    /** C 端缓存根前缀 */
+    public static final String C_CACHE = C + "cache:";
+
+    /** C 端订单状态统计缓存：c:cache:order:summary:{userId} */
+    public static final String C_CACHE_ORDER_SUMMARY = C_CACHE + "order:summary:";
+
+    /** C 端票券状态统计缓存：c:cache:ticket:summary:{userId} */
+    public static final String C_CACHE_TICKET_SUMMARY = C_CACHE + "ticket:summary:";
+
+    /** C 端预支付单缓存：c:pay:prepay:{orderId}（prepay_id 短期复用） */
+    public static final String C_PAY_PREPAY = C + "pay:prepay:";
+
     // ==================== 业务共用 key ====================
 
     /** 票种库存：biz:stock:ticket_type:{id} */
     public static final String BIZ_STOCK_TICKET_TYPE = BIZ + "stock:ticket_type:";
+
+    /** 存储签名令牌：biz:storage:sign:{key}（本地存储的短期「签名 URL」令牌） */
+    public static final String BIZ_STORAGE_SIGN = BIZ + "storage:sign:";
 
     private RedisPrefix() {
     }

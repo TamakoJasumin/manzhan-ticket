@@ -22,6 +22,13 @@ public class User extends BaseEntity {
 
     private String openid;
 
+    /**
+     * 微信开放平台 unionid（绑定开放平台账号后才有）。
+     *
+     * <p>可为 null：未绑定开放平台、或用户尚未授权过。索引 {@code idx_user_unionid}。
+     */
+    private String unionid;
+
     /** 用户展示 ID（对外） */
     private String userNo;
 
@@ -56,9 +63,28 @@ public class User extends BaseEntity {
     /** 封禁到期时间，NULL = 永久 */
     private LocalDateTime banUntil;
 
+    /**
+     * 是否已完成实名：0 否 / 1 是。
+     *
+     * <p><b>冗余字段</b>（schema.sql 明示「冗余，加速购票前置校验」）：
+     * 由 {@code RealnameUserService} 在实名增删时同步维护。
+     * 冗余的价值是把「是否可购票」的判定从「查实名表」降为「读用户行」——
+     * 每次下单都要判，不值得多一次查询。
+     *
+     * <p><b>不一致时的处置</b>：{@code UserAccountService#requireRealnameVerified}
+     * 会以实名表的实际条数兜底并顺手修正本字段，故冗余位失真不会造成越权下单。
+     */
+    private Boolean realnameVerified;
+
+    /** 注册来源：MINIAPP 微信小程序 */
+    private String registerSource;
+
     // ==================== 常量 ====================
 
     public static final String STATUS_NORMAL = "NORMAL";
     public static final String STATUS_BANNED = "BANNED";
     public static final String STATUS_CANCELLED = "CANCELLED";
+
+    /** 注册来源：微信小程序 */
+    public static final String REGISTER_SOURCE_MINIAPP = "MINIAPP";
 }

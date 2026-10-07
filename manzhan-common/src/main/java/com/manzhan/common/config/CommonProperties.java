@@ -20,6 +20,9 @@ public class CommonProperties {
 
     private Biz biz = new Biz();
 
+    /** C 端业务参数（docs/BUSINESS-RULES.md §10.1 冻结值作默认，均可被 yml 覆盖） */
+    private C c = new C();
+
     /** 定时任务开关（见 ARCHITECTURE.md §8：本地调试时可按需关闭） */
     @Getter
     @Setter
@@ -114,6 +117,122 @@ public class CommonProperties {
              * <p>消费时点：检查点 3 / 4（通行证核验）。
              */
             private boolean exemptTicket = true;
+        }
+    }
+
+    /**
+     * C 端业务参数默认值（前缀 {@code manzhan.c.*}）。
+     *
+     * <p>取值依据 {@code docs/BUSINESS-RULES.md} §10.1 的冻结参数；
+     * 逐票种取值的参数（如 {@code ticket_type.limit_per_idcard}）是表字段，不放这里。
+     */
+    @Getter
+    @Setter
+    public static class C {
+
+        private Order order = new Order();
+
+        private Realname realname = new Realname();
+
+        private Refund refund = new Refund();
+
+        private Transfer transfer = new Transfer();
+
+        private Message message = new Message();
+
+        private Upload upload = new Upload();
+
+        private Signup signup = new Signup();
+
+        /** 报名参数（§10.1 第 19/20 项） */
+        @Getter
+        @Setter
+        public static class Signup {
+
+            /**
+             * 报名「退回」后允许重新提交的次数上限（§10.1 第 19 项，冻结值 3）。
+             *
+             * <p>消费时点：{@code SignupSubmitService#submit} 的重提判定、
+             * {@code PassService#maxResubmit}（通行证申请与报名共用同一上限口径）。
+             */
+            private int maxResubmit = 3;
+
+            /**
+             * 名额满后是否允许超额报名（§10.1 第 20 项，冻结值 false = 不允许）。
+             *
+             * <p>为 {@code false} 时名额满直接拒绝（40707），不做候补登记 ——
+             * 候补队列本期不做，避免出现「报名成功但无名额」的用户预期落差。
+             */
+            private boolean allowOverQuota = false;
+        }
+
+        /** 订单参数（§10.1 第 1/2 项） */
+        @Getter
+        @Setter
+        public static class Order {
+
+            /** 支付超时（分钟），默认 15；到期关单并释放库存 */
+            private int payTimeoutMinutes = 15;
+
+            /** 单笔订单总票数上限，默认 6 */
+            private int maxItems = 6;
+        }
+
+        /** 实名参数（§10.1 第 27 项） */
+        @Getter
+        @Setter
+        public static class Realname {
+
+            /** 单用户可绑定实名数量上限，默认 5 */
+            private int maxCount = 5;
+        }
+
+        /** 退款参数（§10.1 第 9 项） */
+        @Getter
+        @Setter
+        public static class Refund {
+
+            /** 活动/场次开始前可申请退票的截止时长（小时），默认 24 */
+            private int deadlineHours = 24;
+        }
+
+        /** 转让参数（§10.1 第 21/22 项） */
+        @Getter
+        @Setter
+        public static class Transfer {
+
+            /** 转让有效期（小时），未领取自动失效，默认 24 */
+            private int expireHours = 24;
+
+            /** 同一凭证最多转让次数，默认 1（一票一转让） */
+            private int maxTimes = 1;
+        }
+
+        /** 留言参数（§10.1 第 25/26 项） */
+        @Getter
+        @Setter
+        public static class Message {
+
+            /** 留言频率限制窗口（秒），默认 300（5 分钟） */
+            private int rateWindowSeconds = 300;
+
+            /** 窗口内同一用户同一活动最大留言条数，默认 3 */
+            private int rateLimitCount = 3;
+
+            /** 被举报后是否自动隐藏，默认 false */
+            private boolean hideOnReport = false;
+        }
+
+        /** 上传参数（§10.1 第 34 项） */
+        @Getter
+        @Setter
+        public static class Upload {
+
+            /** 单文件大小上限（MB），默认 10 */
+            private int maxSizeMb = 10;
+
+            /** 单次上传文件数上限，默认 5 */
+            private int maxCount = 5;
         }
     }
 }

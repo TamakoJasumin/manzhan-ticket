@@ -1,6 +1,8 @@
 package com.manzhan.api.admin.controller;
 
 import com.manzhan.api.admin.aspect.OperationLog;
+import com.manzhan.api.admin.dto.message.MessageReplyRequest;
+import com.manzhan.api.admin.dto.message.MessageTopRequest;
 import com.manzhan.api.admin.dto.message.ReportHandleRequest;
 import com.manzhan.api.admin.dto.message.SensitiveWordImportRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
@@ -13,6 +15,7 @@ import com.manzhan.domain.message.entity.MessageReport;
 import com.manzhan.domain.message.entity.SensitiveWord;
 import com.manzhan.domain.message.model.MessageReportGroup;
 import com.manzhan.domain.message.model.SensitiveWordImportResult;
+import com.manzhan.domain.message.service.MessageReplyService;
 import com.manzhan.domain.message.service.MessageReportService;
 import com.manzhan.domain.message.service.MessageService;
 import com.manzhan.domain.message.service.SensitiveWordService;
@@ -41,9 +44,9 @@ import java.util.Map;
  * <p>留言板纯社区展示、禁交易内容；命中拦截词的进入人工审核（intercept_type=PENDING）。
  * 回复 / 置顶（MSG-09/10，P2）待后续批次。
  *
- * <p><b>端点共 8 个</b>：MSG-01 列表、MSG-02 单条审核、MSG-03 批量审核、
+ * <p><b>端点共 10 个</b>：MSG-01 列表、MSG-02 单条审核、MSG-03 批量审核、
  * MSG-04 敏感词列表、MSG-05 敏感词新增/批量导入、MSG-06 敏感词启停、
- * MSG-07 举报列表、MSG-08 举报处置。
+ * MSG-07 举报列表、MSG-08 举报处置、MSG-09 官方回复、MSG-10 置顶/取消置顶。
  * （敏感词与举报两组的端点原分别位于 {@code SensitiveWordController} 与
  * {@code MessageReportController}，为收口合并而移入本类，路径与逻辑未变。）
  *
@@ -58,13 +61,16 @@ public class MessageController {
     private final MessageService messageService;
     private final SensitiveWordService sensitiveWordService;
     private final MessageReportService messageReportService;
+    private final MessageReplyService messageReplyService;
 
     public MessageController(MessageService messageService,
                              SensitiveWordService sensitiveWordService,
-                             MessageReportService messageReportService) {
+                             MessageReportService messageReportService,
+                             MessageReplyService messageReplyService) {
         this.messageService = messageService;
         this.sensitiveWordService = sensitiveWordService;
         this.messageReportService = messageReportService;
+        this.messageReplyService = messageReplyService;
     }
 
     /** 审核请求体（MSG-02/03）。 */
@@ -191,5 +197,60 @@ public class MessageController {
                 "id", report.getId(),
                 "status", report.getStatus(),
                 "action", request.action()));
+    }
+
+    // ==================== MSG-09 / MSG-10 官方回复与置顶 ====================
+
+    /**
+     * MSG-09：官方回复留言。
+     *
+     * <p><b>★ id 语义</b>：路径中的 {@code {id}} 是 <b>{@code message.id}（留言主键）</b>，
+     * <b>不是</b> {@code message_report.id}。与之对照：
+     * <ul>
+     *   <li>MSG-07 举报列表按留言分组，行内 {@code latestReportId} 才是举报 id；</li>
+     *   <li>MSG-08 {@code /reports/{id}/handle} 的 id 是<b>举报 id</b>。</li>
+     * </ul>
+     * 前端若把 MSG-07 行的 {@code latestReportId} 直接传进来，会作用到一条不存在的留言。
+     *
+     * <p><b>覆盖语义</b>：再次回复覆盖旧的 {@code reply_content} 并刷新回复人与时间。
+     */
+    @PostMapping("/{id}/reply")
+    @PreAuthorize("@admAuth.has('adm:message:reply')")
+    @OperationLog(module = "留言管理", action = "官方回复留言", targetType = "message")
+    @Operation(summary = "官方回复",
+            description = "覆盖式回复；C 端展示官方标识与回复内容；id 为留言 ID（非举报 ID）")
+    public R<Map<String, Object>> reply(@PathVariable Long id,
+                                        @Valid @RequestBody MessageReplyRequest request) {
+        AdminPrincipal principal = SecurityUtils.currentPrincipal();
+        Message message = messageReplyService.reply(principal.adminId(), id, request.content());
+        return R.ok(Map.of(
+                "id", message.getId(),
+                "replyContent", message.getReplyContent(),
+                "replyAdminId", message.getReplyAdminId(),
+                "replyTime", message.getReplyTime()));
+    }
+
+    /**
+     * MSG-10：置顶 / 取消置顶（<b>同一活动内最多一条置顶</b>，ADM-I05）。
+     *
+     * <p><b>★ id 语义</b>：同 MSG-09，是 <b>{@code message.id}</b>。
+     *
+     * <p><b>并发</b>：靠 {@code uk_message_top(is_top_flag)} 唯一索引兜底 ——
+     * 两个运营同时置顶不同留言时，其中一个收到 40816「同一活动内已存在置顶留言」，
+     * 而非 500。幂等：已是目标状态直接返回当前留言。
+     */
+    @PostMapping("/{id}/top")
+    @PreAuthorize("@admAuth.has('adm:message:audit')")
+    @OperationLog(module = "留言管理", action = "留言置顶/取消置顶", targetType = "message")
+    @Operation(summary = "置顶/取消置顶",
+            description = "top=true 置顶 / false 取消置顶；同一活动内唯一；id 为留言 ID（非举报 ID）")
+    public R<Map<String, Object>> top(@PathVariable Long id,
+                                      @Valid @RequestBody MessageTopRequest request) {
+        AdminPrincipal principal = SecurityUtils.currentPrincipal();
+        Message message = messageReplyService.top(principal.adminId(), id, request.top());
+        return R.ok(Map.of(
+                "id", message.getId(),
+                "eventId", message.getEventId(),
+                "isTop", Boolean.TRUE.equals(message.getIsTop())));
     }
 }

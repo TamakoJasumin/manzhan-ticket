@@ -8,6 +8,7 @@ import com.manzhan.api.admin.dto.signup.SignupCheckinRequest;
 import com.manzhan.api.admin.dto.signup.SignupExportRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
+import com.manzhan.api.admin.util.RequestUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
@@ -19,15 +20,21 @@ import com.manzhan.domain.signup.entity.SignupCheckin;
 import com.manzhan.domain.signup.entity.SignupItem;
 import com.manzhan.domain.signup.entity.SignupMaterial;
 import com.manzhan.domain.signup.entity.SignupRecord;
+import com.manzhan.domain.signup.model.MaterialDownloadView;
 import com.manzhan.domain.signup.model.SignupBatchAuditResult;
+import com.manzhan.domain.signup.model.SignupMaterialView;
+import com.manzhan.domain.signup.service.SignupMaterialService;
 import com.manzhan.domain.signup.service.SignupService;
 import com.manzhan.domain.user.entity.User;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -59,7 +66,9 @@ import java.util.stream.Collectors;
  * 底层三个服务类也已合并为单个 {@link SignupService}，故本类只注入它与
  * {@link ExportTaskService}。
  *
- * <p>材料下载（SIG-09）待 MinIO 签名 URL。
+ * <p><b>材料访问（SIG-08 / SIG-09）</b>由 {@link SignupMaterialService} 承接：
+ * 前者给签名 URL 供预览，后者给下载地址并<b>必留痕</b>（ADM-H04）。
+ * 与 SIG-06 的裸 {@code file_url} 分工明确，详见两个端点的注释。
  */
 @RestController
 @RequestMapping("/api/admin/signup")
@@ -81,11 +90,14 @@ public class SignupController {
     private static final int CODE_EXPORT_CONCURRENT_LIMIT = 40040;
 
     private final SignupService signupService;
+    private final SignupMaterialService signupMaterialService;
     private final ExportTaskService exportTaskService;
 
     public SignupController(SignupService signupService,
+                            SignupMaterialService signupMaterialService,
                             ExportTaskService exportTaskService) {
         this.signupService = signupService;
+        this.signupMaterialService = signupMaterialService;
         this.exportTaskService = exportTaskService;
     }
 
@@ -200,6 +212,71 @@ public class SignupController {
         SignupRecord record = signupService.audit(principal.adminId(), principal.username(),
                 id, request.action(), request.opinion());
         return R.ok(record);
+    }
+
+    // ==================== SIG-08 / SIG-09 资质材料 ====================
+
+    /**
+     * SIG-08：资质材料列表（<b>签名 URL</b>，有效期 ≤ 30 分钟）。
+     *
+     * <p><b>与 SIG-06 的区别</b>：SIG-06 详情返回的是<b>裸 {@code file_url}</b>
+     * （objectKey），供前端知道「有哪些材料」；
+     * SIG-08 返回<b>换签后的可访问 URL</b>，供前端直接预览 ——
+     * ADM-H04 要求「禁止裸链公开」，故这两者不可互相替代。
+     *
+     * <p><b>响应体用分页结构</b>（{@code list/total/pageNum/pageSize}）贴合契约示例，
+     * 虽不提供分页参数：单条报名记录的材料量级极小（通常 1~5 份），
+     * 一次性返回避免前端为预览一个附件多发一次分页请求。
+     */
+    @GetMapping("/records/{id}/materials")
+    @PreAuthorize("@admAuth.has('adm:signup:view')")
+    @Operation(summary = "资质材料列表",
+            description = "返回 OSS 签名 URL（有效期 ≤ 30 分钟），禁止裸链公开")
+    public R<PageResult<SignupMaterialView>> recordMaterials(@PathVariable Long id,
+                                                              PageQuery query) {
+        List<SignupMaterialView> materials = signupMaterialService.materials(id);
+        return R.ok(PageResult.of(materials, materials.size(),
+                query.normalizedPageNum(), query.normalizedPageSize()));
+    }
+
+    /**
+     * SIG-09：材料下载（签名 URL + <b>必留痕</b>）。
+     *
+     * <p><b>留痕双重保障</b>：
+     * <ol>
+     *   <li>{@code @OperationLog} 切面记录「谁在何时调了这个接口」（含 IP）；</li>
+     *   <li>{@code SignupMaterialService} 内的 {@code MaterialAccessTracer}
+     *       额外记录「下载的是<b>哪一份材料</b>」（materialId / 报名记录 id / 文件名 / 材料类型），
+     *       落 {@code admin_operation_log} 的 {@code before_value}，
+     *       {@code target_type = signup_material} 使其可被审计查询直接命中。</li>
+     * </ol>
+     * 只做第 1 条是不够的：切面只知道「调了下载接口」，无法区分下载的是
+     * 身份证件还是 cos 作品集，审计时无法回答「谁看过哪份证件」。
+     *
+     * <p><b>{@code recordParams = false}</b>：不把签名 URL 的查询参数写进审计表 ——
+     * 签名是短期凭证，落库等于延长其可用窗口。
+     *
+     * <p><b>返回签名 URL 而非 302</b>：契约允许二者之一；
+     * 选 URL 是因为 302 会让地址栏跳转、前端拿不到 {@code expiresIn}，
+     * 也无法在签名过期后统一地「重新获取再重试」。
+     */
+    @GetMapping("/materials/{materialId}/download")
+    @PreAuthorize("@admAuth.has('adm:signup:material:download')")
+    @OperationLog(module = "报名管理", action = "下载报名材料", targetType = "signup_material",
+            recordParams = false)
+    @Operation(summary = "材料下载",
+            description = "返回签名下载地址（有效期 ≤ 30 分钟）；每次下载写 admin_operation_log 留痕")
+    public R<MaterialDownloadView> downloadMaterial(@PathVariable Long materialId) {
+        AdminPrincipal principal = SecurityUtils.currentPrincipal();
+        return R.ok(signupMaterialService.downloadUrl(materialId, principal.adminId(),
+                principal.username(), RequestUtils.clientIp(currentRequest())));
+    }
+
+    /** 取当前请求（留痕需要 IP；取不到时降级为 null，不让审计信息缺失阻断下载）。 */
+    private HttpServletRequest currentRequest() {
+        var attributes = RequestContextHolder.getRequestAttributes();
+        return attributes instanceof ServletRequestAttributes servletAttributes
+                ? servletAttributes.getRequest() : null;
     }
 
     // ==================== SIG-10 批量审核 ====================

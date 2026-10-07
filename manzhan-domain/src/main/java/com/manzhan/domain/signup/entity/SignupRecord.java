@@ -54,4 +54,23 @@ public class SignupRecord extends BaseEntity {
     public static final String STATUS_APPROVED = "APPROVED";
     public static final String STATUS_RETURNED = "RETURNED";
     public static final String STATUS_REJECTED = "REJECTED";
+
+    // ==================== 订阅消息推送状态常量 ====================
+
+    /** 未推送（列默认值） */
+    public static final String NOTIFY_NOT_SENT = "NOT_SENT";
+
+    /** 已推送 */
+    public static final String NOTIFY_SENT = "SENT";
+
+    /** 推送失败 */
+    public static final String NOTIFY_FAILED = "FAILED";
+
+    // ==================== 签到方式常量 ====================
+
+    /** 自助签到 */
+    public static final String CHECKIN_SELF = "SELF";
+
+    /** 管理端手工补签 */
+    public static final String CHECKIN_ADMIN = "ADMIN";
 }

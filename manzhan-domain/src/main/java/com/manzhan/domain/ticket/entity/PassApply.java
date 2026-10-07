@@ -1,0 +1,129 @@
+package com.manzhan.domain.ticket.entity;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.manzhan.domain.entity.BaseEntity;
+import lombok.Getter;
+import lombok.Setter;
+
+import java.time.LocalDateTime;
+
+/**
+ * 通行证申请（表 {@code pass_apply}）。
+ *
+ * <p><b>★ 最易写错的一条口径（架构师交接第 2 条）</b>：
+ * <b>{@code pass_type} 只接受 2 值</b> —— {@link #PASS_TYPE_COSER_FREE} /
+ * {@link #PASS_TYPE_OFFICIAL_PHOTOGRAPHER}。
+ * 其余 5 类（{@code STAFF} / {@code EXHIBITOR} / {@code PARTNER} / {@code GUEST} / {@code PRESS}）
+ * <b>由主办方直接发放，不产生 {@code pass_apply} 记录</b>（BR-PASS-005 / BR-PASS-006）。
+ * 因此：
+ * <ul>
+ *   <li>{@link Pass#getType()} 是<b>七值</b>；</li>
+ *   <li>本表 {@code pass_type} 是<b>两值</b>；</li>
+ *   <li>{@link #APPLYABLE_TYPES} 与 {@link Pass#ALL_TYPES} <b>不是同一个集合</b>。</li>
+ * </ul>
+ *
+ * <p>{@code formData} 为 JSON 列，Java 侧以 String 承载（与 {@code SignupRecord.formData} 同口径）；
+ * 材料文件走 {@code signup_material} 的同构结构（{@code material_type / file_url}）。
+ *
+ * <p>{@code auditStatus} 四值：PENDING / APPROVED / RETURNED / REJECTED，
+ * 其中 {@code RETURNED} 允许用户重提，重提上限 {@code signup.max_resubmit = 3}（§10.1 第 19 项）。
+ */
+@Getter
+@Setter
+@TableName("pass_apply")
+public class PassApply extends BaseEntity {
+
+    private static final long serialVersionUID = 1L;
+
+    /** 申请单号，全局唯一 */
+    private String applyNo;
+
+    /** 申请人 user.id */
+    private Long userId;
+
+    /** 申请类型（<b>仅 2 值</b>，见类注释） */
+    private String passType;
+
+    /** 申请活动 event.id */
+    private Long eventId;
+
+    /** 申请实名 realname.id（实名前置） */
+    private Long realnameId;
+
+    /** 姓名脱敏快照 */
+    private String realnameMask;
+
+    /** 申请表单填写内容（JSON 文本，字段由前端表单定义） */
+    private String formData;
+
+    /** 联系电话（脱敏存储） */
+    private String contactPhoneMask;
+
+    /** 所属机构 / 社团 */
+    private String orgName;
+
+    /** 审核状态：PENDING 审核中 / APPROVED 已通过 / RETURNED 已退回 / REJECTED 未通过 */
+    private String auditStatus;
+
+    /** 审核人 admin_user.id */
+    private Long auditorId;
+
+    /** 审核人姓名快照 */
+    private String auditorName;
+
+    /** 审核时间 */
+    private LocalDateTime auditTime;
+
+    /** 审核意见（退回 / 未通过必填） */
+    private String auditOpinion;
+
+    /** 退回后可重提次数计数（每次退回 +1，上限 signup.max_resubmit = 3） */
+    private Integer returnCount;
+
+    /** 审核通过后生成的通行证 pass.id */
+    private Long passId;
+
+    // ==================== pass_type 两值常量 ====================
+
+    /** COSER 自由行（需 cos 照 / 角色名 / 社交主页，BR-PASS-003） */
+    public static final String PASS_TYPE_COSER_FREE = "COSER_FREE";
+
+    /** 官方摄影师（需作品集，BR-PASS-004） */
+    public static final String PASS_TYPE_OFFICIAL_PHOTOGRAPHER = "OFFICIAL_PHOTOGRAPHER";
+
+    /**
+     * C 端可自助申请的<b>两值</b>白名单。
+     *
+     * <p>⚠️ 与 {@link Pass#ALL_TYPES}（七值）严格区分：另外 5 类由主办方直接发放，
+     * 不走申请流程（BR-PASS-005 / BR-PASS-006）。
+     */
+    public static final java.util.List<String> APPLYABLE_TYPES = java.util.List.of(
+            PASS_TYPE_COSER_FREE, PASS_TYPE_OFFICIAL_PHOTOGRAPHER);
+
+    /** 是否为可自助申请的两种类型之一。 */
+    public static boolean applyableType(String passType) {
+        return passType != null && APPLYABLE_TYPES.contains(passType);
+    }
+
+    // ==================== audit_status 四值常量 ====================
+
+    /** 审核中（C 端提交后的初始态，唯一由 C 端写入的值） */
+    public static final String AUDIT_PENDING = "PENDING";
+
+    /** 已通过（管理端审核，生成 pass 并回填 passId） */
+    public static final String AUDIT_APPROVED = "APPROVED";
+
+    /** 已退回（用户可重新提交，returnCount +1） */
+    public static final String AUDIT_RETURNED = "RETURNED";
+
+    /** 未通过（终态，不可重提） */
+    public static final String AUDIT_REJECTED = "REJECTED";
+
+    /** 审核状态白名单（四值）。 */
+    public static final java.util.List<String> ALL_AUDIT_STATUSES = java.util.List.of(
+            AUDIT_PENDING, AUDIT_APPROVED, AUDIT_RETURNED, AUDIT_REJECTED);
+
+    /** 非终态（PENDING / RETURNED）：同活动同类型存在这些状态时不允许再次申请（BR-PASS-002）。 */
+    public static final java.util.List<String> NON_FINAL_AUDIT_STATUSES = java.util.List.of(
+            AUDIT_PENDING, AUDIT_RETURNED);
+}

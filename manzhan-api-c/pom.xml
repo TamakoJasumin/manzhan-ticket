@@ -45,6 +45,14 @@
       <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
     </dependency>
 
+    <!-- ===== 安全（C 端鉴权链，T01 引入；版本继承 spring-boot-starter-parent） ===== -->
+    <!-- 与管理端隔离方式：两端的 SecurityConfig 各自独立、JWT 密钥不同（jwt.c.secret ≠ jwt.admin.secret），
+         令牌互不通用（ARCHITECTURE.md §4）。 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>

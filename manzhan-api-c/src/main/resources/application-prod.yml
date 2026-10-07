@@ -57,6 +57,18 @@ management:
     health:
       show-details: never
 
+# C 端 JWT：secret 由 application.yml 的 ${JWT_C_SECRET} 占位符承载（无默认值，启动期 fail-fast）。
+# 生产环境【必须】通过环境变量或配置中心注入，且【必须与 JWT_ADMIN_SECRET 不同】（ARCHITECTURE.md §4）。
+manzhan:
+  wx:
+    # 生产环境走微信真实实现（资质到位后生效）
+    provider: real
+  storage:
+    # 生产默认本地磁盘；接入 OSS/MinIO 后切 oss（ARCHITECTURE-C-EXPANSION H-5）
+    type: local
+    # 生产目录建议放数据盘并经 Nginx 限流访问
+    dir: ${STORAGE_DIR:uploads}
+
 logging:
   level:
     root: warn

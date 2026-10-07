@@ -210,4 +210,149 @@ public class SensitiveWordService {
         }
         return trimmed.isEmpty() ? null : trimmed;
     }
+
+    // ==================== C 端发布留言的匹配能力（追加，不改既有方法签名） ====================
+
+    /**
+     * 扫描内容命中的启用中敏感词。
+     *
+     * <p><b>为什么放在这里而不是 C 端的 {@code MessagePublishService}</b>：
+     * 敏感词<b>词库</b>与<b>命中动作</b>是同一件事的两面，且必须两端一致 ——
+     * 若 C 端自己查一次词库自己判动作，而管理端又有一套，两边的
+     * 「启用状态过滤 / 忽略大小写 / 命中后动作优先级」迟早漂移。
+     * 故<b>匹配能力收敛在本类</b>（词库唯一入口），
+     * C 端 {@code MessagePublishService} 只负责「拿到命中结果后怎么落库」。
+     *
+     * <p><b>匹配口径</b>：
+     * <ul>
+     *   <li>只取 {@code status = ENABLED} 的词（停用词不生效）；</li>
+     *   <li>不区分大小写（英文词表需要），故统一小写后比对；</li>
+     *   <li>子串包含即命中（无需分词边界）—— 宁可多拦，
+     *       因为漏放违规内容的后果（合规风险）远大于误拦（用户改一下措辞）。</li>
+     * </ul>
+     *
+     * <p><b>性能</b>：朴素子串匹配是 {@code O(词数 × 内容长度)}。
+     * 词库是千级、留言 1000 字，最坏约 10^6 次字符比较，单次请求可接受；
+     * 词库上万后应改为 Aho-Corasick 自动机（升级时只需替换本方法实现，
+     * 调用方不受影响 —— 这也是把方法收敛在此处的收益）。
+     *
+     * @param content 待检内容（可空）
+     * @return 命中的词（按词库 id 升序，保证结果稳定可测）；未命中返回空列表
+     */
+    public List<SensitiveWord> scan(String content) {
+        if (content == null || content.isBlank()) {
+            return List.of();
+        }
+        String lowerContent = content.toLowerCase();
+        List<SensitiveWord> enabled = sensitiveWordMapper.selectList(
+                new LambdaQueryWrapper<SensitiveWord>()
+                        .eq(SensitiveWord::getStatus, SensitiveWord.STATUS_ENABLED)
+                        .orderByAsc(SensitiveWord::getId));
+        List<SensitiveWord> hits = new ArrayList<>();
+        for (SensitiveWord word : enabled) {
+            String target = word.getWord();
+            if (target == null || target.isBlank()) {
+                continue;
+            }
+            if (lowerContent.contains(target.toLowerCase())) {
+                hits.add(word);
+            }
+        }
+        return hits;
+    }
+
+    /**
+     * 把命中的词按「动作优先级」归并为单一处置动作。
+     *
+     * <p><b>优先级（严 → 宽）</b>：{@code REJECT > INTERCEPT > REPLACE > WARN}。
+     * 取最严动作的原因：用户已经违规发布时，温和提示（WARN）等于没拦；
+     * 而 REJECT 与 INTERCEPT 同时命中时按 REJECT 处理，保证「拦截不展示」的口径确定。
+     *
+     * <p>动作名与 {@code message.intercept_type} 列取值<b>同名</b>
+     * （{@code REJECT / REVIEW / REPLACE / NONE}，§10.1 第 24 项已裁决统一），
+     * 故这里做一次显式映射而非直接落 level，避免把 {@code INTERCEPT} 写进列里。
+     *
+     * @return 动作：无命中 → {@link #INTERCEPT_NONE}
+     */
+    public String resolveInterceptType(List<SensitiveWord> hits) {
+        if (hits == null || hits.isEmpty()) {
+            return INTERCEPT_NONE;
+        }
+        boolean reject = false;
+        boolean intercept = false;
+        boolean replace = false;
+        for (SensitiveWord word : hits) {
+            String level = word.getLevel();
+            if (SensitiveWord.LEVEL_REJECT.equals(level)) {
+                reject = true;
+            } else if (SensitiveWord.LEVEL_INTERCEPT.equals(level)) {
+                intercept = true;
+            } else if (SensitiveWord.LEVEL_REPLACE.equals(level)) {
+                replace = true;
+            }
+        }
+        if (reject) {
+            return INTERCEPT_REJECT;
+        }
+        if (intercept) {
+            return INTERCEPT_REVIEW;
+        }
+        if (replace) {
+            return INTERCEPT_REPLACE;
+        }
+        // 仅命中 WARN：放行并留痕，交由管理端巡检
+        return INTERCEPT_NONE;
+    }
+
+    /**
+     * 按命中词执行替换（{@code REPLACE} 策略）。
+     *
+     * <p>未指定替换符时用 {@code ***}（{@link #DEFAULT_REPLACEMENT}）。
+     *
+     * @return 替换后的内容；无替换类命中时原样返回
+     */
+    public String applyReplace(String content, List<SensitiveWord> hits) {
+        if (content == null || hits == null || hits.isEmpty()) {
+            return content;
+        }
+        String result = content;
+        for (SensitiveWord word : hits) {
+            if (!SensitiveWord.LEVEL_REPLACE.equals(word.getLevel())
+                    || word.getWord() == null || word.getWord().isBlank()) {
+                continue;
+            }
+            String replacement = word.getReplacement() == null || word.getReplacement().isBlank()
+                    ? DEFAULT_REPLACEMENT : word.getReplacement();
+            result = result.replaceAll(java.util.regex.Pattern.quote(word.getWord()),
+                    java.util.regex.Matcher.quoteReplacement(replacement));
+        }
+        return result;
+    }
+
+    /** 累加命中次数（管理端巡检「哪些词最常被触犯」用）。 */
+    public void increaseHitCount(List<SensitiveWord> hits) {
+        if (hits == null) {
+            return;
+        }
+        for (SensitiveWord word : hits) {
+            sensitiveWordMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SensitiveWord>()
+                            .eq(SensitiveWord::getId, word.getId())
+                            .setSql("hit_count = IFNULL(hit_count, 0) + 1"));
+        }
+    }
+
+    // ==================== 拦截动作常量（与 message.intercept_type 列同名） ====================
+
+    /** 未命中放行 */
+    public static final String INTERCEPT_NONE = "NONE";
+
+    /** 命中后拦截不展示（仍落库留痕） */
+    public static final String INTERCEPT_REJECT = "REJECT";
+
+    /** 命中后转人工待审 */
+    public static final String INTERCEPT_REVIEW = "REVIEW";
+
+    /** 命中后替换放行 */
+    public static final String INTERCEPT_REPLACE = "REPLACE";
 }

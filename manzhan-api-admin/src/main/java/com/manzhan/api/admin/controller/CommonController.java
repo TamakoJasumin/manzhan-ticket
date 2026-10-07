@@ -110,7 +110,10 @@ public class CommonController {
     @Operation(summary = "文件下载", description = "图片（jpg/jpeg/png/gif/webp）可匿名访问，其余需登录；路径限定于上传目录，防目录穿越")
     public ResponseEntity<FileSystemResource> download(@PathVariable String month,
                                                        @PathVariable String name) throws Exception {
-        if (!month.matches("\\d{6}") || !name.matches("[A-Za-z0-9._-]+")) {
+        // 【2026-10-01 Bug 修复】导出文件 URL 拼为 /common/download/exports/xxx.csv，
+        // 原先 {month} 要求 \d{6}，exports 目录恒被拒 → 导出中心拿不到文件（评估 §3.2）。
+        // 现放宽为「6 位年月 或 exports 目录」；防穿越校验不受影响（下方仍是绝对路径 startsWith）。
+        if (!month.matches("exports|\\d{6}") || !name.matches("[A-Za-z0-9._-]+")) {
             return ResponseEntity.badRequest().build();
         }
         // 防目录穿越：先把根目录解析为绝对路径，再以它为基准拼子路径

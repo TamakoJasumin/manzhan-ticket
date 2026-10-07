@@ -33,6 +33,10 @@ mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
+# C 端 JWT：secret 由 application.yml 的 ${JWT_C_SECRET} 占位符承载（无默认值，启动期 fail-fast）。
+# dev 环境通过环境变量 JWT_C_SECRET 注入，【必须与 JWT_ADMIN_SECRET 不同】。
+# 微信实现：dev 沿用桩（资质到位后切 real，见 ARCHITECTURE-C-EXPANSION H-4）。
+
 logging:
   level:
     com.manzhan: debug
