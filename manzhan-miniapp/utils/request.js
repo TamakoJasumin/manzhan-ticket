@@ -38,6 +38,19 @@ const TOAST_THROTTLE_MS = 2000
 /** 最近一次错误 toast 时间戳（节流用） */
 let lastErrorToastAt = 0
 
+/**
+ * auth:expired 广播去重窗口（毫秒）。
+ *
+ * 根因修复：续期链路（401 → refresh 失败）的清态+广播已下沉到 services/auth.js
+ * 的 refresh() 单飞失败回调（单飞 Promise 的 rejection handler 天然只执行一次）。
+ * 本窗口只为「业务请求直连 401/40014」这类不经过 refresh 的路径兜底——
+ * 并发 N 个请求同时收到直连 401/40014 时，同波只广播一次。
+ */
+const EXPIRED_EMIT_DEDUP_MS = 800
+
+/** 最近一次 auth:expired 广播时间戳（去重用） */
+let lastExpiredEmitAt = 0
+
 /** 最近一次响应携带的 X-Trace-Id（响应头优先，便于排障对账） */
 let lastTraceId = ''
 
@@ -96,6 +109,22 @@ function toastErrorThrottled(message) {
   if (now - lastErrorToastAt < TOAST_THROTTLE_MS) return
   lastErrorToastAt = now
   wx.showToast({ title: message || '请求失败，请稍后重试', icon: 'none' })
+}
+
+/**
+ * 广播 auth:expired（带同波去重）。
+ *
+ * ⚠️ 续期链路（401 → refresh 失败）不要走这里——该场景的清态+广播
+ * 收口在 services/auth.js#refresh() 的单飞失败回调（天然恰好一次）。
+ *
+ * @param {object} payload 事件载荷 { traceId, url }
+ * @returns {void}
+ */
+function emitAuthExpiredOnce(payload) {
+  const now = Date.now()
+  if (now - lastExpiredEmitAt < EXPIRED_EMIT_DEDUP_MS) return
+  lastExpiredEmitAt = now
+  emitter.emit('auth:expired', payload)
 }
 
 /**
@@ -187,11 +216,13 @@ function attempt(opts, isRetry) {
               : codes.CODE_RESPONSE_FORMAT
 
         // ---- 刷新令牌已失效（40014）：终局，不再尝试续期 ----
-        // skipAuth 请求（登录/刷新本身）不在此广播，由调用方（services/auth.js）自行处理
+        // skipAuth 请求（登录/刷新本身）不在此广播；非 skipAuth 的清态+广播走
+        // emitAuthExpiredOnce（同波并发去重）。续期链路的失败广播在 services/auth.js
+        // 的 refresh() 单飞失败回调中（天然只执行一次），本分支不与之重复。
         if (code === codes.CODE_REFRESH_INVALID) {
           if (!opts.skipAuth) {
             clearTokens()
-            emitter.emit('auth:expired', { traceId, url: opts.url })
+            emitAuthExpiredOnce({ traceId, url: opts.url })
           }
           reject(
             new ApiError(
@@ -218,10 +249,10 @@ function attempt(opts, isRetry) {
             reject(error)
             return
           }
-          // 无法续期（未登录 / 已重放过 / skipAuth）：清态 + 广播，由 app.js 全局出口处理
+          // 无法续期（未登录 / 已重放过 / skipAuth）：清态 + 广播（去重），由 app.js 全局出口处理
           if (!opts.skipAuth) {
             clearTokens()
-            emitter.emit('auth:expired', { traceId, url: opts.url })
+            emitAuthExpiredOnce({ traceId, url: opts.url })
           }
           reject(error)
           return
@@ -316,13 +347,10 @@ function request(options) {
           return attempt(Object.assign({}, opts), true)
         },
         function (refreshError) {
-          // 续期真失败（40014 等）：清态 + 广播 auth:expired，由 app.js 全局出口提示。
-          // （skipAuth 的刷新请求在 attempt 内不广播，故统一在此收口，保证只发一次事件）
-          clearTokens()
-          emitter.emit('auth:expired', {
-            traceId: (refreshError && refreshError.traceId) || '',
-            url: opts.url,
-          })
+          // 续期真失败（40014 等）：清态 + auth:expired 广播**已下沉**到
+          // services/auth.js#refresh() 的单飞失败回调——单飞 Promise 的 rejection
+          // handler 天然只执行一次，本 per-caller 回调只做语义转译与原样上抛，
+          // 绝不再产生副作用（否则并发 N 个挂起请求会广播 N 次，🟠-1 缺陷根因）。
           if (refreshError && refreshError instanceof ApiError) {
             throw refreshError
           }

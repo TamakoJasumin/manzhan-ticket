@@ -10,8 +10,10 @@
  * - `getSession()`：本地会话快照（非网络请求）。
  *
  * 401 静默续期链路（页面无感）：业务请求 401 → request.js 调 refresh()（单飞）
- * → 成功后各挂起请求换新 token 各重放一次；refresh 真失败（40014）→
- * request.js 清态 + emit('auth:expired')，app.js 全局出口提示与记录 redirectUrl。
+ * → 成功后各挂起请求换新 token 各重放一次；refresh 真失败（40014 等）→
+ * **本文件 refresh() 的单飞失败回调**清态（tokens + session）+ emit('auth:expired')
+ * （单飞 rejection handler 天然恰好执行一次，并发 N 个挂起请求也只广播 1 次），
+ * app.js 全局出口负责提示与记录 redirectUrl。
  */
 'use strict'
 
@@ -140,7 +142,16 @@ function refresh(refreshToken) {
         return data
       },
       function (error) {
+        // 🟠-1 根因修复：失败副作用收口在这里——单飞 Promise 的 rejection handler
+        // 天然**只执行一次**，无论并发多少个挂起请求方。清态 + auth:expired 广播
+        // 都在此完成；utils/request.js 的 per-caller 回调只 rethrow、无副作用。
         refreshInFlight = null
+        request.clearTokens()
+        clearSessionStorage()
+        emitter.emit('auth:expired', {
+          traceId: (error && error.traceId) || '',
+          url: '/auth/refresh',
+        })
         throw error
       }
     )
