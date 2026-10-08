@@ -1,0 +1,164 @@
+%% 管理端清尾 · 增量设计 —— 数据结构类图（源：docs/ADMIN-RESIDUAL-DESIGN.md §3）
+%% 架构师：高见远 ｜ 2026-10-08 ｜ 增量开发
+%% 说明：仅列本批新增/修改的 VO、DTO、Service 方法签名与既有实体关系。ID 出参均为字符串（雪花 Long 经 JacksonConfig 字符串化）。
+
+classDiagram
+    direction LR
+
+    %% ---------- 块 A 领域层新增 VO / DTO ----------
+    class TicketTypeStatsVo {
+        <<record>>
+        +String ticketTypeId
+        +String name
+        +String eventId
+        +String eventTitle
+        +String sessionId
+        +String sessionName
+        +String ticketCategory
+        +Long price
+        +int totalStock
+        +int soldStock
+        +int lockedStock
+        +int availableStock
+        +Long soldQuantity
+        +Long orderCount
+        +Long salesAmount
+        +BigDecimal salesAmountYuan
+        +Long refundAmount
+        +BigDecimal refundAmountYuan
+        +Long netIncome
+        +Long issuedCount
+        +Long voidedCount
+        +Long usedCount
+        +Long entryCount
+        +BigDecimal verifyRate
+        +String startTime
+        +String endTime
+    }
+
+    class EventCopyResult {
+        <<record>>
+        +String id
+        +String title
+        +String status
+        +int sessionCount
+        +int ticketTypeCount
+    }
+
+    class AuditRulesVo {
+        <<record>>
+        +boolean enabled
+        +String defaultAction
+        +String replacement
+        +Map~String,String~ levelAction
+        +String remark
+        +long enabledWordCount
+        +String updatedAt
+        +String updatedBy
+    }
+
+    class EventCopyRequest {
+        +String title
+    }
+    class OrderRemarkRequest {
+        +String remark
+    }
+    class AuditRulesRequest {
+        +boolean enabled
+        +String defaultAction
+        +String replacement
+        +Map~String,String~ levelAction
+        +String remark
+    }
+    class UserExportRequest {
+        +String keyword
+        +String status
+        +String fileName
+    }
+
+    %% ---------- 块 A 领域服务（新增方法） ----------
+    class ReportService {
+        +TicketTypeStatsVo ticketTypeStats(Long ticketTypeId, LocalDateTime startTime, LocalDateTime endTime)
+    }
+    class OrderService {
+        +Order appendAdminRemark(Long operatorId, String operatorName, Long orderId, String remark)
+    }
+    class EventService {
+        +EventCopyResult copyEvent(Long operatorId, Long sourceEventId, String newTitle)
+    }
+    class CmsService {
+        +AuditRulesVo getAuditRules()
+        +Long saveAuditRules(Long operatorId, AuditRulesVo rules)
+        +List~CmsConfig~ configsByGroup(String configGroup)
+    }
+    class UserAdminService {
+        +List~User~ listForExport(String keyword, String status)
+        +List~List~String~~ userExportRows(List~User~ users)
+    }
+    class SensitiveWordService {
+        +long enabledWordCount()
+    }
+    class ExportTaskService {
+        +ExportTask createTask(operatorId, operatorName, exportType, paramsJson, fileName, rowsProvider)
+    }
+
+    %% ---------- 块 A 控制器（新增端点） ----------
+    class TicketTypeController {
+        +R~TicketTypeStatsVo~ stats(Long id, startTime, endTime)
+    }
+    class EventController {
+        +R~EventCopyResult~ copy(Long id, EventCopyRequest req)
+    }
+    class OrderController {
+        +R~Map~ remark(Long id, OrderRemarkRequest req)
+    }
+    class CmsController {
+        +R~AuditRulesVo~ getAuditRules()
+        +R~Map~ saveAuditRules(AuditRulesRequest req)
+    }
+    class UserAdminController {
+        +R~Map~ export(UserExportRequest req)
+    }
+
+    %% ---------- 既有关联实体（只读参照） ----------
+    class Event
+    class EventSession
+    class TicketType
+    class Order {
+        +String adminRemark
+    }
+    class OrderItem
+    class CmsConfig {
+        +String configKey
+        +String configGroup
+        +String contentType
+        +String content
+    }
+    class User
+    class SensitiveWord
+    class ExportTask {
+        +String exportType
+    }
+
+    %% ---------- 关系 ----------
+    TicketTypeController --> ReportService : 调用统计
+    EventController --> EventService : 调用复制
+    OrderController --> OrderService : 调用追加备注
+    CmsController --> CmsService : 调用规则读写
+    UserAdminController --> UserAdminService : 取导出数据
+    UserAdminController --> ExportTaskService : 创建导出任务
+
+    ReportService ..> TicketTypeStatsVo : 返回
+    EventService ..> EventCopyResult : 返回
+    CmsService ..> AuditRulesVo : 返回
+    CmsService ..> SensitiveWordService : 读启用词数
+
+    Event "1" --> "*" EventSession : 场次
+    Event "1" --> "*" TicketType : 票种
+    EventSession "1" --> "*" TicketType : 场次绑定
+    Order "1" --> "*" OrderItem : 明细
+    OrderItem "*" --> "1" TicketType : 归属票种
+    CmsService ..> CmsConfig : 读写 audit.rules(单行)
+    SensitiveWordService ..> SensitiveWord : 计数
+    ExportTaskService ..> ExportTask : 落库
+    UserAdminService ..> User : 查询

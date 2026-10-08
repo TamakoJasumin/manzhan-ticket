@@ -7,11 +7,60 @@
 
 ---
 
+> ## ⚠ 2026-10-08 批注说明（必读）
+>
+> 本文为 **2026-10-01** 的审计快照。**2026-10-08 复核后，本文 §1 结论摘要的核心判断已彻底过期，不可再作为现状引用。**
+>
+> **原文一律保留**（便于追溯历史决策依据），**仅在原位追加批注**，不删改。批注依据：[`ARCH-PROGRESS-AUDIT-2026-10-08.md`](ARCH-PROGRESS-AUDIT-2026-10-08.md)（架构师实测盘点 v1.0，2026-10-08），复核见 [`QA-DOC-VERIFY-2026-10-08.md`](QA-DOC-VERIFY-2026-10-08.md)。
+>
+> **批注图例**（沿用 `KICKOFF-ASSESSMENT.md`）：
+> - 🟢 **已解除** —— 原判的阻塞/风险已落地修复，实测确认
+> - 🔴 **已过期** —— 原数字/结论已被后续批次改变，**不可再作为现状引用**
+> - 🟡 **仍成立** —— 原结论至今有效，**继续保持**
+> - 🟠 **口径修正** —— 原结论方向对但细节需订正
+>
+> ### §1 结论摘要（`:12`）逐句订正
+>
+> | # | 本文原文结论（2026-10-01） | 2026-10-08 实测 | 批注 |
+> |---|---|---|---|
+> | 1 | 「契约 43 条接口在 `manzhan-api-c` 中**零 mapping、零 Controller、零 DTO**」 | 实测 **14 Controller / 43 个方法级接口**（`manzhan-api-c/.../miniapp/controller/*.java`）。另有 14 条类级 `@RequestMapping` 前缀，宽口径 57。⚠️ 契约 P0 43 条与代码 43 个方法级**为数值巧合，从未逐条对账**，禁止互相套用 | 🔴 **已过期**（零 → 14 Controller / 43 方法级） |
+> | 2 | 「实测确认为整批缺失而非部分实现」 | 接口层已从「整批缺失」推进到「主体就绪」，仅 **C 端 `/api/cms/**` 仍 0 个**（管理端有 `CmsController`，api-c 无） | 🔴 **已过期**（残留缺口仅 cms） |
+> | 3 | 「T02～T05 全部未开工」 | T02/T03/T04/T05 **均已开工并完成**；当前推进至 **T06~T09** | 🔴 **已过期** |
+> | 4 | 「T01 地基已完整落地（鉴权四件套…）」 | 仍成立，且已向后扩展（`utils/request.js` 单飞续期、15 个 services、mock fixtures 11 组） | 🟢 **仍成立**（且已超额） |
+>
+> ### 其他关键订正
+>
+> | 本文位置 | 原结论 | 2026-10-08 实测 | 批注 |
+> |---|---|---|---|
+> | `:242`（§5.7 第 6 条） | api-c「现 **17 个 java**」 | **88 个 java** | 🔴 **已过期**（17 → 88） |
+> | `:245`（§5.7 第 9 条） | domain 四实体缺失「✅ **仍然成立**」 | `Cart` / `CartItem` / `Pass` / `PassApply` **四实体 + Mapper + Service 全部落地** | 🟢 **已解除**（证据见该行批注） |
+> | `:293`（附录 §7） | 命令在 `D:/Project/ticket/manzhan-ticket` 执行 | 盘符已迁至 **`F:/ticket/manzhan-ticket`**；且小程序相关命令**已移至独立仓** `F:/ticket/manzhan-miniapp` | 🔴 **已过期** |
+> | `:93`（§6 `API-C-101`~`120` 共 20 条「全部缺失」） | 20 条 P1/P2 全部缺失 | **未逐条对账，本轮不改** —— 须由 QA 按契约 §6 逐条复核后再更新 | 🟡 **挂起**（**请勿先改数字**） |
+>
+> ### 连带影响提示
+>
+> 本文是 [`MINIAPP-FRONTEND-AUDIT.md`](MINIAPP-FRONTEND-AUDIT.md) 与 [`KICKOFF-ASSESSMENT.md`](KICKOFF-ASSESSMENT.md) 的**上游基线**，
+> 本文的过期会**连带**使两份报告中引用本文的结论失效 —— 该两份报告均已同步加注。
+>
+> **→ 现状看板请以 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md)（唯一活文档）为准。**
+
+---
+
 ## 1. 结论摘要
 
 C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口在 `manzhan-api-c` 中**零 mapping、零 Controller、零 DTO**，实测确认为整批缺失而非部分实现。T01 地基已完整落地（鉴权四件套、Redis `c:` 前缀、8 个 C 端错误码枚举、`jwt.c` 冻结值、微信 Provider 桩接口、FileStorage 抽象），T02～T05 全部未开工。
 
+> 🔴 **2026-10-08 批注（`:12` 原位）**：上段为 **2026-10-01 原文**，其「零 mapping、零 Controller、零 DTO」「T02～T05 全部未开工」**均已彻底过期**。
+> 2026-10-08 实测：**14 Controller / 43 个方法级接口**（另有 14 条类级 `@RequestMapping` 前缀，宽口径 57）；
+> ⚠️ C 端 P1/P2 **实测 0 条实现**，故原「57 含 P0 + P1/P2」表述**不成立**；契约 P0 43 与代码 43 方法级为**数值巧合，未逐条对账**；
+> T02/T03/T04/T05 **均已完成**（小程序侧 T01~T03 完成并有 QA 复验在档），后端推进至 T06~T09；
+> 残留唯一接口缺口 = **C 端 `/api/cms/**` 未实现**（卡小程序 T09-04）。详见文首批注块。
+
 管理端完善度由评估时的「139 mapping / 11 项缺口」变为 **140 mapping / 12 项缺口**——原 11 项**一项未减**，且新发现 1 项 P0 缺口（`API-SIG-08`）。定时任务实现数仍为 **0**（业务规则定义 14 个）。
+
+> 📌 **口径注（2026-10-08 追记，勿改上方原值）**：上方 **139 / 140** 为**历史宽口径**（类级 `@RequestMapping` 与挂在类前缀上的无参方法级 `@*Mapping` 均计入，参见 `KICKOFF-ASSESSMENT.md` 复核脚本说明）。
+> **方法级**实测口径为**145**（另有 **20** 条类级前缀；21 个 Controller 中 20 个带类级前缀）。
+> 两个数字**各自成立但口径不同**，139/140 保留原值以维持追溯链，**引用时必须标注口径**。
 
 最需警惕的不是缺口数量，而是**四处文档口径冲突**：`pass.type` 七值被契约 §8.1 写成三值；管理端契约 §4 清单漏登记 `API-AUTH-08`（导致沿用已久的「143」口径实际应为 144）；`DATA-MODEL.md` 只登记 33 张表而实际 40 张；C 端 token 有效期代码已冻结但契约 §9 仍标「待确认」。这四处都会让实现方按文档写出与数据库/上游规则不符的代码。
 
@@ -114,31 +163,46 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 
 **扫描口径**：契约路径省略 `/api/admin` 前缀（`API-CONTRACT-ADMIN.md:58`），比对时统一补齐。类级 `@RequestMapping` 与无参方法级 `@*Mapping`（挂在类前缀上）均已计入——**若无参形式漏计会误报大量缺口**。
 
-### 3.1 P0 缺口（4 项）
+### 3.1 P0 缺口（3 项）—— 2026-10-08 复核修订
 
-| 编号 | 路径 | 契约优先级 | KICKOFF §3.1 是否已列 | 阻断小程序 | 说明 |
-|---|---|---|---|---|---|
-| API-REF-05 | `POST /api/admin/refund/{id}/retry` | P0 | 是 | 否（阻断管理端退款闭环） | 依赖微信退款；`RefundController` 仅 list/detail/first-review/final-review/fail-terminate |
-| API-RPT-03 | `GET /api/admin/report/reconcile` | P0 | 是 | 否 | 微信支付对账；**注意口径陷阱**（见下） |
-| API-RPT-04 | `POST /api/admin/report/reconcile/trigger` | P0 | 是 | 否 | 手动触发对账 |
-| **API-SIG-08** | `GET /api/admin/signup/records/{id}/materials` | **P0** | **否（新发现）** | **是**（与 C-024 报名提交强协同） | 资质材料列表（签名 URL）；`SignupController` 无该 mapping |
+> ⚠️ **本节已于 2026-10-08 全量复扫后修订，原「4 项」口径作废。**
+> 原表列 `API-SIG-08 GET /signup/records/{id}/materials` 为 P0 缺口，该记录**已过期**：提交 `9e1f056`（feat(backend): C 端业务主链路 + 管理端留言/文件能力落地）已实现，实测位于 `SignupController.java:231`。同批实现的还有 `API-SIG-09`、`API-MSG-09`、`API-MSG-10`（详见 §3.2 修订说明）。
+
+| 编号 | 路径 | 契约优先级 | 实测状态（2026-10-08） | 说明 |
+|---|---|---|---|---|
+| API-REF-05 | `POST /api/admin/refund/{id}/retry` | P0 | ❌ **缺失** | 依赖微信退款；`RefundController` 实测仅 list / detail / first-review / final-review / fail-terminate 五条，无 retry |
+| API-RPT-03 | `GET /api/admin/report/reconcile` | P0 | ❌ **缺失** | 微信支付对账；`ReportController` 实测仅 sales / verify / export / export-tasks/{taskId} / sessions / refunds |
+| API-RPT-04 | `POST /api/admin/report/reconcile/trigger` | P0 | ❌ **缺失** | 手动触发对账，同上 |
 
 > **口径陷阱复核（已确认）**：源码存在 `GET /api/admin/order/reconcile`（`API-ORD-05`，已实现），与契约 `API-RPT-03` 的 `/report/reconcile` **不是同一接口**。本次比对按完整路径匹配，**未将 RPT-03 误判为已完成**。
+> ⚠️ **前端已踩此坑**：`views/report/reconcile/index.vue` 实际调用的是 `/order/reconcile`（`api/order.ts:229` 的 `getOrderReconcile`），即「对账中心」页面展示的是 ORD-05 的订单差异数据，**而非契约 RPT-03 的微信支付对账**。页面可用，但语义与契约不一致。
 
-### 3.2 P2 缺口（8 项，与 KICKOFF §3.1 完全一致，一项未减）
+### 3.2 P2 缺口（5 项，原 8 项）—— 2026-10-08 复核修订
 
-| # | 编号 | 路径 | 功能 | 阻断小程序 |
-|---|---|---|---|---|
-| 1 | API-SIG-09 | `GET /api/admin/signup/materials/{materialId}/download` | 报名材料下载 | 是（与 C-043 上传配对） |
-| 2 | API-TT-11 | `GET /api/admin/ticket-type/{id}/stats` | 票种统计 | 否 |
-| 3 | API-EVT-14 | `POST /api/admin/event/{id}/copy` | 活动复制 | 否 |
-| 4 | API-MSG-09 | `POST /api/admin/message/{id}/reply` | 留言回复 | 是（C-031 留言列表需展示官方回复） |
-| 5 | API-MSG-10 | `POST /api/admin/message/{id}/top` | 留言置顶 | 是（C-031 需按置顶排序） |
-| 6 | API-ORD-06 | `POST /api/admin/order/{id}/remark` | 订单备注 | 否 |
-| 7 | API-CMS-12 | `GET/POST /api/admin/cms/audit-rules` | 审核规则 | 否 |
-| 8 | API-USER-05 | `POST /api/admin/user/export` | 用户导出 | 否 |
+> ⚠️ **原表 8 项中的 3 项已由提交 `9e1f056` 实现，本次复扫后移出缺口清单：**
+> - `API-SIG-09 GET /signup/materials/{materialId}/download` → 已实现（`SignupController.java:263`）
+> - `API-MSG-09 POST /message/{id}/reply` → 已实现（`MessageController.java:217`）
+> - `API-MSG-10 POST /message/{id}/top` → 已实现（`MessageController.java:242`）
+>
+> 三项均已端到端闭环：前端 `src/api/signup.ts:117` 已声明 `replyContent` 字段消费官方回复，留言模块前后端一致。
 
-> **优先级分类纠错**：KICKOFF §3.1 把 `API-SIG-09` 归入「P2 · 8 项」，但契约 §4（`API-CONTRACT-ADMIN.md:538`）标注为 **P0**。同组的 `API-SIG-08` 同为 **P0** 却在 KICKOFF 中**完全未列出**——这是上一版评估的漏项。
+| # | 编号 | 路径 | 功能 | 实测状态（2026-10-08） | 前端是否已接线 |
+|---|---|---|---|---|---|
+| 1 | API-TT-11 | `GET /api/admin/ticket-type/{id}/stats` | 票种统计 | ❌ 缺失 | ❌ 未接线 |
+| 2 | API-EVT-14 | `POST /api/admin/event/{id}/copy` | 活动复制 | ❌ 缺失 | ❌ 未接线 |
+| 3 | API-ORD-06 | `POST /api/admin/order/{id}/remark` | 订单备注 | ❌ 缺失 | ❌ 未接线 |
+| 4 | API-CMS-12 | `GET/POST /api/admin/cms/audit-rules` | 审核规则 | ❌ 缺失 | ❌ 未接线（CMS 模块仅 banner / notice / config 三页） |
+| 5 | API-USER-05 | `POST /api/admin/user/export` | 用户导出 | ❌ 缺失 | ❌ 未接线 |
+
+> **口径提示**：上述 5 项属**前后端双缺**（后端无 mapping + 前端无 api 函数/无入口），不是单纯的接口补齐。`API-SIG-09` 因契约 §4（`API-CONTRACT-ADMIN.md:538`）标注 P0、KICKOFF 归入 P2 的口径分歧依然存在，其实现状态现为 ✅ 已实现，分歧已无实际影响。
+
+### 3.2.1 管理端缺口汇总（2026-10-08 实测）
+
+| 优先级 | 数量 | 清单 |
+|---|---|---|
+| P0 | **3** | `API-REF-05`、`API-RPT-03`、`API-RPT-04` |
+| P2 | **5** | `API-TT-11`、`API-EVT-14`、`API-ORD-06`、`API-CMS-12`、`API-USER-05` |
+| **合计** | **8** | 其中 3 项（REF-05 / RPT-03 / RPT-04）依赖微信支付，需微信商户资质到位后补齐 |
 
 ### 3.3 源码有实现但 §4 清单未登记（2 项）
 
@@ -157,6 +221,24 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 | 2 | MKT-09 兑换码作废不可达 | 设计缺口 | ⚠️ **仍开放** —— `PUT /redeem-codes/{id}/invalid` 已实现（`MarketingController.java:200`），但 `MKT-06` 仍返回批次聚合、无单码 `id`，前端仍无从获取（属设计问题，非实现缺口） |
 | 3 | MSG-07/08 处置粒度不一致 | 设计缺陷 | ⚠️ **仍开放** —— `/message/reports`（:167）与 `/message/reports/{id}/handle`（:179）均已实现，粒度问题属设计口径 |
 | 4 | `@PreAuthorize` 拒绝返回 500 | Bug | ✅ **已修复** —— `AuthorizationDeniedExceptionHandler.java:47-48` + `SecurityConfig.java:118-120` 返回 HTTP **403** / 码 `40021` |
+
+### 3.5 管理端前端（manzhan-admin-web）缺口 —— 2026-10-08 实测新增
+
+**扫描口径**：`manzhan-admin-web` 独立仓库（HEAD `3caf202`，工作区干净），`src/api/*.ts` 请求统一以 `axios.defaults.baseURL = VITE_API_BASE_URL = '/api/admin'` 为前缀。
+
+| # | 类别 | 实测结论 | 证据 | 影响 |
+|---|---|---|---|---|
+| 1 | **顶栏消息中心指向不存在接口** | 3 条请求全为 Arco 模板路径：`POST /api/message/list`、`POST /api/message/read`、`POST /api/chat/list`。axios 的 `baseURL='/api/admin'` 对以 `/` 开头的 url **仍会拼接**（不重置），实际解析为 `/api/admin/api/message/list` → **双前缀，必 404**；即便去掉前缀，后端 `MessageController` 也只有 `GET /list`（非 POST），`/read`、`/chat/list` 后端无 mapping | `src/api/message.ts:17,25,37`；`src/components/navbar/index.vue:108` 渲染 `<message-box />`；`src/components/message-box/list.vue:75`；`config/vite.config.dev.ts:18-21`（`/api` 原样转发，无 rewrite） | 🔴 顶栏消息中心**实际 404**。`src/mock/index.ts` 已置空，不再拦截 |
+| 2 | **keep-alive 实质不生效** | `page-layout.vue:9` 用 `:include="cacheList"`，`cacheList` 取自 `tabBarStore.getCacheList`（存**路由 name**，如 `OrderList`）；而业务页均为 `index.vue` 且未显式 `defineOptions({name})`，Vue 按文件名推导组件名为 `index` → `include` 永不命中 | `src/layout/page-layout.vue:9,22`；`src/store/modules/tab-bar/index.ts:60-62` | 🟠 多标签页缓存失效，切回列表页即重新请求 |
+| 3 | **活动详情富文本编辑器未接入** | `event/edit` 用 `<a-textarea>` 承载 HTML，占位文案即写「富文本编辑器后续接入」；`package.json` 无 wangEditor / tinymce / quill 任一依赖（仅有 echarts / vue-echarts） | `src/views/event/edit/index.vue:113-119`；`package.json:38,46` | 🟠 富文本字段可存不可视化编辑 |
+| 4 | **上传组件不支持中断** | `abort: () => { /* 当前 uploadFile 不支持中断，仅占位 */ }` | `src/views/event/edit/index.vue:731-733` | 🟡 取消上传为 no-op |
+| 5 | **模板残留未清理** | 未被任何路由挂载的整页目录：`views/dashboard/monitor`（9 文件）、`views/form/{group,step}`、`views/list/{card,search-table}`、`views/result/{success,error}`、`views/visualization/{data-analysis,multi-dimension-data-analysis}`、`views/profile/basic`、`views/placeholder`。这些页面的**唯一引用来源是 `src/locale/{zh-CN,en-US}.ts` 的 import** | `src/locale/zh-CN.ts:12,16,17` 等 | 🟡 冗余代码与 locale 体积；`views/placeholder/index.vue` 为纯死文件 |
+| 6 | **模板 mock 残留** | `src/mock/{user.ts,message-box.ts}` 仍在（mockjs 依赖亦在），仅 `src/mock/index.ts` 内容置空使 `main.ts` 的 `import './mock'` 不报错 | `src/mock/index.ts`；`src/main.ts:11` | 🟡 无实际风险，但属待清尾 |
+| 7 | **前端对 5 项 P2 缺口零接线** | `copy`/`audit-rules`/`user/export`/`/stats` 在 `src/api` + `src/views` 命中数均为 **0**；`remark` 仅命中 CMS 表字段（非订单备注） | 见 §3.2 表「前端是否已接线」列 | 🟠 补齐需前后端同批 |
+| 8 | **退款 RETRY 待办无对应动作** | 前端 `todoType` 选项含 `RETRY`/`FAILED`（`refund/apply/index.vue:197`），但页面仅 `listRefunds`，无重试按钮；后端亦无 `/refund/{id}/retry` | `src/views/refund/apply/index.vue:5,197`；`src/api/order.ts:143-182` | 🟠 用户能看到 RETRY 分组但无法触发重试 |
+
+> **口径提醒**：第 1、5、6 项属「模板遗产」，与契约缺口的性质不同——**不应计入契约 §4 的缺口计数**，否则会虚增「未完成接口数」。它们计入的是**工程清尾债**。
+> **路由挂载校验方法**：`grep -rhoE "@/views/[a-zA-Z0-9/_-]+\.vue" src/router/ | sed 's|@/views/||' | sort -u` 与 `find src/views -name "*.vue"` 求差集；本次实测 **41 个页面已挂载**、**60 个 .vue 未挂载**（含组件，非全为死页）。
 
 ---
 
@@ -239,10 +321,10 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 | 3 | 「C 端 token 有效期 **未冻结**（契约 §9 Q4/Q5）」 | 🟡 **半解除** —— 代码已冻结，文档未回填（见 §5.3） | 需回填文档 |
 | 4 | 「C 端 `40002` HTTP 语义 **契约与共享异常处理器冲突**」 | ✅ **已解除** —— `API-CONTRACT-MINIAPP.md:202` 改为 HTTP **400**（变更说明见 :205-208） | 标注已解除 |
 | 5 | 「数据库 **33 张表**已建」 | ❌ **已过期** —— 现 **40** 张（V10/V11 补 7 张） | 更新为 40 |
-| 6 | 「`manzhan-api-c` 代码量 **5 个 java / 215 行**」 | ❌ **已过期** —— 现 **17 个 java** | 更新 |
-| 7 | 「管理端完善度约 92%（**139 mapping** / 契约 143 条），余 **11 项**缺口」 | ❌ **已过期** —— 现 **140 mapping**，**12 项**缺口 | 更新 |
+| 6 | 「`manzhan-api-c` 代码量 **5 个 java / 215 行**」 | ❌ **已过期** —— 2026-10-01 现 **17 个 java**；🔴 **2026-10-08 再订正为 88 个 java** | 更新 |
+| 7 | 「管理端完善度约 92%（**139 mapping** / 契约 143 条），余 **11 项**缺口」 | ❌ **已过期** —— 现 **140 mapping**（宽口径），**12 项**缺口；方法级口径现**145**（+20 类级前缀） | 更新 |
 | 8 | 「小程序前端工程 **尚未创建**（`manzhan-miniapp/` 未建）」 | ❌ **已过期** —— `manzhan-miniapp/` 已建（微信原生，非 Taro；含 `app.json` / `pages` / `utils`） | 更新 |
-| 9 | 「domain 缺失实体 `cart`/`cart_item`/`pass`/`pass_apply` 四表**无实体与 mapper**」 | ✅ **仍然成立** —— T02 未开工，4 表实体/Mapper 与 `StockService` 均不存在 | 保持 |
+| 9 | 「domain 缺失实体 `cart`/`cart_item`/`pass`/`pass_apply` 四表**无实体与 mapper**」 | ✅ 2026-10-01「仍然成立 —— T02 未开工」；🟢 **2026-10-08 已解除**：四实体 + Mapper + Service 全部落地 | ~~保持~~ **已解除** |
 
 ---
 
@@ -290,6 +372,12 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 ## 7. 附录：复核命令（可复现）
 
 > 全部命令在仓库根目录 `D:/Project/ticket/manzhan-ticket` 下执行。审计脚本位于 `docs/_audit_scan.py`、`docs/_audit_schema.py`，中间产物输出到 `docs/_audit_out/`。
+>
+> 🔴 **2026-10-08 批注**：上句盘符与仓库范围**均已失效**。
+> ① **盘符已迁移**：`D:/Project/ticket/manzhan-ticket` → **`F:/ticket/manzhan-ticket`**（Git Bash 路径：`/f/ticket/manzhan-ticket`）；
+> ② **仓库已拆分**：小程序前端已于 2026-10-08 拆为**独立仓 `manzhan-miniapp`**，故本文附录中**涉及小程序前端目录的命令**（如扫描 `manzhan-miniapp/pages`、`manzhan-miniapp/utils`）**须改到 `/f/ticket/manzhan-miniapp` 下执行**；
+> ③ **仅涉及后端模块的命令**（`manzhan-api-c/`、`manzhan-domain/`、`manzhan-api-admin/`、`db/migration`）仍在本仓执行，路径前缀保持不变。
+> 当前有效的复核命令清单见 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) §6。
 
 ### A.1 接口扫描（C 端 43 条 / 管理端 143 条）
 

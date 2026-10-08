@@ -1,0 +1,31 @@
+%% 管理端清尾 · 增量设计 —— 关键调用时序图（源：docs/ADMIN-RESIDUAL-DESIGN.md §4）
+%% 架构师：高见远 ｜ 2026-10-08 ｜ 增量开发
+%% 说明：本文件汇总块 A（5 条 P2 契约接口）的端到端调用时序，供工程师对照施工。
+
+%% ============================================================
+%% 4.1 活动复制（EVT-14）POST /api/admin/event/{id}/copy
+%% ============================================================
+sequenceDiagram
+    autonumber
+    participant FE as admin-web(EventList)
+    participant EC as EventController
+    participant ES as EventService(domain)
+    participant DB as MariaDB
+
+    FE->>EC: POST /api/admin/event/{id}/copy  body={title?}
+    EC->>EC: @PreAuthorize(adm:event:copy) + @OperationLog(活动管理/复制活动/event)
+    EC->>ES: copyEvent(operatorId, sourceId, newTitle)
+    ES->>DB: selectById(event sourceId)  -- 不存在 → 40050
+    ES->>DB: insert(event 副本)  status=DRAFT, viewCount=0, publish/offShelf=null
+    ES->>DB: selectList(event_session where eventId=source)
+    loop 每个源场次
+        ES->>DB: insert(event_session 新行, eventId=新id)
+        ES->>ES: 记录 oldSessionId → newSessionId
+    end
+    ES->>DB: selectList(ticket_type where eventId=source)
+    loop 每个源票种
+        ES->>DB: insert(ticket_type 新行)  sessionId=重映射, total/sold/locked/available=0, saleStart/End=null, status=DRAFT
+    end
+    ES-->>EC: EventCopyResult(id,title,DRAFT,sessionCount,ticketTypeCount)
+    EC-->>FE: R.ok(result)
+    FE->>FE: 提示成功 → router.push({name:'EventEdit', params:{id:新id}})
