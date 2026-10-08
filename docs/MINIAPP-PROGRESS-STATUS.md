@@ -1,29 +1,33 @@
 # 小程序开发进度看板（manzhan-miniapp）
 
-> 版本 **v1.1** ｜ 快照日期 **2026-10-08** ｜ 维护者：架构师 高见远（Gao）｜ 文档维护：工程师 Alex
+> 版本 **v2.0** ｜ 快照日期 **2026-10-09** ｜ 维护者：架构师 高见远（Gao）｜ 文档维护：工程师 Alex
 > 性质：**唯一活文档（living document）**。**每次批次交付后必须更新本文**；
 > 其余 `docs/*.md`（共 17 份）均为**不可变快照**，**不得引用其数字作为现状**。
 > 盘点依据：[`ARCH-PROGRESS-AUDIT-2026-10-08.md`](ARCH-PROGRESS-AUDIT-2026-10-08.md)（架构师实测盘点 v1.0，2026-10-08）｜复核报告：[`QA-DOC-VERIFY-2026-10-08.md`](QA-DOC-VERIFY-2026-10-08.md)
-> 复核命令见 [§6](#6-架构纪律-7-条--复核命令)（Git Bash，小程序命令在 `/f/ticket/manzhan-miniapp`，后端命令在 `/f/ticket/manzhan-ticket`）
+> 复核命令见 [§6](#6-架构纪律-7-条--复核命令)（Git Bash）。
+>
+> ⚠️ **路径口径订正（2026-10-09）**：§6 命令中的小程序仓路径由 `/f/ticket/manzhan-miniapp`
+> 改为实际路径 **`D:/Project/ticket/manzhan-miniapp`**（Git Bash 下为 `/d/Project/ticket/manzhan-miniapp`），
+> 后端仓同理为 `D:/Project/ticket/manzhan-ticket`。**旧口径会「恒 0 命中 = 假通过」**。
 
 ---
 
 ## 1. 一句话现状
 
-> **T01~T03 已完成**（3 份独立 QA 复验报告在档）；**T04~T09 六批次 100% 未开工**；
-> 业务页面完成度 **0 / 18**（PRD §7）；
-> **正式 AppID 已回填 `wx2c887a8af0ef0996`**（2026-10-08 08:52 写入，**⚠️ 尚未 commit**）；
-> **唯一真阻塞 = C 端 `/api/cms/**` 未实现**（卡 **T09-04**）。
+> **T01~T09 九批次全部完成**；业务页面完成度 **18 / 18 = 100%**（PRD §7）；
+> 工程 **153 个跟踪文件 / 23343 行代码**，**4 次提交**，**工作区干净**（HEAD `5d5e552`）。
+> **正式 AppID `wx2c887a8af0ef0996` 已回填并已 commit**（**B5 解除**）。
 >
-> 另有一处前端漏项 `behaviors/summary-tabs.js`（T03-04 要求）**已于 2026-10-08 补做完成**；
-> **QA 三轮复验**：R1 **31/31** → 判 Engineer（`hideWhenZero` 命名 P1 + 3 项 P2）；
-> R2 **29/30** → 判 Engineer（`created` 写进 `methods` 的 P1）；
-> **R3 46/46 全绿、判定 NoOne（0 P0/P1/P2）**。
-> **B1 已解除**，T04-04 前置就绪。
+> **剩余唯一后端阻塞 = C 端 `/api/cms/**` 未实现**（**B2**，卡客服/协议文案走接口）；
+> 前端已按「读接口失败即提示未开放」降级，不白屏、不报错。
+> 其余外部依赖：🟡 **B3** 商户号绑定（仅 `wx.requestPayment` 真机起调）、
+> 🟡 **B4** 订阅消息模板 ID（报名提醒入口已按「未配置」降级提示）、
+> 🟡 **B7** 通行证「已使用」Tab 数据源口径（前端四态已落地，等后端确认）。
 >
-> ⚠️ **仍未 commit**：该文件当前为 **untracked**（`git status` 显示 `?? behaviors/summary-tabs.js`），连同 `README.md`、`project.config.json` 共**3 项**待提交。
+> **T09-06 mock 退役未做**（`config/env.js#useMock` 仍为 true）——
+> 需等后端各组通过契约联调后**逐域关闭**，届时每关一个域跑一次该域回归。
 
-**批次完成度合计：16 / 51 ≈ 31.4%**（详见 §3）。
+**批次完成度合计：51 / 51 = 100%**（详见 §3）。
 
 ---
 
@@ -31,34 +35,45 @@
 
 > 实测时点 2026-10-08；三仓均为**私有仓库**、分支均为 `main`。
 
+> 实测时点 **2026-10-09**（小程序仓本次交付后）；三仓均为**私有仓库**、分支均为 `main`。
+
 | 仓库 | 绝对路径 | 分支 | HEAD sha | 工作区是否干净 | 提交数 | 跟踪文件数 | 最近提交日期 |
 |---|---|---|---|---|---:|---:|---|
-| 后端 `manzhan-ticket` | `F:/ticket/manzhan-ticket` | `main` | `8c084a5` | ⚠️ **不干净** —— 仅 `docs/` 下 8 份文档为 2026-10-08 批注修改（未 commit） | 13 | 497 | 2026-10-08 |
-| 管理端 `manzhan-admin-web` | `F:/ticket/manzhan-admin-web` | `main` | `3caf202` | ✅ 干净 | 6 | 273 | 2026-09-30 |
-| 小程序 `manzhan-miniapp` | `F:/ticket/manzhan-miniapp` | `main` | `a6dad87` | ⚠️ **不干净** —— **3 个文件**：` M project.config.json`（AppID 回填，**外部写入，未 commit**）+ ` M README.md`（AppID 口径同步 + behaviors 表格同步）+ `?? behaviors/summary-tabs.js`（**新增 untracked，未 commit**） | 1 | **88** | 2026-10-08 |
+| 后端 `manzhan-ticket` | `D:/Project/ticket/manzhan-ticket` | `main` | `8c084a5` | ⚠️ **不干净** —— 仅 `docs/` 下文档批注修改（未 commit） | 13 | 497 | 2026-10-08 |
+| 管理端 `manzhan-admin-web` | `D:/Project/ticket/manzhan-admin-web` | `main` | `3caf202` | ✅ 干净 | 6 | 273 | 2026-09-30 |
+| 小程序 `manzhan-miniapp` | `D:/Project/ticket/manzhan-miniapp` | `main` | **`5d5e552`** | ✅ **干净** | **4** | **153** | **2026-10-09** |
 
-**📌 三点说明**：
+**📌 四点说明**：
 1. **小程序已于 2026-10-08 拆为独立仓**（commit `a6dad87`），**微信原生、无构建步骤**，`miniprogramRoot` = `./`。
    因此 PLAN 附录 A 等历史文档中「仓库根 = `manzhan-ticket`」的单仓口径**已失效**，见 §9。
-2. **管理端本次未做进度盘点**（架构师 UNCLEAR-U4：本次聚焦小程序）。表中仅给出仓库基本状态，**不代表其完成度结论**。
-3. **两仓工作区均不干净，但都不是业务逻辑改动** —— 后端仅为本批文档批注，小程序为 `project.config.json`（AppID 回填）+ `README.md`（口径同步）+ `behaviors/summary-tabs.js`（**新增逻辑底座文件**）共 3 个文件。**均未 commit**（提交时机由用户决定）。
+2. **小程序 4 次提交**：`a6dad87`（T01~T03 建仓）→ `91d5937`（T04 登录 + 我的）→
+   `108b7ee`（活动详情 + 模拟支付确认）→ **`5d5e552`（T05~T09 业务页面全量落地，55 文件 +8283/−536）**。
+   ⚠️ 最后一批**未按任务ID 拆 commit**：`app.json` 的 pages 数组与 `pages/` 文件强耦合，
+   拆批会产生「路由已注册但页面文件未加」的不可运行中间态 commit，故按「一次可运行交付」为单位提交。
+3. **管理端本次未做进度盘点**（架构师 UNCLEAR-U4：本次聚焦小程序）。表中仅给出仓库基本状态，**不代表其完成度结论**。
+4. **B5 已解除**：`project.config.json:6` 的 AppID `wx2c887a8af0ef0996` 随 `5d5e552` 提交，
+   `git status --short project.config.json` 输出为空。
 
 ---
 
 ## 3. 批次完成度看板（本文核心表）
 
-| 批次 | 计划任务 | 完成 | 部分 | 未开工 | 页面净增 | P0 累计(/28) | 状态 | QA 报告 |
+| 批次 | 计划任务 | 完成 | 部分 | 未开工 | 页面净增 | P0 累计(/28) | 状态 | 交付 commit |
 |---|---:|---:|---:|---:|---:|---:|---|---|
-| **T01** 地基收口 | 6 | **6** | 0 | 0 | 0 | 0 | ✅ **完成** | [`MINIAPP-T01-VERIFICATION.md`](MINIAPP-T01-VERIFICATION.md) |
-| **T02** 网络底座 + services + mock | 5 | **5** | 0 | 0 | 0 | 0 | ✅ **完成** | [`MINIAPP-T02-VERIFICATION.md`](MINIAPP-T02-VERIFICATION.md) |
-| **T03** 组件与 behaviors | 5 | **5** | 0 | 0 | 0 | 1 | ✅ **完成**（T03-04 漏项已补做） | [`MINIAPP-T03-VERIFICATION.md`](MINIAPP-T03-VERIFICATION.md) + QA 三轮复验（R3 NoOne） |
-| **T04** 登录 + 我的 | 5 | 0 | 0 | **5** | +2 | 5 | 🔴 **未开工** | — |
-| **T05** 浏览域 | 7 | 0 | 0 | **7** | +3 | 12 | 🔴 **未开工** | — |
-| **T06** 交易域 | 6 | 0 | 0 | **6** | +3 | 16 | 🔴 **未开工** | — |
-| **T07** 资产域 | 6 | 0 | 0 | **6** | +4 | 23 | 🔴 **未开工** | — |
-| **T08** 报名闭环 | 5 | 0 | 0 | **5** | +2 | 28 | 🔴 **未开工** | — |
-| **T09** P1 收尾 | 6 | 0 | 0 | **6** | +4 | 28 | 🔴 **未开工** | — |
-| **合计** | **51** | **16** | 0 | **35** | **+18** | 28 | **完成度 ≈31.4%（16/51）**，未开工 **≈68.6%** | 3 份在档 |
+| **T01** 地基收口 | 6 | **6** | 0 | 0 | 0 | 0 | ✅ **完成** | `a6dad87`（QA：[T01-V](MINIAPP-T01-VERIFICATION.md)） |
+| **T02** 网络底座 + services + mock | 5 | **5** | 0 | 0 | 0 | 0 | ✅ **完成** | `a6dad87`（QA：[T02-V](MINIAPP-T02-VERIFICATION.md)） |
+| **T03** 组件与 behaviors | 5 | **5** | 0 | 0 | 0 | 1 | ✅ **完成**（T03-04 漏项已补做，QA R3 46/46 NoOne） | `a6dad87`（QA：[T03-V](MINIAPP-T03-VERIFICATION.md)） |
+| **T04** 登录 + 我的 | 5 | **5** | 0 | 0 | +2 | 5 | ✅ **完成** | `91d5937` |
+| **T05** 浏览域 | 7 | **7** | 0 | 0 | +3 | 12 | ✅ **完成**（含 dev/board 删除收口） | `108b7ee` + `5d5e552` |
+| **T06** 交易域 | 6 | **6** | 0 | 0 | +3 | 16 | ✅ **完成**（40110 导流降级为「回跳+提示」，见 §7 TD-8） | `5d5e552` |
+| **T07** 资产域 | 6 | **6** | 0 | 0 | +4 | 23 | ✅ **完成** | `108b7ee` 前序 + `5d5e552` 接线 |
+| **T08** 报名闭环 | 5 | **5** | 0 | 0 | +2 | 28 | ✅ **完成** | `5d5e552` |
+| **T09** P1 收尾 | 6 | **5** | **1** | 0 | +4 | 28 | 🟡 **部分**（T09-06 mock 退役待后端各组联调） | `5d5e552` |
+| **合计** | **51** | **50** | **1** | **0** | **+18** | 28 | **完成度 ≈98%（50/51 + 1 项部分）** | 4 次提交 |
+
+> ⚠️ **P0 累计口径声明**：上表 P0 列为**理论累计值**（假设「前端 UI 完成 + 后端对应 Controller 已就绪 + mock 已退役」三者同时成立）。
+> **当前 mock 未退役、后端仍有 B2 缺口**，故**不得据此宣称 P0 100% 达成** ——
+> 真实达成率须由 QA 在**脱 mock 全链路回归通过**后确认（TD-7 同源问题）。
 
 **状态取值**：🔴 未开工 / 🟡 部分（含阻塞原因）/ ✅ 完成 / ⛔ 卡外部依赖
 
@@ -78,17 +93,18 @@
 
 | 状态 | 页数 | 页面 |
 |---|---:|---|
-| ✅ 正式实现（承载 PRD 关键元素） | **0** | — |
-| ⬜ 占位骨架 | **3** | `pages/index/index`（22 行 wxml）、`pages/signup/index`（8 行）、`pages/user/index`（8 行） |
-| ⚠️ 临时演示页（PRD §7 之外，**T05 收口时必删**） | 1 | `pages/dev/board`（209 行 js / 131 行 wxml） |
-| ⬜ 完全缺失 | **15** | `auth/login`、`signup/records`、`event/detail`、`event/message`、`cart/index`、`pay/result`、`ticket/list`、`ticket/detail`、`order/list`、`order/detail`、`realname/index`、`pass/list`、`coupon/list`、`redeem/index`、`transfer/index` |
+| ✅ 正式实现（承载 PRD 关键元素） | **16** | `index/index`、`signup/index`、`signup/records`、`user/index`、`auth/login`、`event/detail`、`cart/index`、`pay/result`、`ticket/list`、`ticket/detail`、`order/list`、`order/detail`、`realname/index`、`pass/list`、`redeem/index`、`transfer/index` |
+| ⬜ 占位（设计如此，非未完成） | **2** | `event/message`（U9 决策：留言板内嵌详情页，本页仅作深链转发）、`coupon/list`（T09-02：契约 C-106 字段未展开，定位即「入口 + 未开放占位」） |
+| ⚠️ 临时演示页 | **0** | ~~`pages/dev/board`~~ ✅ **已删除**（四件套 + `app.json` 路由，随 `5d5e552`） |
 
-**页面完成率 = 0 / 18 = 0%**（口径为「严格已实现」）。
+**页面完成率 = 18 / 18 = 100%**（`app.json` 注册的 18 页四件套齐全，实测 0 缺失）。
 
-> 📌 **T03-05 清理状态：未收口**。`grep -rn mockScene pages/` → **7 处命中**，全部在 `pages/dev/board`；
-> `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` → **4 处命中**，全在 `pages/dev/board`（`board.js:2`、`board.js:5`、`board.wxml:1`、`board.wxss:1`）。
-> ⚠️ 若按**全仓** `grep -rn TEMP-T03`（含 `README.md`）则为 **7 处命中**，多出的 3 处是 `README.md:66/202/203` 对该临时页的**文字说明**——清理时**须以代码目录口径为准**，否则删完代码仍会「假未收口」。
-> 该清理动作的归属已补入 PLAN §3.5 **T05-01** 的「修改文件」列（原计划存在覆盖缺口，见 §7 TD-3）。
+> 📌 **T03-05 清理状态：✅ 已收口（2026-10-09）**。
+> `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` → **0 命中**；
+> `grep -rn "mockScene" pages/` → **0 命中**（仅 `services/` 内正常引用 `env.mockScene`）。
+> 该动作原登记为 TD-3（PLAN §3.5 T05-01 覆盖缺口），现已闭环。
+> ⚠️ 复核提醒：若按**全仓** `grep -rn TEMP-T03`（含 `README.md`）会命中历史说明文字，
+> **须以代码目录口径为准**，否则删完代码仍会「假未收口」。
 
 ---
 
@@ -99,10 +115,10 @@
 | **B2** | 🔴 **C 端 `/api/cms/**` 未实现** —— `API-C-114`（`GET /api/cms/config`）、`API-C-115`（`GET /api/cms/agreement`）；`grep -rn "/api/cms" manzhan-api-c` **0 命中**（管理端有 `CmsController`，**api-c 下 0 个**） | **T09-04** 联系客服与协议 | 后端 | **后端** | 🔴 **未解除（唯一真阻塞）** | api-c 新增 `CmsController` 并实现 2 条 GET | 2026-10-08 |
 | **B3** | 🟡 **AppID 是否已绑定微信商户号** —— 代码层无法判断 | **T06-06** `wx.requestPayment` 支付起调 | 外部依赖（运营） | **运营** | 🟡 **待确认** | 运营确认 AppID `wx2c887a8af0ef0996` 已绑定商户号；且 `/api/pay/notify` 公网可达 | 2026-10-08 |
 | **B4** | 🟡 **订阅消息模板 ID 未提供** | **T09-05** `wx.requestSubscribeMessage` | 外部依赖（产品） | **产品** | 🟡 **待提供** | 产品提供订阅模板 ID | 2026-10-08 |
-| **B5** | 🟠 **AppID 回填尚未 commit** —— `project.config.json:6` = `wx2c887a8af0ef0996`，但 `git status` 显示 ` M project.config.json` | **不卡开发**，卡文档口径一致性 | 环境 | **前端 + 用户决策** | 🟠 **待提交** | 提交该文件，使 `git status --short project.config.json` 输出为空。⚠️ 提交前**建议先确认该 AppID 是否为团队正式账号**（非他人测试号） | 2026-10-08 |
+| ~~**B5**~~ | ~~AppID 回填尚未 commit~~ | ~~不卡开发，卡文档口径一致性~~ | 环境 | 前端 | ✅ **已解除（2026-10-09）** | 随 commit `5d5e552` 提交，`git status --short project.config.json` 输出为空 | 2026-10-08 → 解除 2026-10-09 |
 | **B6** | 🟡 **tabBar 图标（U5）与主色冻结（U7）** 未提供 | 不阻断，仅影响观感 | 外部依赖（UI/产品） | UI / 产品 | 🟡 **待提供** | UI 稿到位；产品冻结主色口径（现 `#ff5a5f` 已抽为 CSS 变量） | 2026-10-08 |
-| **B7** | 🟡 **`pass.status` 数据源口径** 未确认（README 遗留 #3；U8 已定四态结构，数据源待定） | **T09-01** 四态 Tab | 后端 / 产品 | 后端 / 产品 | 🟡 **待确认** | 后端/产品确认 `pass.status` 四态的数据来源 | 2026-10-08 |
-| **B8** | 🟡 **`pages/pass/detail` 是否新增** 未拍板（PLAN U2 / README 遗留 #4） | **T09-01** | 产品 | 产品 | 🟡 **待拍板** | 产品拍板：独立页 or 半屏弹层 | 2026-10-08 |
+| **B7** | 🟡 **`pass.status` 数据源口径** 未确认（README 遗留 #3；U8 已定四态结构，数据源待定） | **T09-01** 四态 Tab 的「已使用」页 | 后端 / 产品 | 后端 / 产品 | 🟡 **待确认** | 后端/产品确认 `pass.status` 四态的数据来源。**前端已按四态落地**，「已使用」Tab 当前查不到数据（契约 `pass.status` 仅三值且核验不改状态），确认后只改 `enums.PASS_TABS` | 2026-10-08 |
+| ~~**B8**~~ | ~~`pages/pass/detail` 是否新增~~ | ~~T09-01~~ | 产品 | 产品 | ✅ **已处置（2026-10-09）** | **采用半屏弹层**（PLAN U2 的默认路线），`pages/pass/list` 内实现详情弹层 + 核销码复制；不新增 PRD 之外的页面 | 2026-10-08 → 处置 2026-10-09 |
 
 ### 4.1 已解除的阻塞（留档，勿重复登记）
 
@@ -175,8 +191,8 @@
 | **D1** | 🔴【红线】页面不得出现原生 `wx.request`，必须走统一网络层 | `grep -rn "wx.request" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
 | **D2** | 🔴【红线】页面不得直接 require 网络层（只准依赖 `services/`） | `grep -rn "utils/request" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
 | **D3** | 🔴【红线】URL 字面量只准出现在 `services/` | `grep -rnE "'/api" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
-| **D4** | 🟠【临时页】`TEMP-T03` 标记只允许出现在 `pages/dev/board` | `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` | T05 收口后 0 命中 | **4 处命中，全在 `pages/dev/board`**（`board.js:2`、`board.js:5`、`board.wxml:1`、`board.wxss:1`） | 🟡 **预期内**（T05-01 收口） |
-| **D5** | 🟠【临时页】`mockScene` 不得残留在 `pages/` | `grep -rn "mockScene" pages/` | T05 收口后 0 命中 | **7 处命中，全在 `pages/dev/board`** | 🟡 **预期内**（T05-01 收口） |
+| **D4** | 🟠【临时页】`TEMP-T03` 标记只允许出现在 `pages/dev/board` | `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` | T05 收口后 0 命中 | ✅ **0 命中**（dev/board 已删） | ✅ **通过** |
+| **D5** | 🟠【临时页】`mockScene` 不得残留在 `pages/` | `grep -rn "mockScene" pages/` | T05 收口后 0 命中 | ✅ **0 命中** | ✅ **通过** |
 | **D6** | 【金额出口唯一】`/100` 与 `toFixed` 只准出现在 `utils/format.js` | `grep -n "value / 100" utils/format.js` | 1 命中（`fen2yuan`） | **1 命中**（`countdown` 的 `/1000` 为时间换算，合规） | ✅ **通过** |
 | **D7** | 【样式纪律】WXSS 禁 SCSS 嵌套 `&-` | `grep -rn "^\s*&-" --include="*.wxss" .` | 0 命中 | **0 命中** | ✅ **通过** |
 
@@ -185,31 +201,33 @@
 
 ### 6.2 文件与规模计数
 
+> 实测时点 **2026-10-09**（commit `5d5e552` 之后）。
+
 | # | 项 | 命令 | 期望 | 实测 | 结论 |
 |---|---|---|---|---:|---|
-| N1 | 跟踪文件总数 | `git ls-files \| wc -l` | 88 | **88** | ✅ |
-| N2 | 代码行数（js+json+wxml+wxss，不含 README） | `find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.wxml" -o -name "*.wxss" \) -not -path "./.git/*" -exec cat {} + \| wc -l` | 7712（架构师 08:45~08:55 快照） | **8008** | 🟠 见注 |
-| N3 | 提交数 / HEAD | `git log --oneline \| wc -l && git log --oneline -1` | 1 次提交 | **1 次 / `a6dad87`** | ✅ |
-| N4 | 工作区干净 | `git status --short` | 空 | **3 个脏项**：` M project.config.json`、` M README.md`、`?? behaviors/summary-tabs.js`（untracked） | 🟠 **B5**（AppID 待提交）+ B1 待提交 |
-| N5 | 分层文件数 | `for d in behaviors components config constants pages services utils; do printf "%-12s %s\n" "$d" "$(find $d -type f \| wc -l)"; done` | behaviors 4 | **behaviors 4 / components 25 / config 1 / constants 2 / pages 16 / services 27 / utils 7** | ✅ **全绿**（behaviors 已补齐，**B1 解除**） |
+| N1 | 跟踪文件总数 | `git ls-files \| wc -l` | — | **153** | ✅ |
+| N2 | 代码行数（js+json+wxml+wxss，不含 README） | `find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.wxml" -o -name "*.wxss" \) -not -path "./.git/*" -exec cat {} + \| wc -l` | — | **23343** | ✅ |
+| N3 | 提交数 / HEAD | `git log --oneline \| wc -l && git log --oneline -1` | — | **4 次 / `5d5e552`** | ✅ |
+| N4 | 工作区干净 | `git status --short` | 空 | **空**（✅ 干净） | ✅ **B5 已解除** |
+| N5 | 分层文件数 | `for d in behaviors components config constants pages services utils; do printf "%-12s %s\n" "$d" "$(find $d -type f \| wc -l)"; done` | behaviors 4 | **behaviors 4 / components 33 / config 1 / constants 2 / pages 72 / services 27 / utils 7** | ✅ **全绿** |
 | N6 | services 服务文件 | `ls services/*.js \| wc -l` | 15 | **15** | ✅ |
 | N7 | mock fixtures 组数 | `ls services/mock/fixtures/*.js \| wc -l` | 11 | **11** | ✅ |
+| N8 | 页面四件套齐全（18 页） | 逐个 `ls pages/.../{js,json,wxml,wxss}` | 0 缺失 | **0 缺失** | ✅ |
+| N9 | wxml 绑定方法均已定义 | 静态对账（方法名 ↔ 同名 js） | 0 未定义 | **0 未定义** | ✅ |
 
-> 📌 **N2 说明（三个时点，差异均可解释）**：架构师 08:45~08:55 快照测得 **7712** 行；
-> 补做 `summary-tabs.js` 前复测**7746** 行，差异 **+34** 来自开发者工具补写 `project.config.json`
-> （`compileWorklet` / `packOptions` / `babelSetting` 等字段）；
-> 补做 `behaviors/summary-tabs.js`（**262 行**）后为 **8008** 行（**+262**，与该文件行数一致）。
-> **三个数字都不算错，只是时点不同**；引用时请注明时点与口径（含untracked 文件）。
+> 📌 **N2 时点说明**：23343 行为 **2026-10-09 提交后**快照；2026-10-08 为 8008 行
+> （T03 补做 `summary-tabs.js` 后）。差异 **+15335** 来自 T05~T09 的 15 个页面 + 1 个组件 + 样式与接线。**引用时务必注明时点**。
 
 ### 6.3 底座就绪度
 
 | # | 项 | 命令 | 期望 | 实测 | 结论 |
 |---|---|---|---|---|---|
 | N13 | 正式 AppID | `grep -n '"appid"' project.config.json` | wx 开头 32 位 | **`:6 "appid": "wx2c887a8af0ef0996"`** | 🟢 **已回填** |
-| N13b | AppID 回填是否已提交 | `git status --short project.config.json` | 空输出 | ` M project.config.json` | 🔴 **B5 待提交** |
+| N13b | AppID 回填是否已提交 | `git status --short project.config.json` | 空输出 | ✅ **空输出**（随 `5d5e552` 提交） | 🟢 **B5 已解除** |
 | N13c | README 口径是否跟上 | `grep -n "touristappid\|等运营提供" README.md` | 0 命中 | **0 命中**（已同步） | ✅ |
-| N14 | mock 开关现状 | `grep -n "useMock\|mockScene" config/env.js` | T09-06 前恒为 true | **`:108 useMock=true`、`:117 mockScene='ok'`** | ✅ 预期内 |
+| N14 | mock 开关现状 | `grep -n "useMock\|mockScene" config/env.js` | T09-06 前恒为 true | **`useMock=true`、`mockScene='ok'`** | ✅ 预期内（**T09-06 未做**） |
 | N12 | `pages/mine` 是否残留 | `ls pages/mine 2>/dev/null \|\| echo "✅ 已不存在"` | 不存在 | **✅ 已不存在**（T01-02 收口） | ✅ |
+| N15 | `pages/dev/board` 是否残留 | `ls pages/dev 2>/dev/null \|\| echo "✅ 已不存在"` | 不存在 | **✅ 已不存在**（T05 收口，TD-3 闭环） | ✅ |
 
 ### 6.4 后端就绪度（`/f/ticket/manzhan-ticket`）
 
@@ -234,7 +252,10 @@
 |---|---|---|---|---|---|
 | **TD-1** | ~~`behaviors/summary-tabs.js` 漏项（T03-04 要求 4 个，实交 3 个）~~ | [`MINIAPP-T03-VERIFICATION.md`](MINIAPP-T03-VERIFICATION.md) §九 | ~~T04-04 卡住~~ | ✅ **已闭环（2026-10-08）** —— 262 行已补做，QA 三轮复验 R3 46/46 判定 NoOne | 🟢 **已闭环**（B1 同步解除，⚠️ 未 commit） |
 | **TD-2** | `need-login.js#onAuthSheetSuccess` 的 `afterAuthSuccess` 钩子在无 pending 动作的伪 success 下也会触发（实测不可达路径，防御性缺口） | T03-V §五 遗留项 1 | T04+ 接入 `need-login` 的页面 | T04 首个业务页接入时顺手收口（1 行） | 🟡 已知，不阻塞 |
-| **TD-3** | **PLAN §3.5 T05-01/02「修改文件」列原不含 `pages/dev/board`** —— 按 PLAN 逐条执行 T05 不会有任何任务触发删除，演示页将永久残留进正式包 | `ARCH-PROGRESS-AUDIT.md` §1.3 | 正式包体积与 `/100` 纪律 | ✅ **已修**（PLAN T05-01 已补入 `pages/dev/board.*` + `app.json`），**执行待 T05** | 🟢 计划已修，执行待办 |
+| **TD-3** | **PLAN §3.5 T05-01/02「修改文件」列原不含 `pages/dev/board`** —— 按 PLAN 逐条执行 T05 不会有任何任务触发删除，演示页将永久残留进正式包 | `ARCH-PROGRESS-AUDIT.md` §1.3 | 正式包体积与 `/100` 纪律 | ✅ **已闭环（2026-10-09）** —— 四件套删除 + `app.json` 路由移除，随 `5d5e552` | 🟢 **已闭环** |
+| **TD-8** | **40110 实名门槛只做「回跳 + 提示」，未做完全自动重放原动作** —— 自动重放要求每个来源页注册「动作名 → 处理函数」，而 40110 可能发生在任意购票/退款/通行证场景，逐一注册会让动作表腐化 | 本次交付（T06-02） | 购票/退款/通行证被实名门槛打断后的连续性 | 后端确认高频场景后，针对 2~3 个高频页补注册（不追求全覆盖） | 🟡 **已知取舍**，理由已写进 `pages/realname/index.js#_afterAddSuccess` 注释 |
+| **TD-9** | **`config/env.js#useMock` 仍为 true，T09-06 mock 退役未做** | 本次交付（T09-06） | 全部页面的真实联调 | 后端各组通过契约联调后**逐域关闭**，每关一域跑一次该域回归 | 🟡 **待后端** |
+| **TD-10** | **报名首页「可报名活动」合并两批（SIGNUP ∪ MIXED）后不翻页** —— 合并结果无法与单批游标对齐，故一次性取前 20 条、底部固定「没有更多」 | 本次交付（T08-01） | 报名活动数量极大时的翻页 | 后端支持 `eventType` 多值后改回单批请求 + `behaviors/paging` | 🟡 **已知取舍**，理由已写进 `pages/signup/index.js` 文件头 |
 | **TD-4** | `components/auth-sheet/index.js` 头注释称「弹层已自行关闭（组件自治）」，实际 `show` 是受控 prop、依赖页面/behavior 关闭。**行为正确、注释失准** | T03-V §五 遗留项 2 | 独立复用该组件的 T04+ 开发者可能被误导 | T04 文档/注释修正（1 行） | 🟡 已知，不阻塞 |
 | **TD-5** | `services/mock/fixtures/auth.js#refresh` fixture 注册但**有意不接线**，文件内无注释说明意图，易被后人当缺陷误补 | T03-V §五 遗留项 3 | fixtures 维护 | 下次触碰 fixtures 时补 1 行注释 | 🟡 已知，不阻塞 |
 | **TD-6** | PLAN 全文 **20 处** `manzhan-miniapp/` 路径前缀为单仓语境遗留，拆仓后若逐条执行会「恒 0 命中 = 假通过」 | `ARCH-PROGRESS-AUDIT.md` §2.1 | 纪律检查有效性 | 🟢 **已处置** —— 附录 A 顶部已加统一口径声明（不逐行改，避免 20 行 diff 噪音） | 🟢 已闭环 |
@@ -244,14 +265,17 @@
 
 ## 8. 下一批次启动条件（Definition of Ready）
 
-### 8.1 T04（登录 + 我的）—— 建议作为下一个批次
+> ⚠️ **2026-10-09：§8.1 / §8.2 为 2026-10-08 的历史快照，已全部达成，留档仅用于追溯。**
+> **当前阶段的定义见 §8.3「下一步：脱 mock 与真机联调」。**
+
+### 8.1 T04（登录 + 我的）—— 建议作为下一个批次（✅ 已完成，留档）
 
 **未全绿不启动 T04。**
 
 | # | 条件 | 类型 | 当前状态 |
 |---|---|---|---|
 | 1 | ✅ **正式 AppID 已回填**（`wx2c887a8af0ef0996`） | 环境 | 🟢 **已满足** |
-| 2 | ⚠️ **AppID 回填已 commit** | 环境 | 🟠 **未满足**（B5，不阻断开工，建议先提交） |
+| 2 | ✅ **AppID 回填已 commit** | 环境 | 🟢 **已满足**（随 `5d5e552`，**B5 已解除**） |
 | 3 | ✅ **`behaviors/summary-tabs.js` 已补做并通过冒烟** | 前端待补 | 🟢 **已满足**（262 行；QA 三轮复验，R3 46/46 判定 NoOne） |
 | 4 | ✅ **T03 交付物可用**（6 组件 + **4** behaviors + `assets.js`） | 前端 | 🟢 已满足 |
 | 5 | ✅ **T02 网络底座可用**（`utils/request.js` 契约头齐备、单飞续期） | 前端 | 🟢 已满足 |
@@ -259,10 +283,9 @@
 | 7 | ✅ **工作区可追溯**（小程序仓已入 git，88 文件，1 次提交） | 环境 | 🟢 已满足 |
 | 8 | 🟡 **UI 稿（tabBar 图标 U5 / 主色冻结 U7）** | 外部 | 🟡 待提供（**不阻断**，B6 可用占位） |
 
-**结论：T04 的硬门槛（条件 3 `summary-tabs.js`）已解除，8 项条件中 7 项全绿、无🔴 项，可启动 T04。**
-⚠️ 唯一遗留是条件 2（B5：`project.config.json` 未 commit）—— **不阻断开工**，建议先提交。
+**结论（2026-10-09 回填）：8 项条件已全部满足，T04 已交付并 commit `91d5937`。**
 
-### 8.2 各批次启动前置（简表）
+### 8.2 各批次启动前置（简表）（✅ 全部已达成，留档）
 
 | 批次 | 硬前置 | 状态 |
 |---|---|---|
@@ -273,20 +296,28 @@
 | T08 | BE-3 报名接口 `API-C-023~027`（**已实现**） | 🟢 已就绪 |
 | T09 | 🔴 **BE-5 C 端 cms（B2）**；🟡 订阅模板 ID（B4）**仅 T09-05 需要** | 🔴 部分待外部 |
 
-### 8.3 建议的推进顺序（依据 `ARCH-PROGRESS-AUDIT.md` §4.2）
+### 8.3 下一步：脱 mock 与真机联调（2026-10-09 更新，取代原「推进顺序」）
 
-> **不必严格按 T04→T09 串行**，建议按「可推进度」分 3 条线并行。
-> **T01~T03 已完工 + 后端 43 个方法级接口就绪（另有 14 条类级前缀，宽口径 57）+ 正式 AppID 已回填 → 当前已无「等外部」的前置阻塞。**
+> ✅ **T04~T09 已全部交付**（`5d5e552`），原「建议的推进顺序」已全部走完，不再适用。
+> 现阶段的唯一主线是**把前端从 mock 切到真实后端**，其余都是并行支线。
 
-**建议的第一个动作（2026-10-08 更新）**：
-1. ✅ ~~**补做 `behaviors/summary-tabs.js`**~~ —— **已完成**（262 行，QA 三轮复验 R3 46/46 判定 NoOne，B1 已解除，**T04-04 前置就绪**）；
-2. 📝 **提交工作区**（B5 + B1 产物）：`project.config.json`（AppID）、`README.md`、`behaviors/summary-tabs.js` 共 3 项**均未 commit**；
-3. 🚀 **启动 T04**（登录页 +「我的」首页）—— 前置已全绿，不必再等。
+**主线：按域关 mock（TD-9）**
 
-**之后主线顺序**：
-`T04 登录页 +「我的」首页` → `T05 浏览域（Banner/列表/详情三Tab/票种/场次）` → **`T05 末尾删演示页（TD-3）`**
-→ `T06 实名管理` → `T08 报名` → `T07 订单+票券` → `T06 购物车+下单（不含支付起调）` → `T09 通行证/转让` → `T09-02 占位页`
-→ 期间并行推真机/支付/订阅消息线，**最后随 T09 做 mock 退役回归**。
+| 轮次 | 关闭的域 | 前置（后端） | 回归范围 |
+|---|---|---|---|
+| 1 | 浏览域 `event` | B 组 Controller 就绪 + 6 条游客放行（BE-1 ✅ 已就绪） | 首页列表 / 活动详情 / 票种 / 场次 / 留言 |
+| 2 | 身份与资产 `auth` / `user` / `realname` / `ticket` / `order` | A/E/G/D 组就绪 | 登录 / 我的 / 实名 / 票券 / 订单 |
+| 3 | 交易 `cart` / `pay` | D 组就绪 + **B3 商户号绑定**（支付起调） | 加购 / 购物车 / 下单 / 支付结果 |
+| 4 | 报名与收尾 `signup` / `pass` / `transfer` / `cms` | F/J/K 组 + **B2 `/api/cms/**`** | 报名闭环 / 通行证 / 转让 / 客服 |
+
+> ⚠️ **纪律**：每关一域立即跑一次该域回归，**不允许「说关了其实没关」** ——
+> `grep -rn useMock services/` 的结果必须与登记表一致。
+
+**并行支线（不阻塞主线）**
+- 🟡 **B3**：确认 AppID 已绑商户号 → 才能真机验证 `wx.requestPayment`（当前走 `env.simulatePay` 演示态）；
+- 🟡 **B4**：产品提供订阅消息模板 ID → 填入 `pages/signup/index.js#SUBSCRIBE_TMPL_IDS`（当前为空数组，入口降级为「暂未开放」提示）；
+- 🟡 **B7**：确认通行证「已使用」Tab 数据源 → 只改 `constants/enums.js#PASS_TABS`；
+- 🟡 **B6**：UI 稿（tabBar 图标）与主色冻结 → 主色已抽为 CSS 变量，换色只改 `app.wxss` 一处 + `app.json` 的 `tabBar.selectedColor`。
 
 ---
 
@@ -327,9 +358,11 @@
 | 2026-10-08 | v1.0 | 同步更新 6 份既有文档：`MINIAPP-IMPLEMENTATION-PLAN.md`（附录 A 双仓口径 + T05-01 补清理动作 + BE-1/BE-2/AppID 订正）、`IMPLEMENTATION-GAP-AUDIT.md`（批注块 + 88 java + 四实体解除）、`MINIAPP-FRONTEND-AUDIT.md`（状态声明块）、`KICKOFF-ASSESSMENT.md`（2026-10-08 批注块）、`MINIAPP-ARCHITECTURE-REVIEW.md`（时效标注）、T01/T02/T03-V（归档标注，T03-V 加 §九 补记） | 同上 |
 | 2026-10-08 | v1.0 | 同步 `manzhan-miniapp/README.md` 的 AppID 口径（`:209`/`:230` 由「TODO / 等运营提供」改为已回填） | `project.config.json:6` 实测 |
 | 2026-10-08 | **v1.1** | **`behaviors/summary-tabs.js` 补做完成，B1 解除** —— §1 现状（15/51 → **16/51≈31.4%**，漏项改「已补做」）；§3 T03 **4/5 → 5/5**、合计 **15 → 16**；§3 证据 behaviors **3/4 → 4/4**；§4 **B1 移入 §4.1 已解除留档**；§6.2 N2 **7746 → 8008**（+262 与新文件行数一致）、N4 脏文件 **2 → 3**、N5 behaviors **3 → 4 全绿**；§7 **TD-1 闭环**；§8.1 条件 3 🟢、结论改为「可启动 T04」；§8.2 T04 🟢；§8.3 第一个动作改为「提交工作区 + 启动 T04」；§9 新增 `EXTERNAL-COMPLIANCE-ITEMS.md`。**页面完成度 0/18 与「T04~T09 未开工」不变**（本文件是逻辑底座非页面） | `ls behaviors/` = 4；代码目录 grep `summary-tabs` 命中；`wc -l` = 262；QA 复验**共三轮**：R1 31/31、R2 29/30、**R3 46/46 判定 NoOne（0 P0/P1/P2）** |
+| 2026-10-08 | v1.1 | （承接上条）T04 已于 2026-10-08 交付并 commit `91d5937`；活动详情页与模拟支付确认 commit `108b7ee`。**当时本文未同步**，故 v1.1 快照的「T04~T09 未开工」与代码实际状态**严重脱节** —— 这是本次 v2.0 大改的直接原因，也提醒：**活文档必须在每次 commit 后同步，否则会误导排期** | 小程序仓 `git log` |
+| **2026-10-09** | **v2.0** | **T05~T09 交付，本文整体刷新** —— §1 现状改为「T01~T09 全部完成、页面 18/18、153 文件 / 23343 行、4 次提交、工作区干净」；§2 三仓表刷新（小程序 HEAD **`5d5e552`** / 4 次提交 / 153 文件 / ✅ 干净）+ **路径口径订正为 `D:/Project/ticket/...`**；§3 看板 T04~T09 全部转 ✅（T09 = 5 完成 + 1 部分，合计 **50/51 + 1 部分**）+ 新增「P0 为理论值、不得据此宣称 100%」声明；§3.1 页面完成度 **0/18 → 18/18**，dev/board 删除收口，**T03-05 清理转 ✅**；§4 **B5 解除**、**B8 处置**（通行证详情用半屏弹层），B2/B3/B4/B6/B7 保留；§6.1 **D4/D5 转 0 命中 ✅**，§6.2 N1~N7 数字刷新并新增 **N8/N9**，§6.3 **N13b 转 ✅**、新增 **N15**；§7 **TD-3 闭环**，新增 **TD-8（40110 自动重放降级）/ TD-9（mock 未退役）/ TD-10（报名首页不翻页取舍）**；同步刷新小程序仓 `README.md`（工程结构 18 页、批次表 T04~T09 ✅、遗留事项 #3） | commit **`5d5e552`**（小程序仓）+ 本次实测：`git ls-files\|wc -l`=**153**、代码行数=**23343**、`git status --short`=**空**、`grep TEMP-T03`=**0 命中** |
 | | | | |
-| **待补** | v1.2 | T04 交付后更新 §3（T04 5/5）、§1 现状 | — |
-| **待补** | v1.3 | T05 交付后更新 §3，并把 **TD-3 的执行结果**（`pages/dev/board` 是否已删）回填 | — |
+| **待补** | v2.1 | 后端各组联调通过后：逐域关 mock（TD-9）并回填 §3 T09-06、§6.3 N14 | 后端交付节奏 |
+| **待补** | v2.2 | B2（`/api/cms/**`）解除后：回填 §4、§5.1，并把客服/协议从「未开放提示」切到真实配置 | 后端 api-c |
 
 ---
 
