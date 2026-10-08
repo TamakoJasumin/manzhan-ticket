@@ -1,6 +1,7 @@
 package com.manzhan.domain.order.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
@@ -30,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -66,6 +68,13 @@ public class OrderService {
 
     /** ORD-04 明细批量查询的分段大小：避免 IN 子句过长（MySQL max_allowed_packet / 参数上限） */
     private static final int CHUNK_SIZE = 500;
+
+    /** ORD-06 客服内部备注（admin_remark）字段长度上限（DDL：VARCHAR(500)） */
+    private static final int ADMIN_REMARK_MAX_LENGTH = 500;
+
+    /** ORD-06 备注追加行的操作时间格式 */
+    private static final DateTimeFormatter REMARK_DATETIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /** ORD-05 差异类型：有支付成功流水但订单缺失 / 尚未支付 */
     public static final String DIFF_PAYMENT_WITHOUT_ORDER = "PAYMENT_WITHOUT_ORDER";
@@ -197,6 +206,52 @@ public class OrderService {
                 "refunds", refunds,
                 "timeline", timeline
         );
+    }
+
+    // ==================== 管理（ORD-06 追加客服备注） ====================
+
+    /**
+     * ORD-06：追加客服内部备注（{@code order.admin_remark}，<b>追加不覆盖</b>）。
+     *
+     * <p>每条备注占一行，格式：
+     * <pre>[yyyy-MM-dd HH:mm:ss 操作人昵称(id=1001)] &lt;备注正文&gt;</pre>
+     * 时间取服务器（Asia/Shanghai）墙上时间；正文超 200 字由 DTO {@code @Size} 拦截。
+     *
+     * <p><b>长度守卫</b>：{@code admin_remark} 为 {@code VARCHAR(500)}。追加后整段长度
+     * {@code > 500} 时<b>拒绝</b>（返回 40002），<b>不静默截断</b>——「追加不覆盖」的语义
+     * 要求历史不可丢。计算：{@code newValue = (old 空 ? "" : old + "\n") + entry}。
+     *
+     * <p><b>落库方式</b>：用 {@link LambdaUpdateWrapper#set} 而非 {@code updateById(entity)}
+     * ——既遵循项目「null 清空走 set」的纪律，也可显式同时刷新 {@code updated_by}。
+     *
+     * @param operatorId   操作人 admin_user.id
+     * @param operatorName 操作人昵称（回退账号；由控制器查出后传入）
+     * @param orderId      订单 ID（不存在抛 40050）
+     * @param remark       备注正文（经 DTO 校验非空且 ≤200 字）
+     * @return 最新订单对象（{@code adminRemark} 为追加后的整段文本）
+     */
+    @Transactional
+    public Order appendAdminRemark(Long operatorId, String operatorName, Long orderId, String remark) {
+        Order order = orderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        String name = operatorName == null ? "" : operatorName;
+        String entry = "[" + LocalDateTime.now().format(REMARK_DATETIME)
+                + " " + name + "(id=" + operatorId + ")] " + remark.trim();
+        String old = order.getAdminRemark();
+        String newValue = (old == null || old.isBlank()) ? entry : old + "\n" + entry;
+        if (newValue.length() > ADMIN_REMARK_MAX_LENGTH) {
+            throw new BizException(40002,
+                    "客服内部备注已达长度上限（" + ADMIN_REMARK_MAX_LENGTH + " 字），请清理后再追加");
+        }
+        orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, orderId)
+                .set(Order::getAdminRemark, newValue)
+                .set(Order::getUpdatedBy, operatorId));
+        order.setAdminRemark(newValue);
+        order.setUpdatedBy(operatorId);
+        return order;
     }
 
     // ==================== 对账（ORD-05，ADM-E06） ====================

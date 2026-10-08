@@ -12,12 +12,15 @@ import com.manzhan.domain.event.error.EventErrorCode;
 import com.manzhan.domain.event.mapper.EventMapper;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import com.manzhan.domain.event.model.EventCopyResult;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 活动与场次领域服务（EVT-01 ~ EVT-11，ADM-C01 ~ C04）。
@@ -127,6 +130,133 @@ public class EventService {
         }
         // TODO order 模块落地后：存在关联订单同样拒绝（41016）
         eventMapper.deleteById(id); // 逻辑删除；场次随活动仅逻辑保留（无物理级联）
+    }
+
+    // ==================== 活动复制（EVT-14，ADM-C08） ====================
+
+    /**
+     * EVT-14：复制活动（结构复制 + 库存归零 + 开售时间清空 + 新活动 DRAFT）。
+     *
+     * <p><b>字段级策略</b>（用户已冻结，逐字段照表执行）：
+     * <ul>
+     *   <li>活动主信息（标题/副标题/封面/类型/起止/城市/场馆/地址/经纬度/面积/详情/提示/公告/排序/备注）
+     *       <b>整体照搬</b>；{@code title} 可被入参覆盖，省略时取 {@code 原标题 + "-副本"}；</li>
+     *   <li>{@code status} 重置 {@code DRAFT}，{@code publishTime / offShelfTime} 置空，{@code viewCount} 归零；</li>
+     *   <li>场次结构照搬，{@code eventId} 指向新活动；</li>
+     *   <li>票种结构照搬，{@code sessionId} 重映射到新场次；{@code totalStock / soldStock / lockedStock /
+     *       availableStock} 归零，{@code saleStartTime / saleEndTime} 置空，{@code status} 重置 {@code DRAFT}；</li>
+     *   <li>{@code createdBy / updatedBy} 一律记为操作人。</li>
+     * </ul>
+     *
+     * <p>新活动不继承源活动的上下架状态与浏览量（未上架）；由人工确认后另行开售。
+     *
+     * @param operatorId    操作人（admin_user.id）
+     * @param sourceEventId 源活动 ID（不存在抛 40050）
+     * @param newTitle      新活动标题（可空 = 原标题 + "-副本"）
+     * @return 复制结果（新活动 id / title / status / 场次数 / 票种数）
+     */
+    @Transactional
+    public EventCopyResult copyEvent(Long operatorId, Long sourceEventId, String newTitle) {
+        Event source = requireEvent(sourceEventId);
+
+        Event copy = new Event();
+        copy.setTitle(newTitle == null || newTitle.isBlank()
+                ? source.getTitle() + "-副本" : newTitle.trim());
+        copy.setSubtitle(source.getSubtitle());
+        copy.setCoverUrl(source.getCoverUrl());
+        copy.setEventType(source.getEventType());
+        copy.setStartTime(source.getStartTime());
+        copy.setEndTime(source.getEndTime());
+        copy.setCity(source.getCity());
+        copy.setVenue(source.getVenue());
+        copy.setAddress(source.getAddress());
+        copy.setLongitude(source.getLongitude());
+        copy.setLatitude(source.getLatitude());
+        copy.setArea(source.getArea());
+        copy.setDetailRich(source.getDetailRich());
+        copy.setRuleTips(source.getRuleTips());
+        copy.setAnnouncement(source.getAnnouncement());
+        copy.setSort(source.getSort());
+        copy.setRemark(source.getRemark());
+        // 重置：未上架、无发布/下架时间、浏览量归零
+        copy.setStatus(Event.STATUS_DRAFT);
+        copy.setPublishTime(null);
+        copy.setOffShelfTime(null);
+        copy.setViewCount(0);
+        copy.setCreatedBy(operatorId);
+        copy.setUpdatedBy(operatorId);
+        eventMapper.insert(copy);
+        Long newEventId = copy.getId();
+
+        // 场次：结构照搬，记录旧 id → 新 id 映射
+        List<EventSession> sourceSessions = eventSessionMapper.selectList(
+                new LambdaQueryWrapper<EventSession>()
+                        .eq(EventSession::getEventId, sourceEventId)
+                        .orderByAsc(EventSession::getSort)
+                        .orderByAsc(EventSession::getId));
+        Map<Long, Long> sessionIdMap = new HashMap<>();
+        for (EventSession src : sourceSessions) {
+            EventSession session = new EventSession();
+            session.setEventId(newEventId);
+            session.setSessionName(src.getSessionName());
+            session.setSessionDate(src.getSessionDate());
+            session.setStartTime(src.getStartTime());
+            session.setEndTime(src.getEndTime());
+            session.setCapacity(src.getCapacity());
+            session.setCheckinRule(src.getCheckinRule());
+            session.setCheckinStartTime(src.getCheckinStartTime());
+            session.setCheckinEndTime(src.getCheckinEndTime());
+            session.setEntryLimitDefault(src.getEntryLimitDefault());
+            session.setStatus(src.getStatus());
+            session.setSort(src.getSort());
+            session.setCreatedBy(operatorId);
+            session.setUpdatedBy(operatorId);
+            eventSessionMapper.insert(session);
+            if (src.getId() != null) {
+                sessionIdMap.put(src.getId(), session.getId());
+            }
+        }
+
+        // 票种：结构照搬，sessionId 重映射；库存归零、开售时间清空、状态 DRAFT
+        List<TicketType> sourceTicketTypes = ticketTypeMapper.selectList(
+                new LambdaQueryWrapper<TicketType>()
+                        .eq(TicketType::getEventId, sourceEventId)
+                        .orderByAsc(TicketType::getSort)
+                        .orderByAsc(TicketType::getId));
+        for (TicketType src : sourceTicketTypes) {
+            TicketType ticketType = new TicketType();
+            ticketType.setEventId(newEventId);
+            ticketType.setSessionId(src.getSessionId() == null ? null : sessionIdMap.get(src.getSessionId()));
+            ticketType.setSessionBindType(src.getSessionBindType());
+            ticketType.setName(src.getName());
+            ticketType.setTicketCategory(src.getTicketCategory());
+            ticketType.setPrice(src.getPrice());
+            ticketType.setOriginalPrice(src.getOriginalPrice());
+            ticketType.setPriceDesc(src.getPriceDesc());
+            ticketType.setEntryLimit(src.getEntryLimit());
+            ticketType.setLimitPerOrder(src.getLimitPerOrder());
+            ticketType.setLimitPerIdcard(src.getLimitPerIdcard());
+            ticketType.setLimitPerUser(src.getLimitPerUser());
+            ticketType.setLimitScope(src.getLimitScope());
+            ticketType.setRefundRollbackStock(src.getRefundRollbackStock());
+            ticketType.setDescription(src.getDescription());
+            ticketType.setPurchaseNotice(src.getPurchaseNotice());
+            ticketType.setSort(src.getSort());
+            // 重置：库存归零、开售时间清空、状态 DRAFT
+            ticketType.setTotalStock(0);
+            ticketType.setSoldStock(0);
+            ticketType.setLockedStock(0);
+            ticketType.setAvailableStock(0);
+            ticketType.setSaleStartTime(null);
+            ticketType.setSaleEndTime(null);
+            ticketType.setStatus(TicketType.STATUS_DRAFT);
+            ticketType.setCreatedBy(operatorId);
+            ticketType.setUpdatedBy(operatorId);
+            ticketTypeMapper.insert(ticketType);
+        }
+
+        return new EventCopyResult(newEventId, copy.getTitle(), Event.STATUS_DRAFT,
+                sourceSessions.size(), sourceTicketTypes.size());
     }
 
     /** EVT-06：上架。至少 1 场次 + 1 票种；幂等；审核门槛见类注释。 */

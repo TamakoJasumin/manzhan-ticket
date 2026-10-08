@@ -2,8 +2,14 @@ package com.manzhan.domain.report.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.domain.event.entity.Event;
 import com.manzhan.domain.event.entity.EventSession;
+import com.manzhan.domain.event.entity.TicketType;
+import com.manzhan.domain.event.mapper.EventMapper;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
+import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.entity.OrderItem;
 import com.manzhan.domain.order.entity.RefundApply;
@@ -12,6 +18,7 @@ import com.manzhan.domain.order.mapper.OrderMapper;
 import com.manzhan.domain.order.mapper.RefundApplyMapper;
 import com.manzhan.domain.report.model.RefundReportVo;
 import com.manzhan.domain.report.model.SessionReportVo;
+import com.manzhan.domain.report.model.TicketTypeStatsVo;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.ticket.entity.Ticket;
 import com.manzhan.domain.ticket.entity.VerifyRecord;
@@ -27,6 +34,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +88,8 @@ public class ReportService {
     private final SignupRecordMapper signupRecordMapper;
     private final EventSessionMapper eventSessionMapper;
     private final RefundApplyMapper refundApplyMapper;
+    private final TicketTypeMapper ticketTypeMapper;
+    private final EventMapper eventMapper;
 
     public ReportService(OrderMapper orderMapper,
                          OrderItemMapper orderItemMapper,
@@ -87,7 +97,9 @@ public class ReportService {
                          VerifyRecordMapper verifyRecordMapper,
                          SignupRecordMapper signupRecordMapper,
                          EventSessionMapper eventSessionMapper,
-                         RefundApplyMapper refundApplyMapper) {
+                         RefundApplyMapper refundApplyMapper,
+                         TicketTypeMapper ticketTypeMapper,
+                         EventMapper eventMapper) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.ticketMapper = ticketMapper;
@@ -95,6 +107,8 @@ public class ReportService {
         this.signupRecordMapper = signupRecordMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.refundApplyMapper = refundApplyMapper;
+        this.ticketTypeMapper = ticketTypeMapper;
+        this.eventMapper = eventMapper;
     }
 
     // ==================== DASH-01 实时销售概览 ====================
@@ -449,6 +463,188 @@ public class ReportService {
 
         return new RefundReportVo(applies.size(), refundCount, refundAmount, yuan(refundAmount),
                 avgHandleHours(applies), reasonDistribution(applies), rows);
+    }
+
+    // ==================== TT-11 单票种销售统计 ====================
+
+    /**
+     * TT-11：单票种统计（ADM-D07，契约 §5.4）。
+     *
+     * <p>本方法放在 {@code report} 域而非 {@code TicketTypeService}：它是<b>跨域只读聚合</b>
+     * （订单 + 明细 + 票券 + 核销），与报表同属一类，且需复用同一组口径常量
+     * （已支付订单状态集、票券 VOIDED、核销 {@code is_revoked=0}）。
+     *
+     * <p><b>退款额分摊口径</b>（务必保留，勿改为「按订单整单计入」）：{@code refund_apply}
+     * 表<b>无 {@code ticket_type_id}</b>，按订单归属统计会让多票种订单的退款被重复计入本票种。
+     * 因此按「该票种在本订单明细金额占比」分摊：
+     * {@code refundAmount = Σ_{退款成功} actual_amount × (本票种 order_item.total_amount ÷ 本订单 pay_amount)}；
+     * 单票种订单（本业务主流）分摊系数为 1，等价于报表口径。
+     *
+     * @param ticketTypeId 票种 ID（不存在抛 40050）
+     * @param startTime    统计区间起（作用于 {@code order.pay_time} 与 {@code refund_apply.refund_time}；可空 = 全周期）
+     * @param endTime      统计区间止
+     * @return 单票种统计 VO
+     */
+    public TicketTypeStatsVo ticketTypeStats(Long ticketTypeId, LocalDateTime startTime, LocalDateTime endTime) {
+        TicketType ticketType = ticketTypeMapper.selectById(ticketTypeId);
+        if (ticketType == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        Long eventId = ticketType.getEventId();
+        Event event = eventId == null ? null : eventMapper.selectById(eventId);
+        EventSession session = ticketType.getSessionId() == null ? null
+                : eventSessionMapper.selectById(ticketType.getSessionId());
+
+        // ① 已支付订单（该票种所属活动），可选按支付时间过滤
+        LambdaQueryWrapper<Order> orderWrapper = new LambdaQueryWrapper<>();
+        orderWrapper.in(Order::getStatus, PAID_ORDER_STATUSES);
+        if (eventId != null) {
+            orderWrapper.eq(Order::getEventId, eventId);
+        }
+        if (startTime != null) {
+            orderWrapper.ge(Order::getPayTime, startTime);
+        }
+        if (endTime != null) {
+            orderWrapper.le(Order::getPayTime, endTime);
+        }
+        Set<Long> paidOrderIds = orderMapper.selectList(orderWrapper).stream()
+                .map(Order::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        // ② 该票种的订单明细聚合：销量 / 销售额 / 关联订单数
+        long soldQuantity = 0L;
+        long salesAmount = 0L;
+        Set<Long> orderIdsOfType = new HashSet<>();
+        if (!paidOrderIds.isEmpty()) {
+            LambdaQueryWrapper<OrderItem> itemWrapper = new LambdaQueryWrapper<>();
+            itemWrapper.eq(OrderItem::getTicketTypeId, ticketTypeId)
+                    .in(OrderItem::getOrderId, paidOrderIds);
+            for (OrderItem item : orderItemMapper.selectList(itemWrapper)) {
+                soldQuantity += item.getQuantity() == null ? 0L : item.getQuantity();
+                salesAmount += item.getTotalAmount() == null ? 0L : item.getTotalAmount();
+                if (item.getOrderId() != null) {
+                    orderIdsOfType.add(item.getOrderId());
+                }
+            }
+        }
+        long orderCount = orderIdsOfType.size();
+
+        // ③ 退款额：按该票种在本订单明细金额占比分摊（口径见方法注释）
+        long refundAmount = 0L;
+        if (eventId != null) {
+            LambdaQueryWrapper<RefundApply> refundWrapper = new LambdaQueryWrapper<>();
+            refundWrapper.eq(RefundApply::getStatus, RefundApply.STATUS_REFUNDED);
+            refundWrapper.eq(RefundApply::getEventId, eventId);
+            if (startTime != null) {
+                refundWrapper.ge(RefundApply::getRefundTime, startTime);
+            }
+            if (endTime != null) {
+                refundWrapper.le(RefundApply::getRefundTime, endTime);
+            }
+            for (RefundApply apply : refundApplyMapper.selectList(refundWrapper)) {
+                long base = apply.getActualAmount() != null ? apply.getActualAmount()
+                        : (apply.getApplyAmount() == null ? 0L : apply.getApplyAmount());
+                if (base <= 0L || apply.getOrderId() == null) {
+                    continue;
+                }
+                Order order = orderMapper.selectById(apply.getOrderId());
+                if (order == null) {
+                    continue;
+                }
+                long orderPayAmount = order.getPayAmount() == null ? 0L : order.getPayAmount();
+                if (orderPayAmount <= 0L) {
+                    continue;
+                }
+                long portion = portionAmount(apply.getOrderId(), ticketTypeId);
+                if (portion <= 0L) {
+                    continue;
+                }
+                refundAmount += allocate(base, portion, orderPayAmount);
+            }
+        }
+
+        // ④ 出票量 / 作废数（补发票 COMPENSATE 不计入售出）
+        List<Ticket> tickets = ticketMapper.selectList(
+                new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketTypeId, ticketTypeId));
+        long issuedCount = 0L;
+        long voidedCount = 0L;
+        List<Long> ticketIds = new ArrayList<>(tickets.size());
+        for (Ticket ticket : tickets) {
+            if (ticket.getId() != null) {
+                ticketIds.add(ticket.getId());
+            }
+            if (Ticket.STATUS_VOIDED.equals(ticket.getStatus())) {
+                voidedCount++;
+            } else if (!Ticket.SOURCE_COMPENSATE.equals(ticket.getSource())) {
+                issuedCount++;
+            }
+        }
+
+        // ⑤ 核销：已核销票券数（去重）+ 入场人次（记录条数），is_revoked = 0
+        long usedCount = 0L;
+        long entryCount = 0L;
+        if (!ticketIds.isEmpty()) {
+            QueryWrapper<VerifyRecord> verifyWrapper = new QueryWrapper<>();
+            verifyWrapper.eq("is_revoked", 0).in("ticket_id", ticketIds);
+            List<VerifyRecord> records = verifyRecordMapper.selectList(verifyWrapper);
+            entryCount = records.size();
+            usedCount = records.stream()
+                    .map(VerifyRecord::getTicketId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .count();
+        }
+
+        BigDecimal verifyRate = divide(usedCount, issuedCount);
+
+        return new TicketTypeStatsVo(
+                ticketType.getId(),
+                ticketType.getName(),
+                eventId,
+                event == null ? null : event.getTitle(),
+                ticketType.getSessionId(),
+                session == null ? null : session.getSessionName(),
+                ticketType.getTicketCategory(),
+                ticketType.getPrice(),
+                ticketType.getTotalStock(),
+                ticketType.getSoldStock(),
+                ticketType.getLockedStock(),
+                ticketType.getAvailableStock(),
+                soldQuantity,
+                orderCount,
+                salesAmount,
+                yuan(salesAmount),
+                refundAmount,
+                yuan(refundAmount),
+                salesAmount - refundAmount,
+                issuedCount,
+                voidedCount,
+                usedCount,
+                entryCount,
+                verifyRate,
+                startTime,
+                endTime);
+    }
+
+    /** 该票种在某订单中的明细金额合计（分），用于退款分摊。 */
+    private long portionAmount(Long orderId, Long ticketTypeId) {
+        List<OrderItem> items = orderItemMapper.selectList(new LambdaQueryWrapper<OrderItem>()
+                .eq(OrderItem::getOrderId, orderId)
+                .eq(OrderItem::getTicketTypeId, ticketTypeId));
+        long sum = 0L;
+        for (OrderItem item : items) {
+            sum += item.getTotalAmount() == null ? 0L : item.getTotalAmount();
+        }
+        return sum;
+    }
+
+    /** 分摊：{@code refundBase × portion ÷ orderPayAmount}，四舍五入到「分」。 */
+    private static long allocate(long refundBase, long portion, long orderPayAmount) {
+        return BigDecimal.valueOf(refundBase)
+                .multiply(BigDecimal.valueOf(portion))
+                .divide(BigDecimal.valueOf(orderPayAmount), 0, RoundingMode.HALF_UP)
+                .longValue();
     }
 
     // ==================== 内部：通用工具（订单） ====================

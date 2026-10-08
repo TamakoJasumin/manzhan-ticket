@@ -171,6 +171,17 @@ public class SensitiveWordService {
     }
 
     /**
+     * CMS-12 只读衍生统计：启用中敏感词条数（随 {@code GET /cms/audit-rules} 返回，让运营
+     * 知道审核规则作用在多大的词库上）。词表本身不由审核规则维护。
+     */
+    public long enabledWordCount() {
+        Long count = sensitiveWordMapper.selectCount(
+                new LambdaQueryWrapper<SensitiveWord>()
+                        .eq(SensitiveWord::getStatus, SensitiveWord.STATUS_ENABLED));
+        return count == null ? 0L : count;
+    }
+
+    /**
      * 【已知未完成点】刷新敏感词缓存。
      *
      * <p>契约 MSG-05/06 要求词库变更后「立即刷新缓存」。当前项目既没有 C 端敏感词过滤组件，
@@ -275,6 +286,10 @@ public class SensitiveWordService {
      * @return 动作：无命中 → {@link #INTERCEPT_NONE}
      */
     public String resolveInterceptType(List<SensitiveWord> hits) {
+        // TODO(CMS-12，本批不实现)：可选增强 —— 读取 cms_config(config_key='audit.rules') 的
+        //  levelAction 映射，用「配置的动作策略」覆盖下面的 level→动作 硬编码映射。
+        //  本批只提供审核规则的读写接口并把默认包写入配置；此消费改造会波及 C 端留言链路
+        //  （小程序），故留待后续批次，方法签名与调用点位保持不变。
         if (hits == null || hits.isEmpty()) {
             return INTERCEPT_NONE;
         }

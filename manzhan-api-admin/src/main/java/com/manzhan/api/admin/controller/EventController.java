@@ -3,6 +3,7 @@ package com.manzhan.api.admin.controller;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.manzhan.api.admin.aspect.OperationLog;
+import com.manzhan.api.admin.dto.event.EventCopyRequest;
 import com.manzhan.api.admin.dto.event.EventReviewRequest;
 import com.manzhan.api.admin.dto.event.EventSaveRequest;
 import com.manzhan.api.admin.dto.event.EventSessionRequest;
@@ -16,6 +17,7 @@ import com.manzhan.domain.event.entity.EventSession;
 import com.manzhan.domain.event.entity.TicketType;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import com.manzhan.domain.event.model.EventCopyResult;
 import com.manzhan.domain.event.service.EventService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -176,6 +178,22 @@ public class EventController {
     public R<Void> delete(@PathVariable Long id) {
         eventService.deleteEvent(id);
         return R.ok();
+    }
+
+    /**
+     * EVT-14 复制活动（ADM-C08）。
+     *
+     * <p>结构复制 + 库存归零 + 开售时间清空 + 新活动 DRAFT；标题省略时默认「原标题-副本」。
+     * 请求体可省略。
+     */
+    @PostMapping("/{id}/copy")
+    @PreAuthorize("@admAuth.has('adm:event:copy')")
+    @OperationLog(module = "活动管理", action = "复制活动", targetType = "event")
+    @Operation(summary = "复制活动", description = "结构复制场次与票种；库存/开售时间重置；新活动为草稿；返回新活动 id 与统计")
+    public R<EventCopyResult> copy(@PathVariable Long id,
+                                   @RequestBody(required = false) EventCopyRequest request) {
+        String title = request == null ? null : request.title();
+        return R.ok(eventService.copyEvent(SecurityUtils.currentPrincipal().adminId(), id, title));
     }
 
     /** EVT-06 上架（至少 1 场次 + 1 票种；幂等）。 */

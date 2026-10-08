@@ -1,6 +1,7 @@
 package com.manzhan.api.admin.controller;
 
 import com.manzhan.api.admin.aspect.OperationLog;
+import com.manzhan.api.admin.dto.cms.AuditRulesRequest;
 import com.manzhan.api.admin.dto.cms.BannerSaveRequest;
 import com.manzhan.api.admin.dto.cms.CmsConfigSaveRequest;
 import com.manzhan.api.admin.dto.cms.NoticeSaveRequest;
@@ -12,6 +13,7 @@ import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.admin.entity.Banner;
 import com.manzhan.domain.admin.entity.CmsConfig;
+import com.manzhan.domain.admin.model.AuditRulesVo;
 import com.manzhan.domain.admin.service.CmsService;
 import com.manzhan.domain.message.entity.Notice;
 import io.swagger.v3.oas.annotations.Operation;
@@ -184,6 +186,41 @@ public class CmsController {
                 SecurityUtils.currentPrincipal().adminId(), configKey,
                 request.configName(), request.configGroup(), request.content(),
                 request.contentType(), request.remark(), request.status());
+        return R.ok(Map.of("id", id));
+    }
+
+    // ==================== 内容审核规则（CMS-12） ====================
+
+    /**
+     * CMS-12 读取内容审核规则（整包单例）。
+     *
+     * <p>不存在时返回内置默认包（{@code defaultAction=REJECT}，不落库）；响应附带
+     * 只读衍生统计 {@code enabledWordCount}（启用中敏感词数）。
+     * GET / POST 均挂 {@code adm:cms:config:edit}（契约明确指定）。
+     */
+    @GetMapping("/audit-rules")
+    @PreAuthorize("@admAuth.has('adm:cms:config:edit')")
+    @Operation(summary = "读取审核规则", description = "整包规则 JSON；不存在返回默认包；附带启用中敏感词数")
+    public R<AuditRulesVo> getAuditRules() {
+        return R.ok(cmsService.getAuditRules());
+    }
+
+    /** CMS-12 保存内容审核规则（整包 upsert 单行；非法动作值返回 40002）。 */
+    @PostMapping("/audit-rules")
+    @PreAuthorize("@admAuth.has('adm:cms:config:edit')")
+    @OperationLog(module = "内容管理", action = "保存审核规则", targetType = "cms_config")
+    @Operation(summary = "保存审核规则", description = "整包 upsert；defaultAction/levelAction 取值须在 NONE/REJECT/REVIEW/REPLACE 内")
+    public R<Map<String, Long>> saveAuditRules(@Valid @RequestBody AuditRulesRequest request) {
+        AuditRulesVo rules = new AuditRulesVo(
+                request.enabled() == null || request.enabled(),
+                request.defaultAction(),
+                request.replacement(),
+                request.levelAction(),
+                request.remark(),
+                0L,
+                null,
+                null);
+        Long id = cmsService.saveAuditRules(SecurityUtils.currentPrincipal().adminId(), rules);
         return R.ok(Map.of("id", id));
     }
 

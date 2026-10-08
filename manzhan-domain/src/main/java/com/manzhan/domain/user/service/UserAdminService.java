@@ -25,6 +25,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -67,6 +69,13 @@ public class UserAdminService {
     /** 被审计的动作名 —— 同上，与 controller 里的中文动作名对齐。 */
     public static final String AUDIT_ACTION = "实名明文查看";
 
+    /** USER-05 单次导出行数上限（与 ORD-04 一致：超出引导缩小筛选范围） */
+    private static final long MAX_EXPORT_ROWS = 20000L;
+
+    /** USER-05 导出行时间格式 */
+    private static final DateTimeFormatter EXPORT_DATETIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     private final UserMapper userMapper;
     private final RealnameMapper realnameMapper;
     private final OrderMapper orderMapper;
@@ -107,6 +116,71 @@ public class UserAdminService {
             throw new BizException(CommonErrorCode.NOT_FOUND);
         }
         return user;
+    }
+
+    // ==================== USER-05 用户导出（ADM-J05） ====================
+
+    /**
+     * USER-05：按列表筛选条件取全部用户（<b>不分页</b>），用于异步导出。
+     *
+     * <p>筛选与 {@link #pageUsers} 逐一等价（keyword = userNo/nickname 模糊；status 精确），
+     * 保证「列表页看到的 = 导出的」。
+     *
+     * <p><b>字段最小化</b>：显式 {@code select} 白名单列，<b>不取</b> {@code openid / unionid /
+     * phone_cipher / phone_hash / ban_reason}，也<b>不 join {@code realname} 表</b>——
+     * 从取数源头就杜绝实名明文与密文进入导出链路。
+     *
+     * @throws BizException 超过 {@code 20000} 行时抛 {@code 40002}（提示缩小范围）
+     */
+    public List<User> listForExport(String keyword, String status) {
+        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.and(w -> w.like(User::getUserNo, keyword)
+                    .or().like(User::getNickname, keyword));
+        }
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(User::getStatus, status);
+        }
+        wrapper.orderByDesc(User::getCreatedAt).orderByDesc(User::getId);
+        Long count = userMapper.selectCount(wrapper);
+        if (count != null && count > MAX_EXPORT_ROWS) {
+            throw new BizException(40002,
+                    "导出行数超过上限（" + MAX_EXPORT_ROWS + " 条），请缩小筛选范围后重试");
+        }
+        wrapper.select(User::getId, User::getUserNo, User::getNickname, User::getPhoneMask,
+                User::getStatus, User::getRealnameVerified, User::getRegisterSource,
+                User::getLastLoginAt, User::getCreatedAt);
+        return userMapper.selectList(wrapper);
+    }
+
+    /**
+     * USER-05：把用户列表拼成 CSV 行（首行表头 + 每行 9 列白名单）。
+     *
+     * <p>列：用户ID / 展示ID / 昵称 / 手机号（脱敏）/ 状态 / 是否实名 / 注册来源 / 最近登录 / 注册时间。
+     * 手机号取 {@code phone_mask}（脱敏串，非明文）；<b>无任何实名明文、无 openid/unionid/密文</b>。
+     * 水印由 {@code ExportTaskService} 统一写入首行。
+     */
+    public List<List<String>> userExportRows(List<User> users) {
+        List<List<String>> rows = new ArrayList<>(users.size() + 1);
+        rows.add(List.of("用户ID", "展示ID", "昵称", "手机号", "状态", "是否实名",
+                "注册来源", "最近登录", "注册时间"));
+        for (User user : users) {
+            rows.add(List.of(
+                    user.getId() == null ? "" : String.valueOf(user.getId()),
+                    nvl(user.getUserNo()),
+                    nvl(user.getNickname()),
+                    nvl(user.getPhoneMask()),
+                    nvl(user.getStatus()),
+                    Boolean.TRUE.equals(user.getRealnameVerified()) ? "是" : "否",
+                    nvl(user.getRegisterSource()),
+                    user.getLastLoginAt() == null ? "" : user.getLastLoginAt().format(EXPORT_DATETIME),
+                    user.getCreatedAt() == null ? "" : user.getCreatedAt().format(EXPORT_DATETIME)));
+        }
+        return rows;
+    }
+
+    private String nvl(String value) {
+        return value == null ? "" : value;
     }
 
     /** USER-07：某用户的实名列表（脱敏）。 */

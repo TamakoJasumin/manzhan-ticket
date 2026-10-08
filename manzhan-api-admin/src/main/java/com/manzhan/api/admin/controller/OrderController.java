@@ -3,13 +3,16 @@ package com.manzhan.api.admin.controller;
 import com.manzhan.api.admin.aspect.OperationLog;
 import com.manzhan.api.admin.dto.order.OrderCloseRequest;
 import com.manzhan.api.admin.dto.order.OrderExportRequest;
+import com.manzhan.api.admin.dto.order.OrderRemarkRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
+import com.manzhan.domain.admin.entity.AdminUser;
 import com.manzhan.domain.admin.entity.ExportTask;
+import com.manzhan.domain.admin.mapper.AdminUserMapper;
 import com.manzhan.domain.admin.service.ExportTaskService;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.entity.OrderItem;
@@ -72,10 +75,13 @@ public class OrderController {
 
     private final OrderService orderService;
     private final ExportTaskService exportTaskService;
+    private final AdminUserMapper adminUserMapper;
 
-    public OrderController(OrderService orderService, ExportTaskService exportTaskService) {
+    public OrderController(OrderService orderService, ExportTaskService exportTaskService,
+                           AdminUserMapper adminUserMapper) {
         this.orderService = orderService;
         this.exportTaskService = exportTaskService;
+        this.adminUserMapper = adminUserMapper;
     }
 
     /** ORD-01 订单列表（多条件；昵称/脱敏手机号回填）。 */
@@ -148,6 +154,25 @@ public class OrderController {
                 request.reason());
         return R.ok(Map.of("id", order.getId(), "status", order.getStatus(),
                 "closeTime", order.getCloseTime()));
+    }
+
+    /**
+     * ORD-06 追加客服内部备注（ADM-E08）。
+     *
+     * <p>追加不覆盖：每条备注带「时间戳 + 操作人」独立成行；单条 ≤200 字；整段超 500 字返回 40002。
+     * 操作人昵称由 {@link AdminUserMapper} 查得（回退账号）。
+     */
+    @PostMapping("/{id}/remark")
+    @PreAuthorize("@admAuth.has('adm:order:remark')")
+    @OperationLog(module = "订单管理", action = "追加订单备注", targetType = "order")
+    @Operation(summary = "追加订单备注", description = "追加不覆盖，带时间戳与操作人；单条≤200字；整段≤500字")
+    public R<Map<String, Object>> remark(@PathVariable Long id,
+                                         @Valid @RequestBody OrderRemarkRequest request) {
+        AdminPrincipal principal = SecurityUtils.currentPrincipal();
+        String operatorName = operatorName(principal.adminId());
+        Order order = orderService.appendAdminRemark(principal.adminId(), operatorName, id,
+                request.remark());
+        return R.ok(Map.of("id", order.getId(), "adminRemark", order.getAdminRemark()));
     }
 
     /**
@@ -317,6 +342,18 @@ public class OrderController {
 
     private String nvl(String value) {
         return value == null ? "" : value;
+    }
+
+    /** 操作人昵称（回退账号），用于 ORD-06 备注留痕；与 TicketTypeController.operatorName 同法。 */
+    private String operatorName(Long adminId) {
+        if (adminId == null) {
+            return null;
+        }
+        AdminUser user = adminUserMapper.selectById(adminId);
+        if (user == null) {
+            return null;
+        }
+        return user.getNickname() != null ? user.getNickname() : user.getUsername();
     }
 
     private String cents(Long amount) {

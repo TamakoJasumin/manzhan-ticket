@@ -21,6 +21,8 @@ import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.StockAdjustLogMapper;
 import com.manzhan.domain.event.service.EventService;
 import com.manzhan.domain.event.service.TicketTypeService;
+import com.manzhan.domain.report.model.TicketTypeStatsVo;
+import com.manzhan.domain.report.service.ReportService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -60,17 +62,20 @@ public class TicketTypeController {
     private final EventSessionMapper eventSessionMapper;
     private final StockAdjustLogMapper stockAdjustLogMapper;
     private final AdminUserMapper adminUserMapper;
+    private final ReportService reportService;
 
     public TicketTypeController(TicketTypeService ticketTypeService,
                                 EventMapper eventMapper,
                                 EventSessionMapper eventSessionMapper,
                                 StockAdjustLogMapper stockAdjustLogMapper,
-                                AdminUserMapper adminUserMapper) {
+                                AdminUserMapper adminUserMapper,
+                                ReportService reportService) {
         this.ticketTypeService = ticketTypeService;
         this.eventMapper = eventMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.stockAdjustLogMapper = stockAdjustLogMapper;
         this.adminUserMapper = adminUserMapper;
+        this.reportService = reportService;
     }
 
     /** TT-01 票种列表（含 eventTitle / sessionName）。 */
@@ -123,6 +128,25 @@ public class TicketTypeController {
         map.put("createdAt", tt.getCreatedAt());
         map.put("updatedAt", tt.getUpdatedAt());
         return R.ok(map);
+    }
+
+    /**
+     * TT-11 单票种销售统计（ADM-D07）。
+     *
+     * <p>口径与报表一致（已支付订单 + order_item 聚合 + 票券 VOIDED + 核销 is_revoked=0）；
+     * 金额为「分」并附「元」；核销率 4 位小数、分母 0 返回 null（前端显示「—」）。
+     * 统计区间作用于 {@code order.pay_time} 与 {@code refund_apply.refund_time}，不传即全周期。
+     */
+    @GetMapping("/{id}/stats")
+    @PreAuthorize("@admAuth.has('adm:tickettype:view')")
+    @Operation(summary = "单票种统计", description = "销量/销售额/净收入/出票/核销；可选 startTime/endTime（支付时间与退款时间）")
+    public R<TicketTypeStatsVo> stats(
+            @PathVariable Long id,
+            @RequestParam(required = false)
+            @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime startTime,
+            @RequestParam(required = false)
+            @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime) {
+        return R.ok(reportService.ticketTypeStats(id, startTime, endTime));
     }
 
     /** TT-03 新增票种（DRAFT；库存初始化 total = available）。 */
