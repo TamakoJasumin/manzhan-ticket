@@ -63,6 +63,33 @@ public class CryptoProperties {
      */
     private String qrSignSecret = DEFAULT_QR_SIGN_SECRET;
 
+    /**
+     * <b>demo profile 专用的二维码签名盐</b>（DEMO-LOOP-DESIGN §7.4 D-4）。
+     *
+     * <p><b>为什么需要它</b>：{@code qr_token} 是用 {@link #qrSignSecret} HMAC 签名的，
+     * 而 {@code manzhan-api-admin} <b>没有 application-demo.yml</b>
+     * ⇒ 核销端永远不跑 demo profile、永远用生产盐。
+     * 若演示票也用生产盐，则演示票的签名在核销端<b>天然可验通</b> ——
+     * 把演示票拿到真实核销台扫一下就能成功核销，
+     * 这正是 D-4 要消除的「假票核销」事故面。
+     * 改用独立盐后，跨档位验签<b>必然失败</b>（HMAC 输出随密钥变化）。
+     *
+     * <p><b>⛔ 默认值刻意为 {@code null}，且本类不提供任何内置默认 demo 盐</b>：
+     * <ul>
+     *   <li>默认 null ⇒ {@code QrTokenService} 在 demo profile 下<b>启动即失败</b>
+     *       （fail-fast），而不是静默回落到生产盐 ——
+     *       后者会让 D-4「以为加固了、实际没加固」，是最危险的静默失效；</li>
+     *   <li>不提供内置默认值 ⇒ 盐值只能来自环境变量，
+     *       不会以明文形式进入 Git（与本类 aesKey/hmacKey 的处置口径一致）。</li>
+     * </ul>
+     *
+     * <p>注入位置：{@code application-demo.yml} 的
+     * {@code ${MANZHAN_DEMO_QR_SIGN_SECRET}}，需与生产
+     * {@code ${MANZHAN_CRYPTO_QR_SIGN_SECRET}} <b>取不同值</b>；
+     * {@code QrTokenService} 启动时会断言两者不相等，相同即拒绝启动。
+     */
+    private String demoQrSignSecret;
+
     // ==================== 本地默认密钥（仅供联调，生产必须用环境变量覆盖）====================
 
     /**

@@ -22,6 +22,12 @@
 #   ⇒ 运维无法在 prod 上误开演示档位（要误开必须同时改 SPRING_PROFILES_ACTIVE，
 #      那是明确的越权动作、会留痕）。
 #
+# 【闸 4 · D-4 签名隔离（2026-10-08 补）】：本profile 用**独立二维码签名盐**
+#   （manzhan.crypto.demo-qr-sign-secret ← MANZHAN_DEMO_QR_SIGN_SECRET）。
+#   manzhan-api-admin **没有 application-demo.yml** ⇒ 核销端永远用生产盐
+#   ⇒ 演示票在真实核销端验签**必然失败**，即「假票」在密码学层面不可核销。
+#   缺失或与生产盐同值 ⇒ QrTokenService 启动即失败（fail-fast，不静默回落）。
+#
 # 【纪律】与 application-prod.yml 同一条：只准出现 ${ENV_VAR} 占位符，
 #        不准出现任何明文密码/密钥。
 # =====================================================================
@@ -105,8 +111,21 @@ manzhan:
     aes-key: ${MANZHAN_CRYPTO_AES_KEY}
     # 证件号/ 手机号检索用 HMAC-SHA256 密钥（必须与 aes-key 不同）
     hmac-key: ${MANZHAN_CRYPTO_HMAC_KEY}
-    # 二维码签名密钥（核销端校验用；独立于 JWT 密钥）
+    # 二维码签名密钥 —— ⚠️ 生产值在本profile 下**用不到**，仅用于与demo 值做「不相等」断言。
+    #   （生产核销端永远用生产盐；demo 签发用下面的 demo 盐）
     qr-sign-secret: ${MANZHAN_CRYPTO_QR_SIGN_SECRET}
+    # ===== D-4：演示票独立签名盐（DEMO-LOOP-DESIGN §7.4）=====
+    # ⛔ **本 profile 唯一的二维码签名盐来源**。签发与验签用不同密钥
+    #   ⇒ 演示票拿到生产核销端验签【必然失败】（HMAC 输出随密钥变化）。
+    # 【为什么必须独立盐】manzhan-api-admin **没有 application-demo.yml**
+    #   ⇒ 核销端永远不跑 demo profile、永远用生产盐。
+    #   若这里也填生产盐，演示票的签名在核销端同样能验通
+    #   ⇒ 有人把演示票拿到真实核销台扫一下就「核销成功」（假票核销事故）。
+    # 【纪律】只写 ${ENV_VAR} 占位；**取值必须与 MANZHAN_CRYPTO_QR_SIGN_SECRET 不同**
+    #   —— QrTokenService 启动时会断言两者不相等，相同即拒绝启动。
+    #【未配置会怎样】缺失 ⇒ demo 启动直接失败（fail-fast）。
+    #   ⚠️ 刻意不给默认值：静默回落到生产盐会让本项加固「形同虚设」。
+    demo-qr-sign-secret: ${MANZHAN_DEMO_QR_SIGN_SECRET}
 
   storage:
     type: local
@@ -141,7 +160,13 @@ logging:
 # 3) 注入环境变量（**严禁把真值写回本文件**）：
 #      DEMO_DB_USERNAME / DEMO_DB_PASSWORD
 #      JWT_C_SECRET
-#      MANZHAN_CRYPTO_AES_KEY / MANZHAN_CRYPTO_HMAC_KEY / MANZHAN_CRYPTO_QR_SIGN_SECRET
+#      MANZHAN_CRYPTO_AES_KEY / MANZHAN_CRYPTO_HMAC_KEY
+#      MANZHAN_CRYPTO_QR_SIGN_SECRET  （生产盐；demo 下仅用于「不相等」断言）
+#      MANZHAN_DEMO_QR_SIGN_SECRET    （🔴 D-4 演示独立盐，**必填**，
+#                                        且值必须与上面那个不同；
+#                                        缺失 ⇒ 启动直接失败）
+#      生成演示盐示例（仅本地演示用，勿用于生产）：
+#        head -c 32 /dev/urandom | base64
 #
 # 4) 启动 C 端：
 #      SPRING_PROFILES_ACTIVE=demo mvn -pl manzhan-api-c -am spring-boot:run

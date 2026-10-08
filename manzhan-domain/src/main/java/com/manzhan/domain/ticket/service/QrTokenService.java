@@ -5,12 +5,14 @@ import com.manzhan.domain.config.CryptoProperties;
 import com.manzhan.domain.crypto.SensitiveCrypto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -43,6 +45,32 @@ import java.util.Map;
  *
  * <p><b>版本号</b>：补发时 {@code v + 1}，核销端比对 {@code v == ticket.qr_version}，
  * 旧码立即失效 —— 这是「补发」能作废旧码的机制基础。
+ *
+ * <h3>⛔ demo 档位的独立签名盐（D-4 合规加固）</h3>
+ * <p><b>要解决的问题</b>：本类的 {@code qr_token} 是用
+ * {@link CryptoProperties#getQrSignSecret()} HMAC 签名的。若演示票与生产票用<b>同一个盐</b>，
+ * 那么演示票的签名在生产核销端<b>同样能验通</b> —— 有人把演示票拿到真实核销台
+ * 扫一下即可「核销成功」，即 D-4 所述的< b>假票核销</b>事故面。
+ * <p><b>加固手段</b>：{@code demo} profile 改用独立盐
+ * {@link CryptoProperties#getDemoQrSignSecret()}（{@code MANZHAN_DEMO_QR_SIGN_SECRET}）。
+ * 由于 {@code manzhan-api-admin} <b>不存在 application-demo.yml</b>，
+ * 核销端永远不跑 demo profile、永远用生产盐 ⇒ <b>跨档位验签必然失败</b>
+ * （HMAC 输出随密钥变化，无可用「兼容模式」绕过）。
+ * <p><b>三条纪律</b>：
+ * <ol>
+ *   <li><b>不提供内置 demo 默认盐</b>：缺失即<b>启动失败</b>（fail-fast），
+ *       而不是静默回落到生产盐 —— 后者会让加固「看起来做了、实际没做」；</li>
+ *   <li><b>断言 demo 盐 ≠ 生产盐</b>：配成同一个值时拒绝启动，
+ *       杜绝「注入时手滑复制了生产值」这一最可能的失效方式；</li>
+ *   <li><b>只用 profile 判断，不用支付渠道/provider</b>（见 {@link #resolveSignSecret}）。</li>
+ * </ol>
+ * <p><b>⚠️ 当前核销链路的已知缺口（不属本次改动范围）</b>：
+ * {@link #verify} 目前<b>尚无生产调用方</b>，
+ * {@code VerifyService.verify} 走的是 {@code WHERE qr_token = ?}
+ * <b>精确匹配</b>（其注释「验签待签名组件落地，当前按精确匹配」即指此）。
+ * 因此本类加盐后，<b>核销端要真正「验签失败」仍需接入 {@link #verify}</b>；
+ * 但独立盐是这条链路接入时的<b>必要前置</b>，
+ * 且此刻已消除「演示票与生产票签名不可区分」这一根因。
  */
 @Service
 public class QrTokenService {
@@ -63,7 +91,16 @@ public class QrTokenService {
     /** 凭证类型：通行证 */
     public static final String KIND_PASS = "PASS";
 
-    /** 默认有效期（秒）：qr_token 必填 e 字段，缺省给 1 天，避免调用方漏传 */
+    /**
+     * ⛔唯一允许使用「演示独立盐」的 profile 名（DEMO-LOOP-DESIGN §7.4 D-4）。
+     *
+     * <p>与 {@code WxPayProviderDemo.REQUIRED_PROFILE} 同名同义：
+     * 二者都是「演示档位的唯一通行证」，只是守的东西不同
+     * （一个守支付验签放宽，一个守二维码签名可被真实核销）。
+     */
+    public static final String DEMO_PROFILE = "demo";
+
+    /** 默认有效期（秒）：qr_token 必填e 字段，缺省给 1 天，避免调用方漏传 */
     private static final long DEFAULT_TTL_SECONDS = 86400L;
 
     /** payload 字段名（保持与契约示例一致，便于排障对照） */
@@ -74,8 +111,86 @@ public class QrTokenService {
 
     private final CryptoProperties properties;
 
-    public QrTokenService(CryptoProperties properties) {
+    /**
+     * 本进程实际使用的签名盐（构造时按profile 定死，运行期不可变）。
+     *
+     * <p><b>为什么不在 {@link #sign} 里每次读properties</b>：那样虽然也能取到对的盐，
+     * 但「用哪个盐」就退化成每次签名的隐式判断；定成final 字段后，
+     * 一个进程的生命周期内盐不可能变，跨档位混签在结构上就不可能发生。
+     */
+    private final String activeSignSecret;
+
+    /**
+     * 构造时选定签名盐，并对 demo 档位做 fail-fast 断言。
+     *
+     * @param properties     密钥配置
+     * @param activeProfiles 当前激活 profile（{@code ${spring.profiles.active}}）
+     * @throws IllegalStateException demo 档位下演示盐缺失、或与生产盐相同（拒绝启动）
+     */
+    public QrTokenService(CryptoProperties properties,
+                           @Value("${spring.profiles.active:}") String activeProfiles) {
         this.properties = properties;
+        this.activeSignSecret = resolveSignSecret(properties, activeProfiles);
+    }
+
+    /**
+     * 按profile 选定签名盐。
+     *
+     * <p><b>选择规则（唯一分支，grep 即得全貌）</b>：
+     * <pre>
+     *   profile 含 demo →用 demo-qr-sign-secret（缺失/与生产同值 ⇒ 拒绝启动）
+     *   其他 profile     → 用 qr-sign-secret（生产行为，与改动前逐字节一致）
+     * </pre>
+     *
+     * <p><b>为什么用「profile」而不是「支付渠道/provider」</b>（闸 1硬性要求）：
+     * 支付渠道回答的是「钱怎么收」，二维码签名回答的是「这张票能不能被核销」，
+     * 两者是<b>正交</b>concern。demo 库的票也可能走 stub 支付、
+     * 生产库里未来也可能有别的免支付活动 ⇒ 用 provider 判断会让安全属性
+     * 随支付配置漂移。profile 是<b>部署维度</b>，与「这张票属于哪个环境」一一对应，
+     * 是唯一能承载此语义的显式开关。
+     *
+     * <p><b>为什么不选方案 B（签名串加环境前缀）</b>：那需要核销端校验前缀，
+     * 而核销端在 {@code manzhan-api-admin}（本轮禁改）⇒ 必须改管理端才能拦住，
+     * 且前缀是明文可见的，只能防「误扫」防不了「有人刻意构造」。
+     * 盐值隔离则是<b>密码学层面</b>的：不懂密钥就构造不出合法签名。
+     */
+    private static String resolveSignSecret(CryptoProperties props, String activeProfiles) {
+        String[] profiles = activeProfiles == null ? new String[0] : activeProfiles.split(",");
+        boolean demo = Arrays.stream(profiles)
+                .map(String::trim)
+                .anyMatch(DEMO_PROFILE::equalsIgnoreCase);
+
+        String prodSecret = props.getQrSignSecret();
+        if (!demo) {
+            // 非 demo 档位：与改动前完全一致，不做任何额外校验、不改变任何行为
+            return prodSecret;
+        }
+
+        // ---- 以下仅 demo profile 才会走到 ----
+        String demoSecret = props.getDemoQrSignSecret();
+        if (demoSecret == null || demoSecret.isBlank()) {
+            throw new IllegalStateException(String.format(
+                    "profile=demo 但 manzhan.crypto.demo-qr-sign-secret 未配置。"
+                            + "演示票必须使用独立签名盐（DEMO-LOOP-DESIGN §7.4 D-4），"
+                            + "否则演示票的qr_token 在生产核销端可以验签通过，"
+                            + "存在「假票被真实核销」事故面。"
+                            + "请注入环境变量 MANZHAN_DEMO_QR_SIGN_SECRET，"
+                            + "且其值必须与生产 MANZHAN_CRYPTO_QR_SIGN_SECRET 不同。"
+                            + "（此处刻意不提供内置默认值：静默回落到生产盐 = 加固形同虚设）",
+                    activeProfiles));
+        }
+        if (demoSecret.equals(prodSecret)) {
+            throw new IllegalStateException(String.format(
+                    "profile=demo 且 manzhan.crypto.demo-qr-sign-secret 与生产 qr-sign-secret "
+                            + "取值相同 —— 二者必须不同，否则演示票仍可在生产核销端验签通过，"
+                            + "D-4 加固等于没做。请为 MANZHAN_DEMO_QR_SIGN_SECRET 注入独立随机值。",
+                    activeProfiles));
+        }
+        log.warn("⛔⛔ 二维码签名【演示独立盐】已启用（profile=demo）："
+                + "本环境签发的 qr_token 使用与生产不同的盐，"
+                + "拿到真实核销端（prod/real，永远不跑 demo profile）验签【必然失败】。"
+                + "这是有意为之，不是故障 —— 演示票在技术上不可能被真实核销。");
+        return demoSecret;
     }
 
     // ==================== 签名 ====================
@@ -182,12 +297,12 @@ public class QrTokenService {
         return version + "." + code + "." + kind + "." + expireAtEpoch;
     }
 
-    /** HMAC-SHA256 + Base64Url。 */
+    /** HMAC-SHA256 + Base64Url。<b>用构造期定死的 {@link #activeSignSecret}</b>，不读 properties。 */
     private String sign(String signContent) {
         try {
             Mac mac = Mac.getInstance(HMAC_ALGORITHM);
             mac.init(new SecretKeySpec(
-                    properties.getQrSignSecret().getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
+                    activeSignSecret.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
             byte[] digest = mac.doFinal(signContent.getBytes(StandardCharsets.UTF_8));
             return URL_ENCODER.encodeToString(digest);
         } catch (Exception ex) {

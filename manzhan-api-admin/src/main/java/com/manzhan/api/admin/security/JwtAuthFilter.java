@@ -4,11 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manzhan.common.constant.GlobalConstants;
 import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.common.util.TraceIdUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -35,6 +38,8 @@ import java.util.List;
  * </ol>
  */
 public class JwtAuthFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
 
     private static final String BEARER_PREFIX = "Bearer ";
 
@@ -72,8 +77,24 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         } catch (BizException ex) {
             writeSessionInvalid(response, ex);
             return;
+        } catch (Exception ex) {
+            // Redis 不可用 / 超时等基础设施故障：过滤器层的异常不会进 @RestControllerAdvice，
+            // 直接穿透会变成 Spring 默认错误页（前端拿不到统一响应体）。
+            // 这里 fail-closed 写 503：宁可暂时拒绝，也不在会话无法校验时放行已吊销令牌。
+            log.error("会话校验失败（Redis 等基础设施异常）adminId={} sid={}",
+                    principal.adminId(), principal.sessionId(), ex);
+            writeErrorResponse(response, 503,
+                    CommonErrorCode.SYSTEM_ERROR.code(), CommonErrorCode.SYSTEM_ERROR.message());
+            return;
         }
-        tokenStore.touchAccess(principal.adminId(), principal.sessionId(), tokenProvider.ttl());
+        try {
+            tokenStore.touchAccess(principal.adminId(), principal.sessionId(), tokenProvider.ttl());
+        } catch (Exception ex) {
+            // TTL 续期失败不阻断请求：会话本身已通过校验，只是滑动过期时间没刷新，
+            // 下一次请求会再试。Redis 抖动时避免「校验通过却 500」的体验割裂。
+            log.warn("access 会话续期失败（忽略）adminId={} sid={}",
+                    principal.adminId(), principal.sessionId(), ex);
+        }
 
         List<SimpleGrantedAuthority> authorities = principal.perms().stream()
                 .map(SimpleGrantedAuthority::new)
@@ -96,11 +117,27 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
     /** 写出 {@code 40015} 的统一响应体（HTTP 状态取自错误码本身）。 */
     private void writeSessionInvalid(HttpServletResponse response, BizException ex) throws IOException {
+        writeErrorResponse(response, ex.getHttpStatus(), ex.getCode(), ex.getMessage());
+    }
+
+    /**
+     * 过滤器层写统一响应体 R。
+     *
+     * <p>过滤器先于 DispatcherServlet 执行，抛出的异常不会经过
+     * {@code GlobalExceptionHandler}，因此必须在这里自行产出与契约一致的
+     * {@code {code, message, traceId}} JSON，而不是让 Spring 默认错误页漏出。
+     *
+     * @param status  HTTP 状态（基础设施故障传 503，与业务 500 区分，前端按瞬时故障重试）
+     * @param code    统一错误码（如 50000）
+     * @param message 错误文案
+     */
+    private void writeErrorResponse(HttpServletResponse response, int status,
+                                    int code, String message) throws IOException {
         String traceId = TraceIdUtils.getFromMdc();
-        R<Void> body = R.fail(ex.getCode(), ex.getMessage());
+        R<Void> body = R.fail(code, message);
         body.setTraceId(traceId);
 
-        response.setStatus(ex.getHttpStatus());
+        response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setHeader(GlobalConstants.TRACE_ID_HEADER, traceId);
