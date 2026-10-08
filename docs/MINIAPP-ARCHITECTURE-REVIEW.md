@@ -6,6 +6,37 @@
 > 交叉印证：`docs/IMPLEMENTATION-GAP-AUDIT.md`、`docs/KICKOFF-ASSESSMENT.md`（仅用于核对后端实测结论）
 > 判定口径：**PASS** = 符合；**WARN** = 不阻断但须整改；**FAIL** = 违反契约/PRD，必须在本批或下一批修正
 
+> ### ⚠ 2026-10-08 时效标注（必读）
+>
+> **本文为 2026-10-06 的 T01 期评审快照。评审结论的方向性价值成立，但「评审对象」的规模与部分结论已过期。**
+> **原文一律保留**，**仅追加本标注**，不删改。
+>
+> **① 评审对象文件数已变（🔴 已过期）**：`:4` 的「`manzhan-miniapp/`（**16 个文件**）、`manzhan-api-c/`（21 个 java 文件）」为 2026-10-06 实测值。
+> 2026-10-08 实测：小程序已拆为独立仓 `F:/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**；
+> `manzhan-api-c` 已由 21 个 java 增至 **88 个 java / 14 Controller / 43 个方法级接口**（另有 14 条类级 `@RequestMapping` 路径前缀，宽口径 57）。
+> ⚠️ **口径说明**：43 为**方法级**（`^\s+@(Get|Post|Put|Delete|Patch)Mapping`）真实接口数；类级前缀不计入接口数，**勿再引用「57 mapping」作为接口数**。
+>
+> **② 本文提出的 3 条网络层硬缺口已全部消解（🟢 已解除）**：
+>
+> | 本文 `:14` 提出的缺口 | 消解方式 | 状态 |
+> |---|---|---|
+> | 缺契约必填头 `X-Client-Version` | T02-01（`utils/request.js` 统一请求头） | 🟢 **已解除** |
+> | 完全没有 `refresh` 静默续期（accessToken 仅 2h，每 2h 必踢一次，违反 PRD SYS-001） | T02-02（单飞队列 + 静默续期） | 🟢 **已解除** |
+> | 环境开关手工切、无 `trial/release` 自动感知（release 包会请求 `127.0.0.1` 白屏） | T01-03（`config/env.js` 136 行，自动感知） | 🟢 **已解除** |
+>
+> **③ 另一条风险亦已消解（🟢）**：「API-C-032 POST 共用路径」的匿名发留言风险，
+> 后端已用 `PUBLIC_GET_PATHS` / `PUBLIC_POST_PATHS` **按 HTTP 方法分别声明**规避（`SecurityConfig.java:79-105`）。
+>
+> **④ 仍未解除的两项（🔴 卡点）**：
+> - **C 端 `/api/cms/**` 未实现**（api-c 下 0 个 `CmsController`，管理端有但 C 端无）→ **卡小程序 T09-04**；
+> - `behaviors/summary-tabs.js` 漏项（T03-04 要求但从未创建）→ **卡 T04-04**。
+>
+> **⑤ 一项需运营确认（🟡）**：`project.config.json` 的 `appid` 已于 2026-10-08 08:52 由 `touristappid`
+> 回填为 **`wx2c887a8af0ef0996`**（🟢 本文「AppID 占位」相关结论已过期），
+> 但 **⚠️ 该改动尚未 commit**，且**是否已绑定微信商户号**未知（卡 T06-06 支付）。
+>
+> **→ 现状看板见 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md)（唯一活文档）。**
+
 ---
 
 ## TL;DR

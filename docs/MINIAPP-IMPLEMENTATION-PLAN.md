@@ -11,6 +11,17 @@
 > 5. `docs/IMPLEMENTATION-GAP-AUDIT.md` —— 后端 T01 已完成 / T02~T05 未开工 / api-c mapping = 0
 >
 > **实测起点**：`manzhan-miniapp` 共 **16 个文件 / 490 行**，`app.json` 注册 **2 页**、tabBar **2 项**，契约接口调用数 **0**，P0 完成度 **0%**，且工程**从未提交 git**（`?? manzhan-miniapp/`）。
+>
+> ### ⚠ 2026-10-08 批注说明（必读）
+>
+> 上面的「实测起点」为 **2026-10-07 计划编制时的快照，已彻底过期，不可再作为现状引用**。
+> **2026-10-08 实测现状**：小程序已拆为独立仓 `F:/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**，
+> **T01~T03 已完成**（3 份 QA 复验在档）、**T04~T09 未开工**、业务页面 **0 / 18**、
+> 正式 AppID 已回填 `wx2c887a8af0ef0996`（⚠️ 待 commit）。
+> **唯一真阻塞 = C 端 `/api/cms/**` 未实现（卡 T09-04）**；另有一处前端漏项 `behaviors/summary-tabs.js`（T03-04 要求，卡 T04-04）。
+>
+> **→ 现状看板请以 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md)（唯一活文档）为准**，
+> 不要引用本文任何历史数字作为现状。盘点依据：`ARCH-PROGRESS-AUDIT.md`（架构师 2026-10-08）。
 
 ---
 
@@ -144,7 +155,7 @@ gantt
 | T01-03 | 环境自动感知 `config/env.js` | SYS-001（环境前提） | dev `http://127.0.0.1:8080`（契约 §2.1） | 本批 T01-02 | `config/env.js` | `utils/config.js`（降级为转发层，删手工 `ENV` 开关）、`app.js`（require 切换）、`README.md`（环境章节改写） | 否 | ① develop 下 Console 打印 `envVersion + API_BASE_URL` 为 `127.0.0.1:8080`；② 「预览」生成的 trial 环境下 Console 显示 HTTPS BaseURL 且**不含** `127.0.0.1`；③ `grep -rn "ENV = " manzhan-miniapp/` 零命中 |
 | T01-04 | 工具层与常量层补齐 | SYS-004（兜底文案前提） | — | 本批 T01-03 | `utils/format.js`、`utils/idgen.js`、`utils/emitter.js`、`utils/ui.js`、`utils/api-error.js`、`constants/codes.js`、`constants/enums.js` | 无 | 否 | Console 断言：`format.fen2yuan(5600)==='56.00'`、`format.fen2yuan(32800)==='328.00'`、`format.dateTime('2026-11-15 09:00:00')` 无时区偏移、`idgen.uuid()` 长 36 且两次不等、`codes` 中 `40110` 有中文兜底文案 |
 | T01-05 | `/actuator/health` 自测按钮标注 dev-only | —（消缺） | `pages/index/index` | 本批 T01-03 | 无 | `pages/index/index.js`、`pages/index/index.wxml` | 否 | 非 develop 下按钮不渲染；`grep -rn "wx.request" manzhan-miniapp/pages` 零命中（页面不得绕过网络层） |
-| T01-06 | 正式 AppID 回填（拿到后执行） | SYS-001（真机前提） | `project.config.json` `appid` | 运营提供 AppID（外部依赖） | 无 | `project.config.json` | 是（硬卡点，但**仅影响 T04 真机验证**，不阻塞本批交付） | `grep -n appid manzhan-miniapp/project.config.json` 为非 `touristappid` 的正式值；若本批拿不到则在验收单记 TODO |
+| T01-06 | 正式 AppID 回填（拿到后执行） | SYS-001（真机前提） | `project.config.json` `appid` | ~~运营提供 AppID（外部依赖）~~ 🟢 **已解除：AppID 已于 2026-10-08 08:52 回填** | 无 | `project.config.json` | ~~是（硬卡点，但**仅影响 T04 真机验证**，不阻塞本批交付）~~ 🟢 **已解除** | ✅ **已完成（2026-10-08）**：`project.config.json:6` = `wx2c887a8af0ef0996`，非 `touristappid`。⚠️ **该改动尚未 commit**（`git status` 显示 ` M project.config.json`），须补一次提交；补提交前**不建议直接拿它跑支付/发布** |
 
 **T01 交付物**：进 git 的、三 Tab 可切换的、环境自动感知的工程地基。消解 R4/R11/R12/R20、QA R-3/R-4/R-6/R-8/R-9。
 
@@ -211,7 +222,7 @@ function detail(id) {
 | T03-02 | 骨架屏 + 金额 + 倒计时 + 包体资产 | SYS-004、TIC-006、ME-006 | 契约 §2.1 金额分 / 订单 `expire_time` | 本批 T03-01 | `components/skeleton/*`、`components/price/*`、`components/countdown/*`、`assets/index.js`（base64/SVG 插画，单张 ≤ 5KB，**禁止 PNG 直塞**） | `app.wxss`（CSS 变量：`--color-primary` 等，主色口径待 U7 冻结，换色只改此处） | 否 | `price` 传 `5600` 渲染 `¥56.00`（全站再无第二处 `/100`）；`loading` 场景列表首屏渲染 skeleton；`countdown` 归零时 emit 事件；打包后主包 < 1MB |
 | T03-03 | 分页与加载状态 behaviors | SYS-004（§10.1 到底占位） | 契约 §2.4 `{list,total,pageNum,pageSize,hasNext}` | 本批 T03-01 | `behaviors/paging.js`、`behaviors/load-status.js` | 无 | 否 | 挂了 behavior 的页面自动具备：骨架 → 列表 → `onReachBottom` 翻页 → `hasNext=false` 显示「没有更多活动啦~」→ 下拉刷新重置；`pageSize` 默认 20 且 ≤ 100 |
 | T03-04 | 登录拦截 / 实名门槛 / 状态 Tab behaviors + 授权弹层 | SYS-001、ME-008（前置） | 契约 §7.4 实名门槛矩阵 | 跨批 T02-03、本批 T03-01 | `behaviors/need-login.js`、`behaviors/summary-tabs.js`、`components/auth-sheet/*` | 无 | 否 | ① `requireAuth:true` 页面未登录时唤起 `auth-sheet` **半屏**（不跳页、保留浏览上下文与滚动位置）；② `requireRealname:true` 动作触发实名门槛（实名页 T06 落地前先 Console 告警 + toast 兜底）；③ `summary-tabs` 传入 Tab 定义 + summary API 即渲染角标 |
-| T03-05 | 组件/behaviors 预演看板（**临时**） | SYS-004 | `pages/index` | 本批 T03-01~04 | 无 | `pages/index/index.js/.wxml`（临时演示入口，T04/T05 逐步覆盖） | 否 | 通过 `env.mockScene` 切换 `ok/empty/error/loading` 四态，四组件 + paging 在同一页肉眼可验三态齐全；**T05 结束后演示入口必须删除**（`grep -rn mockScene manzhan-miniapp/pages` 零命中） |
+| T03-05 | 组件/behaviors 预演看板（**临时**） | SYS-004 | `pages/index` | 本批 T03-01~04 | 无 | `pages/index/index.js/.wxml`（临时演示入口，T04/T05 逐步覆盖） | 否 | 通过 `env.mockScene` 切换 `ok/empty/error/loading` 四态，四组件 + paging 在同一页肉眼可验三态齐全；**T05 结束后演示入口必须删除**（`grep -rn mockScene manzhan-miniapp/pages` 零命中）。<br>🟠 **2026-10-08 订正**：① 实际落地形态为**独立页 `pages/dev/board`**（非首页内演示入口）；② 当前**未收口**（`mockScene` 在 `pages/` 下 7 处命中、`TEMP-T03` 3 处命中，全在 `pages/dev/board`）；③ 本条验收标准的**执行归属已补入 §3.5 T05-01「修改文件」列**，按 T05 逐条执行时即可触发删除 |
 
 **T03 交付物**：18 页复用的 UI/逻辑底座。此处 P0 累计 **1 条**（SYS-004）。
 
@@ -233,13 +244,13 @@ function detail(id) {
 
 ---
 
-### 3.5 T05 · 浏览域（首页 + 活动详情 + 留言板）（3 人日 ｜ UI mock 可推进，**真机「未登录可浏览」被 BE-1 硬卡死**）
+### 3.5 T05 · 浏览域（首页 + 活动详情 + 留言板）（3 人日 ｜ UI mock 可推进，~~真机「未登录可浏览」被 BE-1 硬卡死~~ 🟢 **BE-1 已解除（2026-10-08）**）
 
 **覆盖**：QA B-3/B-4、F2 + F3 详情部分；对应 PRD **TIC-001(P1)/002/003/004/005/006/007/012/013(P1★)**。
 
 | 任务ID | 任务名 | 对应 PRD 编号 | 对应页面/接口 | 前置依赖 | 新增文件 | 修改文件 | 是否被后端阻塞 | 验收标准（可实测） |
 |---|---|---|---|---|---|---|---|---|
-| T05-01 | 首页 Banner 推广位 | TIC-001（P1） | API-C-101（§6 仅清单 → mock 优先 + 保留接口位） | 跨批 T03-02 | 无 | `pages/index/index.wxml/.js/.wxss` | mock 可推进（接口属 §6「仅清单」） | `swiper` 可滑动、可点跳活动；无数据时 Banner 区**整体隐藏**而非留白块 |
+| T05-01 | 首页 Banner 推广位 | TIC-001（P1） | API-C-101（§6 仅清单 → mock 优先 + 保留接口位） | 跨批 T03-02 | 无 | `pages/index/index.wxml/.js/.wxss`、**`pages/dev/board.*`（删除四件套，T03-05 临时演示页收口）**、**`app.json`（移除 pages 第 4 项 `pages/dev/board`）** | mock 可推进（接口属 §6「仅清单」） | `swiper` 可滑动、可点跳活动；无数据时 Banner 区**整体隐藏**而非留白块。**＋ 🟠 2026-10-08 补：本任务同时承担 T03-05 的清理收口** —— 删除 `pages/dev/board.{js,json,wxml,wxss}` 四件套并从 `app.json` 的 `pages` 数组移除该项，收口后 `grep -rn "TEMP-T03" .` 与 `grep -rn "mockScene" pages/` 均应 0 命中 |
 | T05-02 | 首页活动卡片列表（分页 + 到底占位） | TIC-003 | API-C-005 `GET /api/events` | 跨批 T03-03、T03-04 | `components/event-card/*` | `pages/index/index.*`（重写，覆盖演示内容）、`services/event.js`（填充） | mock 可推进；**清理 token 后能浏览需 BE-1（WHITELIST 放行 `GET /api/events`）** | 未登录（清掉 storage token）能拉到列表；上拉分页正确；滚到底显示「没有更多活动啦~」；空列表走 `empty-state` |
 | T05-03 | 活动详情页框架（三 Tab + 底部操作栏） | TIC-004 | API-C-006 `GET /api/events/{id}` | 本批 T05-02 | `pages/event/detail.{js,json,wxml,wxss}` | 无 | 同上（需 BE-1 放行 `/events/{id}`） | 三 Tab（活动详情/票种详情/留言板）切换正常，选中态下划线加粗（§10.2）；底部操作栏：购物车图标 + 加入购物车 + 立即购买（红色主按钮）；购票态与报名态按 `eventType` 区分渲染 |
 | T05-04 | 活动详情 Tab：富文本 + 规则提示条 | TIC-005 | API-C-006 的 `detailRich` / `ruleTips` | 本批 T05-03 | 无 | `pages/event/detail.wxml`（`<rich-text>`） | 同上 | `<rich-text>` 正确渲染后端 HTML；黄色提示条展示 `ruleTips`；简介/时间/地点/面积齐全 |
@@ -249,7 +260,14 @@ function detail(id) {
 
 **T05 交付物**：完整浏览闭环。P0 累计 **12 条**（本批贡献 TIC-002/003/004/005/006/007/012 共 7 条）。
 
-> ⚠️ **本批真机验收的单点依赖**：`GET /api/events`、`/events/{id}`、`/sessions`、`/ticket-types`、`/signup-items`、`/messages` 六条游客放行若不在 `SecurityConfig.WHITELIST`（实测仅 3 条），清理 token 后浏览必 401 → **PRD SYS-001「未登录可浏览」无法验收**。修复成本 8 行，见 §6 BE-1。
+> 🟢 **2026-10-08 批注：BE-1 已解除，本批真机验收无单点依赖。**
+>
+> ~~⚠️ **本批真机验收的单点依赖**：`GET /api/events`、`/events/{id}`、`/sessions`、`/ticket-types`、`/signup-items`、`/messages` 六条游客放行若不在 `SecurityConfig.WHITELIST`（实测仅 3 条），清理 token 后浏览必 401 → **PRD SYS-001「未登录可浏览」无法验收**。修复成本 8 行，见 §6 BE-1。~~
+>
+> **实测（2026-10-08）**：`SecurityConfig.java:85-105` 的 `PUBLIC_GET_PATHS` **6 条游客 GET 放行已全部就绪**
+> （events / events/{id} / sessions / ticket-types / signup-items / messages），BE-1 **已解除**，
+> **PRD SYS-001「未登录可浏览」现在可以直接在真机验收**。
+> 唯一残留的 `/api/cms/**` 缺失属 **T09-04** 卡点，**不影响 T05**。
 
 ---
 
@@ -510,6 +528,7 @@ manzhan-miniapp/
 | 批次 | 本批达成 P0 | P0 累计（/28） | P0 完成率 | 占 29 条口径 | 页面累计（/18） | 页面完成率 | 里程碑含义 |
 |---|---|---:|---:|---:|---:|---:|---|
 | 起点（现状） | — | 0 | 0% | 0% | 0（2 占位） | 0% | 空壳工程 |
+| ↑ 🟢 **2026-10-08 脚注** | — | — | — | — | — | — | **本行的「2 占位」为 2026-10-07 计划编制时的实测值。** T01-02 另新增了 `pages/signup` 占位，故 2026-10-08 实测为 **3 占位 tab（index / signup / user）+ 1 临时演示页（`pages/dev/board`，T05 收口时删除）**。**页面完成率 0/18 的结论不变且与代码完全吻合**（0 为「严格已实现」口径），此处仅订正占位页计数 |
 | **T01** | — | 0 | 0% | 0% | 0 | 0% | 地基可开工（不产出需求完成度） |
 | **T02** | — | 0 | 0% | 0% | 0 | 0% | 网络契约合规 + mock 解耦 |
 | **T03** | SYS-004 | 1 | 3.6% | 3.4% | 0 | 0% | 空态/加载/错误三态底座 |
@@ -558,7 +577,7 @@ xychart-beta
 | R13 | 架构 | 🟡 P2 | 并发 401 多次 toast / 多次跳转 | T02-02（单飞队列） |
 | R14 | 架构 | 🟡 P2 | 无 timeout，弱网卡死无反馈 | T02-01 |
 | R15 | 架构 | 🟡 P2 | 13 个页面模块目录未建 | T01-02 + T05~T09 |
-| R16 | 架构 | 🟡 P2 | domain 缺 Cart/CartItem/Pass/PassApply | **后端 BE-2**（T06/T09 前置） |
+| R16 | 架构 | 🟡 P2 | domain 缺 Cart/CartItem/Pass/PassApply | 🟢 **已解除（2026-10-08）** —— 四实体 + Mapper + Service 已落地（BE-2 解除） |
 | R17 | 架构 | 🟡 P2 | AppID=touristappid + `wx.provider: stub` | T01-06 + **运营 BE-4** |
 | R18 | 架构 | 🟡 P2 | 包体趋势：PNG 空态插画逼近 2MB | T03-02（SVG/base64，预留 CDN） |
 | R19 | 架构 | 🟡 P2 | 头像昵称能力变更（`wx.getUserProfile` 受限） | T04-03（`chooseAvatar` + nickname input） |
@@ -575,9 +594,9 @@ xychart-beta
 | R-10 | QA | 🔴 | `40110` 当普通 toast | T06-02 |
 | R-11 | QA | 🟠 | 缺金额/时间格式化 | T01-04 |
 | R-12 | QA | 🟠 | 幂等键无生成器/无复用约定 | T02-05 |
-| X-1 | QA | 🔴 | api-c mapping = 0 | T02-04（mock adapter） |
-| X-2 | QA | 🔴 | WHITELIST 缺 8 条游客放行 | **后端 BE-1**（T05 前置硬卡点） |
-| X-3 | QA | 🟠 | domain 缺四实体 | **后端 BE-2**（T06/T09 前置硬卡点） |
+| X-1 | QA | 🔴 | api-c mapping = 0 | 🟢 **已解除（2026-10-08）** —— 实测 14 Controller / **43 个方法级接口**（另有 14 条类级前缀，宽口径 57），mock 可逐步退役 |
+| X-2 | QA | 🔴 | WHITELIST 缺 8 条游客放行 | 🟢 **已解除（2026-10-08）** —— 6 条 GET 已放行（BE-1 解除）；`/api/cms/**` 待补，卡 T09-04 |
+| X-3 | QA | 🟠 | domain 缺四实体 | 🟢 **已解除（2026-10-08）** —— 四实体已落地（BE-2 解除） |
 
 ---
 
@@ -599,7 +618,8 @@ xychart-beta
 - [ ] `grep -rn "ENV = " manzhan-miniapp/` 零命中；trial 预览时 BaseURL 为 HTTPS 且不含 `127.0.0.1`
 - [ ] `format.fen2yuan(5600) === '56.00'`；`codes` 的 `40110` 有中文兜底文案
 - [ ] health 按钮在非 develop 环境不渲染；`pages/` 下无裸 `wx.request`
-- [ ] （条件项）正式 AppID 已回填，或验收单明确记录 TODO
+- [x] ✅ **（原条件项）正式 AppID 已回填** —— `project.config.json:6` = `wx2c887a8af0ef0996`（2026-10-08 08:52）；⚠️ **待 commit**
+- [ ] ⚠️ **（2026-10-08 新增，待补）提交 `project.config.json` 的 AppID 回填**，使 `git status --short project.config.json` 输出为空
 
 ### T02 网络底座 + services + mock
 - [ ] 任一请求头同时含 `X-Request-Id`(UUID 36) / `X-Client-Version` / `X-Channel` / `Authorization`
@@ -703,35 +723,78 @@ xychart-beta
 
 ---
 
-## 附录 A：批次执行可复核命令（仓库根 `D:/Project/ticket/manzhan-ticket` 下执行）
+## 附录 A：批次执行可复核命令
+
+> ### ⚠ 2026-10-08 批注（命令口径已更新，务必先读）
+>
+> **本附录原为单仓（后端仓根 `D:/Project/ticket/manzhan-ticket`）语境，2026-10-08 起已失效**，原因有二：
+> ① 仓库根已拆为**三仓**（后端 `manzhan-ticket/`、管理端 `manzhan-admin-web/`、小程序 `manzhan-miniapp/`）；
+> ② Windows 盘符已由 `D:/Project/ticket/` 迁至 **`F:/ticket/`**。
+>
+> **新口径（Git Bash）**：
+> - **前端命令**（第 4/5/6 条）在 **`/f/ticket/manzhan-miniapp`** 下执行；
+> - **后端命令**（第 1/2/3 条）在 **`/f/ticket/manzhan-ticket`** 下执行；
+> - Windows 写法分别为 `F:/ticket/manzhan-miniapp`、`F:/ticket/manzhan-ticket`。
+>
+> **📌 关于下文仍存的 `manzhan-miniapp/` 路径前缀**：本文为 2026-10-07 编制时按单仓语境书写，
+> 全文共 **20 处**该前缀。**为避免逐行改造成 20 行 diff 噪音，此处统一声明**：
+> **正文中所有 `manzhan-miniapp/xxx` 路径，一律理解为「相对 `manzhan-miniapp/` 仓根」**，
+> 即在 `/f/ticket/manzhan-miniapp` 下执行时应写为 `xxx`（如 `manzhan-miniapp/pages` ≡ `pages`）。
+> **唯独第 1/2/3 条的后端命令中的 `manzhan-api-c/` / `manzhan-domain/` 前缀保持不变**（那是后端仓根的模块目录）。
+>
+> **下方第 1/2/3/4/5/6 条的期望值均已按 2026-10-08 实测结果更新**（标注 🟢/🔴 者为本次修正项）。
 
 ```bash
 # 1. 后端(api-c)是否已具备 Controller —— 决定前端能否脱 mock
-grep -rEc "@(Get|Post|Put|Delete|Request)Mapping" manzhan-api-c/src/main/java | grep -v ":0"
-#    空输出 = 仍 0 个 mapping（2026-10-07 复核结果）
+grep -rEc "^\s+@(Get|Post|Put|Delete|Patch)Mapping" manzhan-api-c/src/main/java | grep -v ":0"
+#    🟢 2026-10-08 实测：14 Controller / 43 个方法级接口（另有 14 条类级 @RequestMapping 前缀，宽口径 57）
+#    ⚠️ 口径：方法级 = 真实接口数；类级前缀勿计入。原「57 含 P0 + P1/P2」不成立 —— C端 P1/P2 实测 0 条实现。
 
 # 2. 免登录白名单是否满足契约 §2.2（决定是否解锁「未登录可浏览」）
-sed -n '45,60p' manzhan-api-c/src/main/java/com/manzhan/api/miniapp/config/SecurityConfig.java
-#    期望出现 /api/events、/api/events/{id}/sessions、/api/cms/** 等 8 条
+sed -n '85,105p' manzhan-api-c/src/main/java/com/manzhan/api/miniapp/config/SecurityConfig.java
+#    🟢 2026-10-08 实测：6 条 GET 游客放行已就绪（events/detail/sessions/ticket-types/signup-items/messages）
+#    → BE-1 已解除，T05 真机「未登录可浏览」可验收
+#    ⚠️ 仍缺：/api/cms/**（T09-04 卡点，api-c 下 0 个 CmsController）
 
 # 3. 领域层四实体是否落地（决定 T06 购物车 / T09 通行证）
-ls manzhan-domain/src/main/java/com/manzhan/domain/order/entity/ \
-   manzhan-domain/src/main/java/com/manzhan/domain/ticket/entity/ | grep -E "Cart|Pass"
+find manzhan-domain -name "Cart*.java" -o -name "CartItem*.java" \
+  -o -name "Pass.java" -o -name "PassApply.java" | sed 's|.*/||' | sort -u
+#    🟢 2026-10-08 实测：期望**有输出**（四实体 + Mapper + Service 已落地）→ BE-2 已解除
+#    ⚠️ 反向断言：若此命令**空输出**才说明未落地（原文档为正向 ls，已按实测反转）
 
 # 4. 小程序工程是否已入 git（T01-01 验收）
-git ls-files manzhan-miniapp | wc -l          # T01 前应为 0，T01 后 > 0
+git ls-files | wc -l          # 🟢 2026-10-08 实测 88（拆仓后无路径前缀；拆仓前 T01 前应为 0、T01 后 > 0）
 
-# 5. 前端架构纪律三连（每批次通用检查）
-grep -rn "utils/request" manzhan-miniapp/pages          # 期望 0 命中（T02 起）
-grep -rnE "'/api" manzhan-miniapp/pages                 # 期望 0 命中（T02 起）
-grep -rn "^\s*&-" --include="*.wxss" manzhan-miniapp/   # 期望 0 命中（WXSS 禁嵌套）
+# 5. 前端架构纪律三连（每批次通用检查；在 /f/ticket/manzhan-miniapp 下执行）
+grep -rn "utils/request" pages          # 期望 0 命中（T02 起）
+grep -rnE "'/api" pages                 # 期望 0 命中（T02 起）
+grep -rn "^\s*&-" --include="*.wxss" .  # 期望 0 命中（WXSS 禁嵌套）
+#    ⚠️ 2026-10-08 修正：原三行带 `manzhan-miniapp/` 前缀，拆仓后路径不存在将**恒 0 命中 = 假通过**，
+#       故已去掉前缀（详见顶部口径说明）
 
 # 6. 是否存在 PRD §7 之外的页面（防止臆造页面）
-ls manzhan-miniapp/pages
-#    期望与 PRD §7 的 18 页目录一致
+ls pages
+#    🟢 2026-10-08 期望口径修正：T09 完成后与 PRD §7 的 18 页目录一致；
+#       **当前（T04~T09 未开工）为 3 占位 tab + 1 临时演示页，属预期状态，不算告警**
 ```
 
 ---
 
 > **本计划为新增文档，未修改 `manzhan-miniapp/`、`manzhan-api-c/`、`docs/` 下任何既有文件。**
-> **下一步建议**：从 **T01** 开工（纯前端、零后端依赖、当天可交付），开工前先执行 §9「T01 验收清单」的逆向检查作为准备项。
+>
+> ### 🟢 2026-10-08 批注：本文档现状已过期，尾注订正如下
+>
+> **原文尾注（2026-10-07）**：「下一步建议：从 **T01** 开工」——**该建议已执行完毕**。
+>
+> **截至 2026-10-08 的实测状态**：
+> - ✅ **T01~T03 已完成**（3 份独立 QA 复验报告在档：`MINIAPP-T01/T02/T03-VERIFICATION.md`）；
+> - 🔴 **T04~T09 六批次 100% 未开工**，业务页面完成度 **0 / 18**（PRD §7）；
+> - 🟢 **正式 AppID 已回填** `wx2c887a8af0ef0996`（2026-10-08 08:52 写入 `project.config.json`），
+>   **⚠️ 该改动尚未 commit**（`git status` 显示 ` M project.config.json`）；
+> - 🔴 **唯一真阻塞**：C 端 `/api/cms/**` 未实现（卡 **T09-04**）。
+>
+> **→ 下一步建议改为：从 **T04** 开工**，但启动前须先补做 `behaviors/summary-tabs.js`
+> （T03-04 漏项，约 40 行，T04-04 依赖它渲染 summary 角标）。**
+>
+> 完整现状看板见 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md)（**唯一活文档**），
+> 盘点依据见 `ARCH-PROGRESS-AUDIT.md`（架构师 2026-10-08）。
