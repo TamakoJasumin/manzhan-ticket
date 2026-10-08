@@ -1,0 +1,160 @@
+# =====================================================================
+# demo profile（C 端）：**演示环境**（2026-10-08 新增）
+# ---------------------------------------------------------------------
+# 用途：在**没有商户号、没有《营业性演出许可证》**的前提下，
+#       让「下单 → 模拟支付 → 出票 → 查票券 → 退票申请」整条链路可演示。
+#
+# 【为什么单独建profile，而不是复用 local 加一个开关】
+#   ① local 是开发者**日常联调**环境。把演示态塞进去，会让「本地跑起来」
+#      和「演示跑起来」两件事配置不同，每次演示前都要改配置、演完再改回
+#      —— 这是最容易出错的操作方式；
+#   ② application-local.yml **被 .gitignore 忽略**（见 application-local.yml.example
+#      的用法说明），演示配置放那里**无法入库、团队无法共享**；
+#   ③ 本文件**不含任何明文凭据**（JWT 密钥与数据库口令都是 ${ENV_VAR} 占位），
+#      故可以安全入库 ⇒ 任何人 clone 后配好环境变量即可跑演示。
+#
+# 【本 profile 的三道安全闸】（DEMO-LOOP-DESIGN §4.3）
+#   闸 1 profile 强绑定：`provider: demo` 只写在本文件里，
+#        其余 profile（local/dev/remote/prod）一律不出现 demo 字样；
+#   闸 2 WxPayProviderDemo 构造器断言 active profile 必须含 demo，否则拒绝启动；
+#   闸 3 POST /api/pay/demo-confirm 带 @Profile("demo")，
+#        非 demo profile 下该路径直接 404。
+#   ⇒ 运维无法在 prod 上误开演示档位（要误开必须同时改 SPRING_PROFILES_ACTIVE，
+#      那是明确的越权动作、会留痕）。
+#
+# 【纪律】与 application-prod.yml 同一条：只准出现 ${ENV_VAR} 占位符，
+#        不准出现任何明文密码/密钥。
+# =====================================================================
+
+spring:
+  datasource:
+    driver-class-name: com.mariadb.jdbc.Driver
+    # ⚠️ 默认库名 manzhan_ticket_demo 是**独立演示库**，不是开发库 manzhan_ticket。
+    #   理由（DEMO-LOOP-DESIGN §4.4，不可协商）：演示会真实扣库存、真实出票、
+    #   真实写 payment_record（pay_type=WXPAY）。若与真实库同库，
+    #   演示售出会吃掉真实活动库存、真实库出现大量假票、
+    #   财务对账出现无法解释的「微信支付」流水（且 BR-PAY-011 规定 C 端是唯一写入方，
+    #   不会被自动清理）。
+    #   首次使用前请先建库：
+    #     CREATE DATABASE manzhan_ticket_demo DEFAULT CHARACTER SET utf8mb4;
+    #   并由 manzhan-api-admin 在该库上执行 Flyway 迁移（V1~V12）。
+    url: jdbc:mariadb://${DEMO_DB_HOST:127.0.0.1}:${DEMO_DB_PORT:3306}/${DEMO_DB_NAME:manzhan_ticket_demo}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
+    username: ${DEMO_DB_USERNAME}
+    password: ${DEMO_DB_PASSWORD}
+    hikari:
+      pool-name: manzhan-c-demo-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      # 数值偏移而非时区名：Windows 版 MySQL/MariaDB 通常未加载时区表
+      connection-init-sql: "SET time_zone = '+08:00'"
+
+  data:
+    redis:
+      host: ${DEMO_REDIS_HOST:127.0.0.1}
+      port: ${DEMO_REDIS_PORT:6379}
+      # ⚠️ **Redis 必须与开发/生产用不同 database 索引**（这里用 1，其余profile 用 0）。
+      #   理由：实名绑定暂存键 `c:order:realnames:{orderId}` **没有环境维度前缀**
+      #   （OrderRealnameBindingStore），同Redis 实例会跨环境串号 ——
+      #   演示时读到别人的实名绑定会导致出票失败，且极难排查。
+      #   若本机Redis 未设密码，【不要写 password 键】：
+      #   空字符串会让 Spring 解析为""（而非 null），Redisson 据此认为需要认证
+      #   并发送 AUTH，Redis 会返回 ERR AUTH ... without any password configured。
+      database: ${DEMO_REDIS_DATABASE:1}
+      timeout: 3000ms
+
+mybatis-plus:
+  configuration:
+    # 演示时打开 SQL 日志：便于现场向客户说明「出票是真写库，不是假数据」
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+# ===== C 端鉴权 =====
+# 【纪律】jwt.c.secret 必须与管理端 jwt.admin.secret 不同，否则两端令牌互通 = 越权
+# （ARCHITECTURE.md §4）。
+# 【为什么不给默认值】application.yml 的 ${JWT_C_SECRET} 是**无默认值的占位符**，
+#   未注入时启动即失败（fail-fast）。此处**刻意不覆盖**、沿用同一占位符 ——
+#   演示环境同样不允许出现明文密钥，即使它「只是演示用」。
+jwt:
+  c:
+    secret: ${JWT_C_SECRET}
+
+manzhan:
+  # ===== 支付档位：demo（本profile 的唯一开关）=====
+  wx:
+    # ⛔ 演示档位：跳过支付回调验签，禁止上生产。三道闸见文件头。
+    provider: demo
+    #
+    # ⚠️ **刻意不配置下列任何一项**（app-id / app-secret / mch-id / api-v3-key /
+    #    private-key-path / api-v3-serial-no）：
+    #   · 演示档位的 WxPayProviderDemo **完全不需要任何凭据**，
+    #     这是隔离设计的一个额外收益 —— 敏感配置在 demo 环境下
+    #     **根本不出现在内存里**；
+    #   · 更重要的是：即便写了占位符，也极可能被后来者「顺手填上真值」而入库，
+    #     违反「敏感配置严禁入库」铁律。
+    #   真实凭据的注入位置是 application-prod.yml（同样只写 ${ENV_VAR}）。
+
+  # ===== 敏感数据加解密（manzhan.crypto.*）=====
+  # 演示态必须能「新增实名」，故三把密钥都要配。
+  # ⚠️ 同上纪律：只写 ${ENV_VAR} 占位符，本文件**不留任何默认值**
+  #   （application-local.yml 里的本地默认值是明文硬编码的，
+  #    那是「不入库的文件」才被允许的做法，本文件入库，绝不能效仿）。
+  crypto:
+    # AES-256-GCM 主密钥，Base64 编码且解码后必须恰好 32 字节
+    aes-key: ${MANZHAN_CRYPTO_AES_KEY}
+    # 证件号/ 手机号检索用 HMAC-SHA256 密钥（必须与 aes-key 不同）
+    hmac-key: ${MANZHAN_CRYPTO_HMAC_KEY}
+    # 二维码签名密钥（核销端校验用；独立于 JWT 密钥）
+    qr-sign-secret: ${MANZHAN_CRYPTO_QR_SIGN_SECRET}
+
+  storage:
+    type: local
+    dir: ${STORAGE_DIR:uploads-demo}
+
+  # ===== 定时任务：演示态一律不跑 =====
+  job:
+    # ⚠️ 不启用定时任务的三个理由：
+    #   ① order-timeout-close（BR-PAY-007）会真的把订单置 CLOSED、真的释放库存；
+    #   ② 13 个定时任务本轮尚未实现（@Scheduled 有效方法数 = 0），
+    #      开启调度也无任务可跑，只会让人误以为「已经在跑」；
+    #   ③ 演示中订单永不过期是**可接受**的：PayService.prepay 会主动校验
+    #      expire_time（超期抛 40217），状态机不会错乱。
+    # 需要演示「订单已关闭」态时，在 local profile 单独置 true。
+    enabled: false
+
+logging:
+  level:
+    com.manzhan: debug
+
+# =====================================================================
+# 使用方式（DEMO-LOOP-DESIGN §8 阶段一步骤 1）
+# ---------------------------------------------------------------------
+# 1) 建独立演示库（只需一次）：
+#      CREATE DATABASE manzhan_ticket_demo DEFAULT CHARACTER SET utf8mb4;
+#
+# 2) 在演示库上执行迁移（Flyway 唯一执行方是 manzhan-api-admin）：
+#      cd manzhan-api-admin
+#      用 -Dspring.profiles.active=demo 启动 api-admin 一次即可自动迁移 V1~V12
+#      （V12 会种入 2 个演示活动 / 4 个场次 / 6 个票种 / 7 条 pass_type 字典）
+#
+# 3) 注入环境变量（**严禁把真值写回本文件**）：
+#      DEMO_DB_USERNAME / DEMO_DB_PASSWORD
+#      JWT_C_SECRET
+#      MANZHAN_CRYPTO_AES_KEY / MANZHAN_CRYPTO_HMAC_KEY / MANZHAN_CRYPTO_QR_SIGN_SECRET
+#
+# 4) 启动 C 端：
+#      SPRING_PROFILES_ACTIVE=demo mvn -pl manzhan-api-c -am spring-boot:run
+#      ⇒ /actuator/health 应为 UP，且日志出现
+#        「微信支付【演示档位】已启用」的醒目横幅
+#
+# 5) 前端：config/env.js 置 useMock = false（simulatePay 保持自动派生），
+#    微信开发者工具选 develop 版本 + 勾选「不校验合法域名」。
+#
+# 【验收命令】（跑通即后端地基完成，见 DEMO-LOOP-DESIGN §8.1）
+#   SPRING_PROFILES_ACTIVE=demo 起服务 →
+#   ① wx-login 拿 token → ② realname 新增实名 → ③ 下单
+#   → ④ POST /api/pay/demo-confirm → ⑤ SELECT * FROM ticket WHERE order_id=? 应有 N 行
+#   → ⑥ SELECT * FROM payment_record 应有 1 行且 transaction_id LIKE 'demo_txn_%'
+#   → ⑦ **重复调 ④** → 票数**不变**（uk_payment_transaction_id 幂等生效）
+# =====================================================================

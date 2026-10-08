@@ -11,6 +11,7 @@ import com.manzhan.api.miniapp.dto.order.OrderSummaryVo;
 import com.manzhan.api.miniapp.dto.order.OrderTicketVo;
 import com.manzhan.api.miniapp.dto.order.OrderVo;
 import com.manzhan.api.miniapp.dto.order.PayRequest;
+import com.manzhan.api.miniapp.dto.order.PayStatusVo;
 import com.manzhan.api.miniapp.dto.order.PayVo;
 import com.manzhan.api.miniapp.dto.order.RefundApplyVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
@@ -22,6 +23,8 @@ import com.manzhan.common.core.PageQuery;
 import com.manzhan.api.miniapp.error.CExtraErrorCode;
 import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
+import com.manzhan.domain.order.entity.Order;
+import com.manzhan.domain.order.error.COrderErrorCode;
 import com.manzhan.domain.order.model.OrderCancelView;
 import com.manzhan.domain.order.model.OrderCreateCommand;
 import com.manzhan.domain.order.model.OrderCreateItem;
@@ -31,6 +34,7 @@ import com.manzhan.domain.order.model.OrderItemView;
 import com.manzhan.domain.order.model.OrderListItem;
 import com.manzhan.domain.order.model.OrderSummary;
 import com.manzhan.domain.order.model.OrderTicketSummary;
+import com.manzhan.domain.order.model.PayStatusView;
 import com.manzhan.domain.order.model.PrepayView;
 import com.manzhan.domain.order.model.RefundApplySummary;
 import com.manzhan.domain.order.service.OrderCreateService;
@@ -234,6 +238,43 @@ public class OrderController {
         PrepayView view = payService.prepay(userId, id, openid);
         return R.ok(new PayVo(view.orderNo(), view.timeStamp(), view.nonceStr(),
                 view.packageValue(), view.signType(), view.paySign(), view.payAmount()));
+    }
+
+    /**
+     * API-C-113：支付结果主动查询（<b>回调丢失兜底</b>，P1）。
+     *
+     * <p><b>为什么必须有它</b>：支付结果通知（API-C-019）是<b>微信服务端推给后端</b>的，
+     * 用户在 {@code wx.requestPayment} 点「取消/返回」与「后端是否已收到通知」
+     * <b>没有任何因果关系</b>。前端若靠猜：猜「成功」会让用户在票还没出时看到成功，
+     * 猜「失败」会让已付款用户看到失败并引导重复下单。
+     *
+     * <p><b>只读本地，不调微信</b>：本方法<b>不</b>走
+     * {@link PayService#queryAndSync}，只调 {@code statusOf}。
+     * 理由是「主动查单补出票」是 {@code order-pay-query} <b>定时任务</b>的职责
+     * （该任务本轮未实现，见 DEMO-LOOP-DESIGN §2.3 D3）；
+     * 若让页面顺带触发补票，一次页面刷新就会产生写操作与Redis 锁竞争，
+     * 且用户连点会反复触发 —— 这类副作用不该由一个「查询」接口承担。
+     *
+     * <p><b>幂等</b>：纯读，无副作用。
+     * <b>越权</b>：经 {@code requireOwned} 校验，违规按40216 处理。
+     */
+    @GetMapping("/{id}/pay-status")
+    @Operation(summary = "支付结果主动查询",
+            description = "回调丢失兜底：页面在 wx.requestPayment 返回后轮询本接口确认终态；"
+                    + "只读本地状态，不触发补票；越权按 40216 处理")
+    public R<PayStatusVo> payStatus(@PathVariable Long id) {
+        Long userId = CSecurityUtils.currentUserId();
+        // requireOwned：越权与不存在统一按 40216，避免订单号存在性探测
+        Order order = orderQueryService.requireOwned(userId, id);
+        PayStatusView view = payService.statusOf(order);
+        if (view == null) {
+            // requireOwned 已保证订单存在，statusOf 仅在入参为 null 时返回 null
+            throw new BizException(COrderErrorCode.ORDER_NOT_FOUND);
+        }
+        return R.ok(new PayStatusVo(view.orderId(), view.orderNo(), view.status(),
+                view.statusText(), view.payStatus(), view.paid(), view.paidAmount(),
+                view.payTime(), view.ticketCount(), view.expireTime(),
+                view.closeReason(), view.lastQueryTime()));
     }
 
     // ==================== 内部 ====================
