@@ -1,24 +1,50 @@
 -- =====================================================================
--- V1__init_schema.sql
+-- 漫展票务项目 建库基线（V1__baseline.sql）
 -- ---------------------------------------------------------------------
 -- 项目代号   : manzhan_ticket
 -- 数据库     : manzhan_ticket（C 端 manzhan-api-c 与管理端 manzhan-api-admin 共享单库）
--- 来源       : 由 docs/schema.sql 机械转换而来（docs/DATA-MODEL.md v1.0）
---              33 张表 + 33 个主键 + 113 个二级索引
---
--- 转换规则（仅做「去壳」，不改动任何 DDL 本体）：
---   1) 移除 SET NAMES utf8mb4              —— 字符集由 JDBC URL 与 spring.flyway.encoding 决定
---   2) 移除 CREATE DATABASE / USE          —— schema 由 JDBC URL 指定，迁移脚本不应建库
---   3) 移除 SET FOREIGN_KEY_CHECKS = 0/1   —— 本项目不建物理外键，该语句为空操作
---   4) CREATE TABLE IF NOT EXISTS → CREATE TABLE
---                                          —— 版本控制交给 Flyway；IF NOT EXISTS 会掩盖结构漂移
---   5) 保留全部表/列注释与末尾的「待补索引」清单
---
--- 执行方     : 仅 manzhan-api-admin（C 端不引入 Flyway，杜绝双进程重复迁移）
--- 重要约定   : 不建物理外键；金额一律 BIGINT 单位「分」；时间一律 DATETIME 秒级；
---              枚举以 VARCHAR 存字符串枚举名；逻辑删除字段 deleted 参与唯一键时置于末位。
--- 兼容性     : utf8mb4_0900_ai_ci 在 MySQL 8.0 与 MariaDB 12.1 上均已实测可用。
+-- 依据文档   : docs/DATA-MODEL.md v1.0（第 2 章设计约定 / 第 5 章逐表字段定义 /
+--              第 6 章枚举字典 / 第 7 章索引设计 / 第 8 章关键约束）
+-- 版本状态   : 已合并 Flyway V1–V14 的全部改动（2026-10-09）——
+--              V4 加 pass.physical_pass_no + uk_pass_physical；
+--              V5 pass.status 收为三值；V6 pass.type 七值；V7 ticket_category 二值；
+--              V8 session_bind_type=SINGLE_SESSION / refund_rollback_stock=0 /
+--                 message.intercept_type 取值 REJECT/REVIEW；
+--              V10 增 export_task（通用报表导出任务）；
+--              V11 增 coupon / coupon_grant / redeem_code / notice / sensitive_word /
+--                 signup_checkin 六表 + RBAC 增量（目录 2015、权限点 2188~2192、
+--                 页面 2235、超管 role_menu 绑定）；
+--              V12 增 C 端**最小可演示**业务种子（2 活动 / 4 场次 / 6 票种 /
+--                 pass_type 七值字典），零 DDL；
+--              V13 增 3 个权限点（2193 adm:verify:view:all / 2194 adm:pass:scan /
+--                 2195 adm:pass:identity）+ 角色绑定，并摘掉核销员的巡场看板，零 DDL；
+--              V14 从只读观察者收回 adm:verify:view（连带核销管理 DIR/MENU），零 DDL；
+--              种子数据 = V2 全量 + V3（收回 OPERATOR 的 adm:event:review）
+--                       + V9（MENU 层 34 条 + 票券管理模块）
+--                       + V11（公共支撑目录 + 5 权限点 + 导出任务中心页面，仅绑超管）
+--                       + V12（C 端演示业务数据，见下方「V12 增量种子」节）
+--                       + V13/V14 的角色收放（已直接体现在最终授权语句里，不再模拟历史）。
+-- 表数量     : 40 张（DATA-MODEL.md 第 4 章 33 张 + V10/V11 增补 7 张）；V12–V14 零 DDL
+-- 索引数量   : 40 个主键 + 139 个二级索引（含 V4 新增的 uk_pass_physical、
+--              V10/V11 新增的 25 个二级索引）
+-- 用途       : **Flyway 全量基线**。由 docs/schema.sql 派生，仅剥离 DB 级语句
+--              （CREATE DATABASE / USE / SET NAMES / SET FOREIGN_KEY_CHECKS / IF NOT EXISTS），
+--              DDL 本体与全部种子数据与 schema.sql 逐字一致。
+--              ⚠️ 改结构或种子时**先改 docs/schema.sql，再同步本文件**，两者必须同源。
+--              V1–V14 的逐版本迁移已于 2026-10-09 压缩为本基线
+--              （原因与操作见 docs/ARCHITECTURE.md「Flyway 归属（硬性）」）。
+--              已用旧迁移链建过库的环境：清空 flyway_schema_history 后重启即可
+--              （baseline-version=1 ⇒ 非空库自动记为「V1 已应用」，不再重复建表）。
+-- 建表顺序   : 按依赖排列，父表在前（用户域 → 活动域 → 交易域 → 票务域 →
+--              报名域 → 互动域 → 管理域）
+-- 重要约定   : 1) 不建物理外键（FOREIGN KEY），仅以注释标注逻辑外键，
+--                 原因见 docs/ARCHITECTURE.md 第 5 章与 DATA-MODEL.md 第 8.2 节；
+--              2) 金额一律 BIGINT，单位「分」；时间一律 DATETIME（秒级）；
+--              3) 枚举以 VARCHAR 存储字符串枚举名，注释中列出全部取值；
+--              4) 逻辑删除字段 deleted 参与唯一键时置于末位。
 -- =====================================================================
+
+
 -- =====================================================================
 -- 一、用户域（2 张表）
 -- =====================================================================
@@ -160,9 +186,9 @@ CREATE TABLE `ticket_type` (
   `id`                    BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `event_id`              BIGINT UNSIGNED NOT NULL COMMENT '所属活动 event.id',
   `session_id`            BIGINT UNSIGNED DEFAULT NULL COMMENT '绑定场次 event_session.id；NULL = 通用票（跨场次），非空 = 按天购票',
-  `session_bind_type`     VARCHAR(16)     NOT NULL DEFAULT 'EVENT_WIDE' COMMENT '场次绑定类型：EVENT_WIDE 全场通用 / SINGLE_SESSION 单场次；与 session_id 空值语义一致',
+  `session_bind_type`     VARCHAR(16)     NOT NULL DEFAULT 'SINGLE_SESSION' COMMENT '场次绑定类型：SINGLE_SESSION 单场次（默认，符合按天购票主流）/ EVENT_WIDE 全场通用（VIP 双日票）；与 session_id 空值语义一致',
   `name`                  VARCHAR(64)     NOT NULL COMMENT '票种名称（活动内唯一）',
-  `ticket_category`       VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别：NORMAL 普通票 / VIP 贵宾票 / PRESS 媒体票 / GUEST 嘉宾票',
+  `ticket_category`       VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别（二值，仅可售门票）：NORMAL 普通票 / VIP 贵宾票。媒体/嘉宾/工作人员等持证人走 pass 通道、系统不为其发票，故无 PRESS/GUEST',
   `price`                 BIGINT          NOT NULL DEFAULT 0 COMMENT '单价，单位「分」',
   `original_price`        BIGINT          DEFAULT NULL COMMENT '划线原价，单位「分」；NULL 表示不展示划线价',
   `price_desc`            VARCHAR(255)    DEFAULT NULL COMMENT '价格说明（如 含周边礼包）',
@@ -177,7 +203,7 @@ CREATE TABLE `ticket_type` (
   `limit_per_idcard`      INT             NOT NULL DEFAULT 1 COMMENT '每身份证累计上限（按 realname.id_card_hash 累计）',
   `limit_per_user`        INT             DEFAULT NULL COMMENT '每账号累计上限，NULL = 不限账号维度（仅按身份证）',
   `limit_scope`           VARCHAR(32)     NOT NULL DEFAULT 'PER_TICKET_TYPE' COMMENT '限购累计口径：PER_EVENT 按活动 / PER_SESSION 按场次 / PER_TICKET_TYPE 按票种',
-  `refund_rollback_stock` TINYINT(1)      NOT NULL DEFAULT 1 COMMENT '退款成功后是否回滚库存：0 否 / 1 是（对应 refund_apply.stock_rollback）',
+  `refund_rollback_stock` TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '退款成功后是否回滚库存：0 不回滚（默认，展会类口径）/ 1 回滚（驻场类）（对应 refund_apply.stock_rollback）',
   `description`           TEXT            DEFAULT NULL COMMENT '票种详情说明',
   `purchase_notice`       TEXT            DEFAULT NULL COMMENT '购票须知',
   `sort`                  INT             NOT NULL DEFAULT 0 COMMENT 'C 端票种标签展示顺序',
@@ -402,7 +428,7 @@ CREATE TABLE `order_item` (
   `ticket_type_id`       BIGINT UNSIGNED NOT NULL COMMENT '票种 ticket_type.id',
   `ticket_type_name`     VARCHAR(64)     NOT NULL COMMENT '票种名快照',
   `session_name`         VARCHAR(64)     DEFAULT NULL COMMENT '场次名快照',
-  `ticket_category`      VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别快照：NORMAL 普通票 / VIP 贵宾票 / PRESS 媒体票 / GUEST 嘉宾票',
+  `ticket_category`      VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别快照（二值）：NORMAL 普通票 / VIP 贵宾票',
   `unit_price`           BIGINT          NOT NULL DEFAULT 0 COMMENT '单价快照，单位「分」',
   `quantity`             INT             NOT NULL DEFAULT 1 COMMENT '数量',
   `total_amount`         BIGINT          NOT NULL DEFAULT 0 COMMENT '小计，单位「分」',
@@ -534,7 +560,7 @@ CREATE TABLE `ticket` (
   `ticket_type_id`   BIGINT UNSIGNED NOT NULL COMMENT '票种 ticket_type.id',
   `ticket_type_name` VARCHAR(64)     NOT NULL COMMENT '票种名快照',
   `session_name`     VARCHAR(64)     DEFAULT NULL COMMENT '场次名快照',
-  `ticket_category`  VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别快照：NORMAL 普通票 / VIP 贵宾票 / PRESS 媒体票 / GUEST 嘉宾票',
+  `ticket_category`  VARCHAR(32)     NOT NULL DEFAULT 'NORMAL' COMMENT '票种类别快照（二值）：NORMAL 普通票 / VIP 贵宾票',
   `realname_id`      BIGINT UNSIGNED NOT NULL COMMENT '持票人实名 realname.id（一票一证，一对一绑定；核销实名前置）',
   `realname_mask`    VARCHAR(64)     NOT NULL COMMENT '持票人姓名脱敏快照',
   `used_count`       INT             NOT NULL DEFAULT 0 COMMENT '已入场次数（每次核销 +1）',
@@ -622,7 +648,7 @@ CREATE TABLE `pass_apply` (
   `id`                BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `apply_no`          VARCHAR(32)     NOT NULL COMMENT '申请单号，全局唯一',
   `user_id`           BIGINT UNSIGNED NOT NULL COMMENT '申请人 user.id',
-  `pass_type`         VARCHAR(32)     NOT NULL COMMENT '申请类型：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员',
+  `pass_type`         VARCHAR(32)     NOT NULL COMMENT '申请类型（两值，仅可申请类型）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师。二者走 C 端申请 + 资质审核；其余五类（STAFF 工作人员与志愿者 / EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体）由主办方直接发放、不产生 pass_apply 记录（BR-PASS-005 / BR-PASS-006）。注意本列口径窄于 pass.type 的七值',
   `event_id`          BIGINT UNSIGNED NOT NULL COMMENT '申请活动 event.id',
   `realname_id`       BIGINT UNSIGNED NOT NULL COMMENT '申请实名 realname.id',
   `realname_mask`     VARCHAR(64)     NOT NULL COMMENT '姓名脱敏快照',
@@ -656,18 +682,19 @@ CREATE TABLE `pass_apply` (
 
 -- ---------- 19. pass（通行证——身份类资格凭证，C 端申请通过后生成 / 管理端核销吊销）----------
 -- 产品决策 D4：通行证为身份类资格凭证，不是多次入场凭证；不可转让，故无转让态。
--- 状态收敛（用户裁决）：pass 仅保留 status（独立四值 UNUSED/USED/EXPIRED/VOIDED）承载生命周期；
+-- 状态收敛（用户裁决）：pass 仅保留 status（独立三值 UNUSED/EXPIRED/VOIDED）承载生命周期；
 -- 资质审核态归属 pass_apply.audit_status，核验次数见 verify_count（不再设 audit_status / verify_status）。
 CREATE TABLE `pass` (
   `id`                    BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `pass_no`               VARCHAR(32)     NOT NULL COMMENT '通行证编号（展示），全局唯一',
   `user_id`               BIGINT UNSIGNED NOT NULL COMMENT '持有人 user.id',
-  `type`                  VARCHAR(32)     NOT NULL COMMENT '通行证类型：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员',
+  `type`                  VARCHAR(32)     NOT NULL COMMENT '通行证类型（七值）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员与志愿者（不区分）/ EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体。七类一律免门票',
   `event_id`              BIGINT UNSIGNED NOT NULL COMMENT '绑定活动 event.id',
   `pass_apply_id`         BIGINT UNSIGNED DEFAULT NULL COMMENT '来源申请 pass_apply.id',
   `realname_id`           BIGINT UNSIGNED NOT NULL COMMENT '绑定实名 realname.id（实名前置）',
   `realname_mask`         VARCHAR(64)     NOT NULL COMMENT '持证人姓名脱敏快照',
   `org_name`              VARCHAR(128)    DEFAULT NULL COMMENT '所属机构 / 社团',
+  `physical_pass_no`      VARCHAR(64)     DEFAULT NULL COMMENT '实体通行证编号（线下发放的实物证件编号），用于现场人证比对；仅实体证持有人有值，故可空',
   `valid_start`           DATETIME        NOT NULL COMMENT '有效期开始',
   `valid_end`             DATETIME        NOT NULL COMMENT '有效期结束',
   `verify_count`          INT             NOT NULL DEFAULT 0 COMMENT '累计核验次数（按天多次核验场景）',
@@ -676,7 +703,7 @@ CREATE TABLE `pass` (
   `last_verify_admin_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '最近核验人 admin_user.id',
   `qr_token`              VARCHAR(128)    NOT NULL COMMENT '二维码签名串',
   `qr_version`            INT             NOT NULL DEFAULT 1 COMMENT '二维码版本号',
-  `status`                VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '通行证状态（独立四值）：UNUSED 待使用 / USED 已使用 / EXPIRED 已失效 / VOIDED 已作废',
+  `status`                VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '通行证状态（独立三值）：UNUSED 待使用 / EXPIRED 已失效 / VOIDED 已作废。核验不改状态（只累加 verify_count），故无「已核验」态',
   `revoke_reason`         VARCHAR(255)    DEFAULT NULL COMMENT '吊销原因（吊销时 status = VOIDED）',
   `remark`                VARCHAR(255)    DEFAULT NULL COMMENT '备注',
   `created_at`            DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -688,10 +715,11 @@ CREATE TABLE `pass` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_pass_no` (`pass_no`),
   UNIQUE KEY `uk_pass_apply` (`pass_apply_id`),
+  UNIQUE KEY `uk_pass_physical` (`event_id`, `physical_pass_no`),
   KEY `idx_pass_user_status` (`user_id`, `status`),
   KEY `idx_pass_type_event` (`type`, `event_id`, `status`),
   KEY `idx_pass_valid` (`valid_end`, `status`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通行证（身份类资格凭证；生命周期仅 pass.status 四值，审核态在 pass_apply.audit_status）';
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通行证（身份类资格凭证；生命周期仅 pass.status 三值，审核态在 pass_apply.audit_status）';
 -- 逻辑外键: pass.user_id -> user.id（不建物理外键，见 ARCHITECTURE.md §5）
 -- 逻辑外键: pass.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
 -- 逻辑外键: pass.pass_apply_id -> pass_apply.id（不建物理外键，见 ARCHITECTURE.md §5）
@@ -857,7 +885,7 @@ CREATE TABLE `message` (
   `images`         JSON            DEFAULT NULL COMMENT '图片 URL 数组',
   `hit_sensitive`  TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '是否命中拦截词：0 否 / 1 是',
   `sensitive_words` VARCHAR(255)   DEFAULT NULL COMMENT '命中的拦截词（多个以英文逗号分隔）',
-  `intercept_type` VARCHAR(16)     NOT NULL DEFAULT 'NONE' COMMENT '命中处理策略：NONE 未命中放行 / REPLACE 替换 / INTERCEPT 拦截不展示 / PENDING 转人工待审',
+  `intercept_type` VARCHAR(16)     NOT NULL DEFAULT 'NONE' COMMENT '命中处理策略（取值与业务参数 message.intercept_action 同名）：NONE 未命中放行 / REJECT 拦截不展示（仍落库留痕）/ REVIEW 转人工待审 / REPLACE 替换后放行',
   `status`         VARCHAR(16)     NOT NULL DEFAULT 'PENDING' COMMENT '留言状态：PENDING 待审核 / VISIBLE 已展示 / HIDDEN 已隐藏 / DELETED 已删除',
   `auditor_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '审核人 admin_user.id',
   `audit_time`     DATETIME        DEFAULT NULL COMMENT '审核时间',
@@ -1118,6 +1146,232 @@ CREATE TABLE `stock_adjust_log` (
 
 
 -- =====================================================================
+-- 七·补、V10/V11 增补表（7 张，2026-10-01 合并）
+-- ---------------------------------------------------------------------
+-- 来源：V10__create_export_task.sql（export_task）
+--       + V11__p1_marketing_cms_tables_and_perms.sql（coupon / coupon_grant /
+--         redeem_code / notice / sensitive_word / signup_checkin）
+-- 说明：字段定义与 Flyway 迁移文件**逐列一致**（含 DATETIME(3) 审计列口径），
+--       本节只承担「手工建库入口与迁移终态不再分叉」的职责。
+--       V11 同批还插入了 RBAC 增量（目录 2015 / 权限点 2188~2192 / 页面 2235 /
+--       超管 role_menu 绑定），见本文件末尾「种子数据 · V11 增量」一节。
+-- =====================================================================
+
+-- ---------- 34. export_task（通用报表导出任务，唯一写入方：管理端；不支持删除仅查询）----------
+CREATE TABLE `export_task` (
+  `id`            BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `task_id`       VARCHAR(40)     NOT NULL COMMENT '任务 ID（对外展示，EXP + 时间戳 + 随机）',
+  `export_type`   VARCHAR(32)     NOT NULL COMMENT '导出类型：ORDER / SIGNUP / VERIFY / SALES / SESSION / REFUND / USER / REDEEM_CODE',
+  `params`        TEXT            DEFAULT NULL COMMENT '筛选参数 JSON（与各列表 Query 一致）',
+  `file_name`     VARCHAR(255)    DEFAULT NULL COMMENT '自定义文件名',
+  `status`        VARCHAR(16)     NOT NULL DEFAULT 'QUEUED' COMMENT '任务状态：QUEUED 排队 / RUNNING 执行中 / SUCCESS 成功 / FAILED 失败',
+  `total_rows`    INT             DEFAULT NULL COMMENT '实际行数',
+  `file_path`     VARCHAR(512)    DEFAULT NULL COMMENT '生成文件相对路径（下载经管理端鉴权接口）',
+  `error_msg`     VARCHAR(500)    DEFAULT NULL COMMENT '失败原因',
+  `operator_id`   BIGINT UNSIGNED NOT NULL COMMENT '操作人 admin_user.id（文件水印 = 操作人 + 导出时间）',
+  `operator_name` VARCHAR(64)     DEFAULT NULL COMMENT '操作人姓名快照（水印）',
+  `created_at`    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `finished_at`   DATETIME        DEFAULT NULL COMMENT '完成时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_export_task_id` (`task_id`),
+  KEY `idx_export_task_operator` (`operator_id`, `created_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通用报表导出任务';
+-- 逻辑外键: export_task.operator_id -> admin_user.id（不建物理外键，见 ARCHITECTURE.md §5）
+
+-- ---------- 35. coupon（优惠券模板，唯一写入方：管理端）----------
+-- 模板与发放记录分离：本表只描述「券长什么样」，具体发出去的每一张在 coupon_grant。
+-- 折扣券的折扣率用 INT 存「折 ×10」（85 = 8.5 折），不引入 DECIMAL 以免与既有金额字段口径分裂。
+CREATE TABLE `coupon` (
+  `id`               BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `coupon_name`      VARCHAR(128)    NOT NULL COMMENT '券名称（后台标识 + C 端展示）',
+  `coupon_type`      VARCHAR(24)     NOT NULL DEFAULT 'FULL_REDUCTION' COMMENT '券类型：FULL_REDUCTION 满减 / DISCOUNT 折扣 / CASH 无门槛现金券',
+  `discount_amount`  INT             DEFAULT NULL COMMENT '满减/现金券的优惠金额（分）；DISCOUNT 类型的券本字段为空',
+  `discount_rate`    INT             DEFAULT NULL COMMENT '折扣券折扣率（折 ×10，如 85 = 8.5 折）；非 DISCOUNT 类型为空',
+  `min_amount`       INT             NOT NULL DEFAULT 0 COMMENT '使用门槛金额（分）；0 = 无门槛',
+  `max_discount`     INT             DEFAULT NULL COMMENT '折扣券最多可优惠金额（分）；为空表示不封顶',
+  `total_count`      INT             NOT NULL DEFAULT 0 COMMENT '计划发放总量；0 = 不限量',
+  `issued_count`     INT             NOT NULL DEFAULT 0 COMMENT '已发放数量（冗余，避免每次 count coupon_grant）',
+  `used_count`       INT             NOT NULL DEFAULT 0 COMMENT '已使用数量（冗余）',
+  `per_limit`        INT             NOT NULL DEFAULT 1 COMMENT '每人限领张数',
+  `scope_type`       VARCHAR(24)     NOT NULL DEFAULT 'ALL' COMMENT '适用范围：ALL 全场 / EVENT 指定活动 / TICKET_TYPE 指定票种',
+  `scope_ids`        VARCHAR(512)    DEFAULT NULL COMMENT '适用范围 ID 列表（逗号分隔，对应 scope_type）',
+  `valid_start_time` DATETIME        DEFAULT NULL COMMENT '有效期开始（为空表示自发放起即时生效）',
+  `valid_end_time`   DATETIME        DEFAULT NULL COMMENT '有效期结束（为空表示长期有效）',
+  `status`           VARCHAR(16)     NOT NULL DEFAULT 'DISABLED' COMMENT '状态：ENABLED 启用 / DISABLED 停用（新建默认停用，避免误发）',
+  `remark`           VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`          BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`          TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_coupon_name` (`coupon_name`),
+  KEY `idx_coupon_status` (`status`, `valid_end_time`),
+  KEY `idx_coupon_type` (`coupon_type`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '优惠券模板';
+
+-- ---------- 36. coupon_grant（优惠券发放记录，每行 = 发给某个用户的一张券）----------
+-- 幂等口径：grant_no 由业务层按「发放类型 + 券 ID + 批次号 + 用户 ID」确定性拼出，
+-- uk_coupon_grant_no 兜底，重复提交只会命中唯一键冲突并被业务层转成「已发放，跳过」。
+CREATE TABLE `coupon_grant` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `grant_no`     VARCHAR(64)     NOT NULL COMMENT '发放流水号（幂等键，业务层确定性生成）',
+  `coupon_id`    BIGINT UNSIGNED NOT NULL COMMENT '优惠券模板 coupon.id',
+  `coupon_name`  VARCHAR(128)    DEFAULT NULL COMMENT '券名称快照（模板改名后仍可追溯）',
+  `user_id`      BIGINT UNSIGNED DEFAULT NULL COMMENT '领取用户 user.id',
+  `batch_no`     VARCHAR(40)     DEFAULT NULL COMMENT '批量发放批次号（定向发放为空）',
+  `grant_type`   VARCHAR(16)     NOT NULL DEFAULT 'TARGETED' COMMENT '发放方式：TARGETED 定向 / BATCH 批量 / REDEEM 兑换码兑换',
+  `grant_amount` INT             DEFAULT NULL COMMENT '本张券的优惠额度快照（分；DISCOUNT 券存折算上限）',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '状态：UNUSED 未使用 / USED 已使用 / VOIDED 已作废 / EXPIRED 已过期',
+  `grant_time`   DATETIME        DEFAULT NULL COMMENT '发放时间',
+  `used_time`    DATETIME        DEFAULT NULL COMMENT '使用时间',
+  `order_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '核销该券的订单 `order`.id',
+  `used_amount`  INT             DEFAULT NULL COMMENT '实际抵扣金额（分）',
+  `operator_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '发放操作人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注（批量发放时记录活动/用途）',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_coupon_grant_no` (`grant_no`),
+  KEY `idx_coupon_grant_coupon` (`coupon_id`, `status`),
+  KEY `idx_coupon_grant_user` (`user_id`, `status`),
+  KEY `idx_coupon_grant_batch` (`batch_no`),
+  KEY `idx_coupon_grant_time` (`grant_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '优惠券发放记录';
+-- 逻辑外键: coupon_grant.coupon_id -> coupon.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: coupon_grant.user_id   -> user.id（不建物理外键）
+-- 逻辑外键: coupon_grant.order_id  -> `order`.id（不建物理外键；`order` 是 MySQL 保留字，写 SQL 必须加反引号）
+-- 逻辑外键: coupon_grant.operator_id -> admin_user.id（不建物理外键）
+
+-- ---------- 37. redeem_code（兑换码，批次与码同表，批次字段冗余）----------
+-- 契约 MKT-06 要批次列表，MKT-07/08/09 操作码：采用「每张码一行 + 批次字段冗余」，
+-- 批次列表由 service 层 GROUP BY batch_no 聚合。code 由业务层用安全随机生成，uk_redeem_code 兜底唯一。
+CREATE TABLE `redeem_code` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `batch_no`     VARCHAR(40)     NOT NULL COMMENT '批次号（RC + 时间戳 + 随机）',
+  `batch_name`   VARCHAR(128)    NOT NULL COMMENT '批次名称（如 2026 元旦活动兑换码）',
+  `code`         VARCHAR(32)     NOT NULL COMMENT '兑换码（安全随机，不可猜测）',
+  `coupon_id`    BIGINT UNSIGNED DEFAULT NULL COMMENT '关联优惠券模板 coupon.id（为空表示仅兑换权益无券）',
+  `coupon_name`  VARCHAR(128)    DEFAULT NULL COMMENT '券名称快照',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'UNUSED' COMMENT '状态：UNUSED 未使用 / USED 已使用 / VOIDED 已作废',
+  `used_user_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '使用人 user.id',
+  `used_time`    DATETIME        DEFAULT NULL COMMENT '使用时间',
+  `order_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '使用订单 `order`.id',
+  `valid_start_time` DATETIME    DEFAULT NULL COMMENT '有效期开始',
+  `valid_end_time`   DATETIME    DEFAULT NULL COMMENT '有效期结束',
+  `operator_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '生成/作废操作人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_redeem_code` (`code`),
+  KEY `idx_redeem_batch` (`batch_no`, `status`),
+  KEY `idx_redeem_status` (`status`, `valid_end_time`),
+  KEY `idx_redeem_coupon` (`coupon_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '兑换码（批次与码同表，批次字段冗余）';
+-- 逻辑外键: redeem_code.coupon_id -> coupon.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: redeem_code.used_user_id -> user.id（不建物理外键）
+
+-- ---------- 38. notice（公告，唯一写入方：管理端）----------
+-- 公告需要生效时段、置顶、草稿/发布态、按活动投放，属列表实体语义而非配置项语义，
+-- 故单独建表，与 cms_config（键值对配置）互不干扰。
+CREATE TABLE `notice` (
+  `id`           BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `title`        VARCHAR(128)    NOT NULL COMMENT '公告标题',
+  `notice_type`  VARCHAR(24)     NOT NULL DEFAULT 'SITE' COMMENT '公告类型：SITE 全站公告 / HOME 首页弹窗 / EVENT 活动公告',
+  `content`      MEDIUMTEXT      DEFAULT NULL COMMENT '公告正文（富文本 HTML）',
+  `event_id`     BIGINT UNSIGNED DEFAULT NULL COMMENT '关联活动 event.id（notice_type = EVENT 时必填）',
+  `start_time`   DATETIME        DEFAULT NULL COMMENT '生效开始时间（为空表示立即生效）',
+  `end_time`     DATETIME        DEFAULT NULL COMMENT '生效结束时间（为空表示长期有效）',
+  `is_top`       TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '是否置顶：0 否 / 1 是',
+  `sort`         INT             NOT NULL DEFAULT 0 COMMENT '排序（升序，置顶项优先）',
+  `status`       VARCHAR(16)     NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT 草稿 / PUBLISHED 已发布 / OFFLINE 已下线',
+  `publish_time` DATETIME        DEFAULT NULL COMMENT '发布时间',
+  `publisher_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '发布人 admin_user.id',
+  `remark`       VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`   BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`      BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`      TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_notice_status_time` (`status`, `start_time`, `end_time`),
+  KEY `idx_notice_top_sort` (`is_top`, `sort`),
+  KEY `idx_notice_event` (`event_id`),
+  KEY `idx_notice_type` (`notice_type`, `status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '公告';
+-- 逻辑外键: notice.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: notice.publisher_id -> admin_user.id（不建物理外键）
+
+-- ---------- 39. sensitive_word（留言敏感词库，唯一写入方：管理端）----------
+-- 命中动作与 message.intercept_type（REJECT/REVIEW）保持同一口径；
+-- 管理端写入后由应用层负责刷新缓存，库表本身只存词与命中动作。
+CREATE TABLE `sensitive_word` (
+  `id`          BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `word`        VARCHAR(64)     NOT NULL COMMENT '敏感词（全局唯一）',
+  `level`       VARCHAR(16)     NOT NULL DEFAULT 'INTERCEPT' COMMENT '命中动作：WARN 仅提示 / REPLACE 替换 / INTERCEPT 拦截待审 / REJECT 拒绝发布',
+  `replacement` VARCHAR(64)     DEFAULT NULL COMMENT '替换字符（level = REPLACE 时生效，如 **）',
+  `hit_count`   INT             NOT NULL DEFAULT 0 COMMENT '累计命中次数（冗余，用于词库运营分析）',
+  `status`      VARCHAR(16)     NOT NULL DEFAULT 'ENABLED' COMMENT '状态：ENABLED 启用 / DISABLED 停用',
+  `remark`      VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`  BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`  BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`     BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`     TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_sensitive_word` (`word`),
+  KEY `idx_sensitive_word_status` (`status`, `level`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '留言敏感词库';
+
+-- ---------- 40. signup_checkin（报名签到流水，唯一写入方：管理端）----------
+-- signup_record 上已有 checked_in / checkin_time 等四个「当前状态」字段；本表是**签到流水**
+-- （一次报名可多次补签/撤销留痕），与状态字段互补而非替代：状态服务高频查询，流水服务审计追溯。
+CREATE TABLE `signup_checkin` (
+  `id`                BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `signup_record_id`  BIGINT UNSIGNED NOT NULL COMMENT '报名记录 signup_record.id',
+  `signup_item_id`    BIGINT UNSIGNED DEFAULT NULL COMMENT '报名项目 signup_item.id（冗余，便于按项目统计）',
+  `event_id`          BIGINT UNSIGNED DEFAULT NULL COMMENT '活动 event.id（冗余，便于按活动统计）',
+  `session_id`        BIGINT UNSIGNED DEFAULT NULL COMMENT '场次 event_session.id',
+  `user_id`           BIGINT UNSIGNED DEFAULT NULL COMMENT '签到用户 user.id',
+  `checkin_type`      VARCHAR(16)     NOT NULL DEFAULT 'SELF' COMMENT '签到方式：SELF 自助扫码 / ADMIN 手工补签 / REVOKE 撤销签到',
+  `checkin_code`      VARCHAR(64)     DEFAULT NULL COMMENT '签到码（自助扫码时为签到码值）',
+  `checkin_time`      DATETIME        NOT NULL COMMENT '签到时间',
+  `checkin_admin_id`  BIGINT UNSIGNED DEFAULT NULL COMMENT '操作人 admin_user.id（手工补签 / 撤销时非空）',
+  `checkin_remark`    VARCHAR(255)    DEFAULT NULL COMMENT '签到备注（手工补签必填原因，SIG-13）',
+  `status`            VARCHAR(16)     NOT NULL DEFAULT 'CHECKED_IN' COMMENT '状态：CHECKED_IN 已签到 / CANCELLED 已取消',
+  `remark`            VARCHAR(255)    DEFAULT NULL COMMENT '备注',
+  `created_at`        DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `updated_at`        DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
+  `created_by`        BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`        BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`           BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`           TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_signup_checkin_record` (`signup_record_id`, `status`),
+  KEY `idx_signup_checkin_item` (`signup_item_id`, `checkin_time`),
+  KEY `idx_signup_checkin_event` (`event_id`, `checkin_time`),
+  KEY `idx_signup_checkin_user` (`user_id`, `checkin_time`),
+  KEY `idx_signup_checkin_admin` (`checkin_admin_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '报名签到流水';
+-- 逻辑外键: signup_checkin.signup_record_id -> signup_record.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: signup_checkin.signup_item_id   -> signup_item.id（不建物理外键）
+-- 逻辑外键: signup_checkin.event_id         -> event.id（不建物理外键）
+-- 逻辑外键: signup_checkin.checkin_admin_id -> admin_user.id（不建物理外键）
+
+
+-- =====================================================================
 -- ===== 逻辑外键索引说明 =====
 -- ---------------------------------------------------------------------
 -- 本项目不建物理外键，逻辑外键的查询性能依赖普通索引。DATA-MODEL.md 第 7 章
@@ -1165,4 +1419,809 @@ CREATE TABLE `stock_adjust_log` (
 -- 以上字段均为逻辑外键但缺少索引；在补建索引前，相关查询走全表扫描，
 -- 需要业务层注意（这些字段多用于审计追溯与管理端低频筛选）。
 -- =====================================================================
+
+-- =====================================================================
+-- 二、种子数据（管理端 RBAC 启动基线）
+-- ---------------------------------------------------------------------
+-- 来源：V2__init_seed.sql 全量
+--       + V3（收回 OPERATOR 的 adm:event:review —— 运营可建活动/送审，审批仅超管）
+--       + V9（补齐 MENU 层 34 条 + 票券管理模块目录与 3 个权限点）
+--       + V13（3 个权限点 2193~2195 + 运营/核销员绑定；收回核销员巡场看板）
+--       + V14（从 VIEWER 收回 adm:verify:view，连带核销管理 DIR/MENU）
+--     注意：V13/V14 是「收放」而非新增，已**直接体现为最终授权语句**
+--           （6.5 的权限清单、6.6 的 NOT IN 条件），不再用 DELETE 模拟历史。
+-- 说明：
+--   1. 固定 ID 采用「role_id * 100000 + menu_id」确定性派生，保证唯一、可读、可复算。
+--   2. 初始超管 admin / Manzhan@2026（BCrypt strength=10），need_change_pwd=1
+--      强制首次登录改密；该口令仅限首次登录，严禁在其他环境复用。
+--   3. 本节仅在**空库初始化**时执行一次；各表非空时重复执行会因主键冲突失败（预期行为）。
+-- =====================================================================
+
+-- ---------- 1. 超级管理员账号 ----------
+INSERT INTO `admin_user`
+  (`id`, `username`, `password`, `nickname`, `real_name`, `status`, `is_super`,
+   `need_change_pwd`, `remark`, `created_by`, `updated_by`)
+VALUES
+  (1, 'admin', '$2a$10$YBAt8Bn/all/rGXcX87/9umQwo9BuswSoK72jj3cIkOqaqHzx8myG', '超级管理员', NULL,
+   'ENABLED', 1, 1, '初始超级管理员，首次登录须修改密码', 1, 1);
+
+-- ---------- 2. 预置角色（is_system = 1，不可删除） ----------
+INSERT INTO `admin_role`
+  (`id`, `role_code`, `role_name`, `description`, `data_scope`, `sort`, `status`, `is_system`, `created_by`, `updated_by`)
+VALUES
+  (1001, 'SUPER_ADMIN', '超级管理员', '拥有全部权限；鉴权链对 is_super=1 直接放行，不校验权限集合', 'ALL', 1, 'ENABLED', 1, 1, 1),
+  (1002, 'OPERATOR',    '运营',       '活动/票种全量、订单关单导出、退款初审、核销与撤销核销、报名留言营销 CMS、销售与核销报表', 'ALL', 2, 'ENABLED', 1, 1, 1),
+  (1003, 'AUDITOR',     '审核员',     '报名审核与材料查看、留言审核与举报处置、敏感词库；不含实名查看', 'ALL', 3, 'ENABLED', 1, 1, 1),
+  (1004, 'FINANCE',     '财务',       '订单查看导出、退款两级审批与执行、全部报表与支付对账、实名查看与实名审计', 'ALL', 4, 'ENABLED', 1, 1, 1),
+  (1005, 'VERIFIER',    '核销员',     '仅扫码核销与核销记录查看、巡场看板；无撤销核销权限', 'ALL', 5, 'ENABLED', 1, 1, 1),
+  (1006, 'VIEWER',      '只读观察者', '各业务模块只读权限与看板；无任何写权限、无任何导出权限、不可查看实名', 'ALL', 6, 'ENABLED', 1, 1, 1);
+
+-- ---------- 3. 模块目录（menu_type = DIR，共 14 个：V9 新增票券管理） ----------
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2001, 0, '系统管理', 'DIR', '/system',     NULL, NULL, 'settings', 1,  1),
+  (2002, 0, '活动管理', 'DIR', '/event',      NULL, NULL, 'calendar', 2,  1),
+  (2003, 0, '票种管理', 'DIR', '/ticket-type',NULL, NULL, 'tags',     3,  1),
+  (2004, 0, '订单管理', 'DIR', '/order',      NULL, NULL, 'file',     4,  1),
+  (2005, 0, '退款管理', 'DIR', '/refund',     NULL, NULL, 'rollback', 5,  1),
+  (2006, 0, '核销管理', 'DIR', '/verify',     NULL, NULL, 'scan',     6,  1),
+  (2007, 0, '报名管理', 'DIR', '/signup',     NULL, NULL, 'form',     7,  1),
+  (2008, 0, '留言管理', 'DIR', '/message',    NULL, NULL, 'message',  8,  1),
+  (2009, 0, '用户管理', 'DIR', '/user',       NULL, NULL, 'user',     9,  1),
+  (2010, 0, '营销管理', 'DIR', '/marketing',  NULL, NULL, 'gift',     10, 1),
+  (2011, 0, '报表对账', 'DIR', '/report',     NULL, NULL, 'chart',    11, 1),
+  (2012, 0, '内容管理', 'DIR', '/cms',        NULL, NULL, 'layout',   12, 1),
+  (2013, 0, '数据看板', 'DIR', '/dashboard',  NULL, NULL, 'dashboard',13, 1),
+  (2014, 0, '票券管理', 'DIR', '/ticket',     NULL, NULL, 'ticket',   14, 1);
+
+-- ---------- 4. 权限点（menu_type = BUTTON，本节 90 个：V2 的 84 + V9 的 3 票券 + V13 的 3）----------
+--             （另有 V11 在本文件末「V11 增量种子」节追加 5 个，全库合计 95 个）
+--     编号区间与模块对应关系：
+--       system     2101-2118 (18)   event      2119-2126 (8)    tickettype 2127-2134 (8)
+--       order      2135-2139 (5)    refund     2140-2143 (4)    verify     2144-2146 (3)
+--       signup     2147-2152 (6)    message    2153-2157 (5)    user       2158-2163 (6)
+--       marketing  2164-2169 (6)    report     2170-2175 (6)    cms        2176-2182 (7)
+--       dashboard  2183-2184 (2)    ticket     2185-2187 (3，V9 新增)
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  -- ---------- system（18）----------
+  (2101, 2001, '管理员列表',   'BUTTON', NULL, NULL, 'adm:system:admin:list',        NULL,  1, 0),
+  (2102, 2001, '新增管理员',   'BUTTON', NULL, NULL, 'adm:system:admin:create',      NULL,  2, 0),
+  (2103, 2001, '编辑管理员',   'BUTTON', NULL, NULL, 'adm:system:admin:update',      NULL,  3, 0),
+  (2104, 2001, '启用停用',     'BUTTON', NULL, NULL, 'adm:system:admin:status',      NULL,  4, 0),
+  (2105, 2001, '重置密码',     'BUTTON', NULL, NULL, 'adm:system:admin:password',    NULL,  5, 0),
+  (2106, 2001, '分配角色',     'BUTTON', NULL, NULL, 'adm:system:admin:role',        NULL,  6, 0),
+  (2107, 2001, '角色列表',     'BUTTON', NULL, NULL, 'adm:system:role:list',         NULL,  7, 0),
+  (2108, 2001, '新增角色',     'BUTTON', NULL, NULL, 'adm:system:role:create',       NULL,  8, 0),
+  (2109, 2001, '编辑角色',     'BUTTON', NULL, NULL, 'adm:system:role:update',       NULL,  9, 0),
+  (2110, 2001, '删除角色',     'BUTTON', NULL, NULL, 'adm:system:role:delete',       NULL, 10, 0),
+  (2111, 2001, '角色授权',     'BUTTON', NULL, NULL, 'adm:system:role:menu',         NULL, 11, 0),
+  (2112, 2001, '菜单列表',     'BUTTON', NULL, NULL, 'adm:system:menu:list',         NULL, 12, 0),
+  (2113, 2001, '新增菜单',     'BUTTON', NULL, NULL, 'adm:system:menu:create',       NULL, 13, 0),
+  (2114, 2001, '编辑菜单',     'BUTTON', NULL, NULL, 'adm:system:menu:update',       NULL, 14, 0),
+  (2115, 2001, '删除菜单',     'BUTTON', NULL, NULL, 'adm:system:menu:delete',       NULL, 15, 0),
+  (2116, 2001, '操作日志',     'BUTTON', NULL, NULL, 'adm:system:log:view',          NULL, 16, 0),
+  (2117, 2001, '字典查看',     'BUTTON', NULL, NULL, 'adm:system:dict:view',         NULL, 17, 0),
+  (2118, 2001, '字典维护',     'BUTTON', NULL, NULL, 'adm:system:dict:edit',         NULL, 18, 0),
+
+  -- ---------- event（8）----------
+  (2119, 2002, '活动查看',     'BUTTON', NULL, NULL, 'adm:event:view',               NULL,  1, 0),
+  (2120, 2002, '新增活动',     'BUTTON', NULL, NULL, 'adm:event:create',             NULL,  2, 0),
+  (2121, 2002, '编辑活动',     'BUTTON', NULL, NULL, 'adm:event:update',             NULL,  3, 0),
+  (2122, 2002, '删除活动',     'BUTTON', NULL, NULL, 'adm:event:delete',             NULL,  4, 0),
+  (2123, 2002, '上架下架',     'BUTTON', NULL, NULL, 'adm:event:publish',            NULL,  5, 0),
+  (2124, 2002, '场次管理',     'BUTTON', NULL, NULL, 'adm:event:session',            NULL,  6, 0),
+  (2125, 2002, '活动复制',     'BUTTON', NULL, NULL, 'adm:event:copy',               NULL,  7, 0),
+  (2126, 2002, '活动审核',     'BUTTON', NULL, NULL, 'adm:event:review',             NULL,  8, 0),
+
+  -- ---------- tickettype（8）----------
+  (2127, 2003, '票种查看',     'BUTTON', NULL, NULL, 'adm:tickettype:view',          NULL,  1, 0),
+  (2128, 2003, '新增票种',     'BUTTON', NULL, NULL, 'adm:tickettype:create',        NULL,  2, 0),
+  (2129, 2003, '编辑票种',     'BUTTON', NULL, NULL, 'adm:tickettype:update',        NULL,  3, 0),
+  (2130, 2003, '开售停售',     'BUTTON', NULL, NULL, 'adm:tickettype:status',        NULL,  4, 0),
+  (2131, 2003, '库存调整',     'BUTTON', NULL, NULL, 'adm:tickettype:stock',         NULL,  5, 0),
+  (2132, 2003, '场次绑定',     'BUTTON', NULL, NULL, 'adm:tickettype:bind',          NULL,  6, 0),
+  (2133, 2003, '排序调整',     'BUTTON', NULL, NULL, 'adm:tickettype:sort',          NULL,  7, 0),
+  (2134, 2003, '批量操作',     'BUTTON', NULL, NULL, 'adm:tickettype:batch',         NULL,  8, 0),
+
+  -- ---------- order（5）----------
+  (2135, 2004, '订单查看',     'BUTTON', NULL, NULL, 'adm:order:view',               NULL,  1, 0),
+  (2136, 2004, '关闭订单',     'BUTTON', NULL, NULL, 'adm:order:close',              NULL,  2, 0),
+  (2137, 2004, '订单导出',     'BUTTON', NULL, NULL, 'adm:order:export',             NULL,  3, 0),
+  (2138, 2004, '订单备注',     'BUTTON', NULL, NULL, 'adm:order:remark',             NULL,  4, 0),
+  (2139, 2004, '订单对账',     'BUTTON', NULL, NULL, 'adm:order:reconcile',          NULL,  5, 0),
+
+  -- ---------- refund（4）----------
+  (2140, 2005, '退款查看',     'BUTTON', NULL, NULL, 'adm:refund:view',              NULL,  1, 0),
+  (2141, 2005, '客服初审',     'BUTTON', NULL, NULL, 'adm:refund:first-review',      NULL,  2, 0),
+  (2142, 2005, '财务复核',     'BUTTON', NULL, NULL, 'adm:refund:final-review',      NULL,  3, 0),
+  (2143, 2005, '退款执行',     'BUTTON', NULL, NULL, 'adm:refund:execute',           NULL,  4, 0),
+
+  -- ---------- verify（3 + V13 增量 3）----------
+  (2144, 2006, '扫码核销',     'BUTTON', NULL, NULL, 'adm:verify:scan',              NULL,  1, 0),
+  (2145, 2006, '核销记录',     'BUTTON', NULL, NULL, 'adm:verify:view',              NULL,  2, 0),
+  (2146, 2006, '撤销核销',     'BUTTON', NULL, NULL, 'adm:verify:revoke',            NULL,  3, 0),
+  -- V13 新增：核销记录的两级可见性 + 通行证扫码（只读查身份）
+  (2193, 2006, '查看全部核销记录', 'BUTTON', NULL, NULL, 'adm:verify:view:all',      NULL,  4, 0),
+  (2194, 2006, '通行证扫码',       'BUTTON', NULL, NULL, 'adm:pass:scan',            NULL,  5, 0),
+  (2195, 2006, '通行证实名明文',   'BUTTON', NULL, NULL, 'adm:pass:identity',        NULL,  6, 0),
+
+  -- ---------- signup（6）----------
+  (2147, 2007, '报名查看',     'BUTTON', NULL, NULL, 'adm:signup:view',              NULL,  1, 0),
+  (2148, 2007, '报名项目',     'BUTTON', NULL, NULL, 'adm:signup:item',              NULL,  2, 0),
+  (2149, 2007, '报名审核',     'BUTTON', NULL, NULL, 'adm:signup:audit',             NULL,  3, 0),
+  (2150, 2007, '材料下载',     'BUTTON', NULL, NULL, 'adm:signup:material:download', NULL,  4, 0),
+  (2151, 2007, '报名签到',     'BUTTON', NULL, NULL, 'adm:signup:checkin',           NULL,  5, 0),
+  (2152, 2007, '报名导出',     'BUTTON', NULL, NULL, 'adm:signup:export',            NULL,  6, 0),
+
+  -- ---------- message（5）----------
+  (2153, 2008, '留言查看',     'BUTTON', NULL, NULL, 'adm:message:view',             NULL,  1, 0),
+  (2154, 2008, '留言审核',     'BUTTON', NULL, NULL, 'adm:message:audit',            NULL,  2, 0),
+  (2155, 2008, '敏感词库',     'BUTTON', NULL, NULL, 'adm:message:sensitive',        NULL,  3, 0),
+  (2156, 2008, '举报处置',     'BUTTON', NULL, NULL, 'adm:message:report',           NULL,  4, 0),
+  (2157, 2008, '回复置顶',     'BUTTON', NULL, NULL, 'adm:message:reply',            NULL,  5, 0),
+
+  -- ---------- user（6）----------
+  (2158, 2009, '用户查看',     'BUTTON', NULL, NULL, 'adm:user:view',                NULL,  1, 0),
+  (2159, 2009, '实名脱敏查看', 'BUTTON', NULL, NULL, 'adm:user:realname:view',       NULL,  2, 0),
+  (2160, 2009, '实名明文查看', 'BUTTON', NULL, NULL, 'adm:user:realname:reveal',     NULL,  3, 0),
+  (2161, 2009, '封禁解封',     'BUTTON', NULL, NULL, 'adm:user:ban',                 NULL,  4, 0),
+  (2162, 2009, '用户导出',     'BUTTON', NULL, NULL, 'adm:user:export',              NULL,  5, 0),
+  (2163, 2009, '实名访问审计', 'BUTTON', NULL, NULL, 'adm:user:realname:audit',      NULL,  6, 0),
+
+  -- ---------- marketing（6）----------
+  (2164, 2010, '优惠券查看',   'BUTTON', NULL, NULL, 'adm:marketing:coupon:view',    NULL,  1, 0),
+  (2165, 2010, '优惠券维护',   'BUTTON', NULL, NULL, 'adm:marketing:coupon:edit',    NULL,  2, 0),
+  (2166, 2010, '优惠券发放',   'BUTTON', NULL, NULL, 'adm:marketing:coupon:grant',   NULL,  3, 0),
+  (2167, 2010, '兑换码查看',   'BUTTON', NULL, NULL, 'adm:marketing:redeem:view',    NULL,  4, 0),
+  (2168, 2010, '兑换码生成',   'BUTTON', NULL, NULL, 'adm:marketing:redeem:generate',NULL,  5, 0),
+  (2169, 2010, '兑换码导出',   'BUTTON', NULL, NULL, 'adm:marketing:redeem:export',  NULL,  6, 0),
+
+  -- ---------- report（6）----------
+  (2170, 2011, '销售日报',     'BUTTON', NULL, NULL, 'adm:report:sales',             NULL,  1, 0),
+  (2171, 2011, '场次报表',     'BUTTON', NULL, NULL, 'adm:report:session',           NULL,  2, 0),
+  (2172, 2011, '退款报表',     'BUTTON', NULL, NULL, 'adm:report:refund',            NULL,  3, 0),
+  (2173, 2011, '核销报表',     'BUTTON', NULL, NULL, 'adm:report:verify',            NULL,  4, 0),
+  (2174, 2011, '支付对账',     'BUTTON', NULL, NULL, 'adm:report:reconcile',         NULL,  5, 0),
+  (2175, 2011, '报表导出',     'BUTTON', NULL, NULL, 'adm:report:export',            NULL,  6, 0),
+
+  -- ---------- cms（7）----------
+  (2176, 2012, 'Banner 查看',  'BUTTON', NULL, NULL, 'adm:cms:banner:view',          NULL,  1, 0),
+  (2177, 2012, 'Banner 维护',  'BUTTON', NULL, NULL, 'adm:cms:banner:edit',          NULL,  2, 0),
+  (2180, 2012, '客服配置查看', 'BUTTON', NULL, NULL, 'adm:cms:config:view',          NULL,  3, 0),
+  (2181, 2012, '客服配置维护', 'BUTTON', NULL, NULL, 'adm:cms:config:edit',          NULL,  4, 0),
+  (2178, 2012, '公告查看',     'BUTTON', NULL, NULL, 'adm:cms:notice:view',          NULL,  5, 0),
+  (2179, 2012, '公告维护',     'BUTTON', NULL, NULL, 'adm:cms:notice:edit',          NULL,  6, 0),
+  (2182, 2012, '协议维护',     'BUTTON', NULL, NULL, 'adm:cms:agreement:edit',       NULL,  7, 0),
+
+  -- ---------- dashboard（2）----------
+  (2183, 2013, '数据看板',     'BUTTON', NULL, NULL, 'adm:dashboard:view',           NULL,  1, 0),
+  (2184, 2013, '巡场看板',     'BUTTON', NULL, NULL, 'adm:dashboard:patrol',         NULL,  2, 0),
+
+  -- ---------- ticket（3，V9 新增）----------
+  (2185, 2014, '票券查询',     'BUTTON', NULL, NULL, 'adm:ticket:view',              NULL,  1, 0),
+  (2186, 2014, '票券补发',     'BUTTON', NULL, NULL, 'adm:ticket:reissue',           NULL,  2, 0),
+  (2187, 2014, '票券作废',     'BUTTON', NULL, NULL, 'adm:ticket:void',              NULL,  3, 0);
+
+-- ---------- 5. 页面导航（menu_type = MENU，共 34 条，V9 新增） ----------
+-- 路由取自 docs/PRD-admin.md 第 5 章「页面清单」；component 留 NULL，
+-- 待前端工程 manzhan-admin-web 路由结构确定后按 route_path 回填。
+-- 带 :id 的详情/编辑页（如 /event/edit/:id）不进导航，故不建行。
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  -- 系统管理（2001）
+  (2201, 2001, '管理员账号', 'MENU', '/system/admin',       NULL, NULL, NULL, 1, 1),
+  (2202, 2001, '角色管理',   'MENU', '/system/role',        NULL, NULL, NULL, 2, 1),
+  (2203, 2001, '菜单权限',   'MENU', '/system/menu',        NULL, NULL, NULL, 3, 1),
+  (2204, 2001, '操作日志',   'MENU', '/system/op-log',      NULL, NULL, NULL, 4, 1),
+  (2205, 2001, '登录日志',   'MENU', '/system/login-log',   NULL, NULL, NULL, 5, 1),
+  (2206, 2001, '数据字典',   'MENU', '/system/dict',        NULL, NULL, NULL, 6, 1),
+
+  -- 活动管理（2002）
+  (2207, 2002, '活动列表',   'MENU', '/event/list',         NULL, NULL, NULL, 1, 1),
+  (2208, 2002, '场次管理',   'MENU', '/event/session',      NULL, NULL, NULL, 2, 1),
+
+  -- 票种管理（2003）
+  (2209, 2003, '票种列表',   'MENU', '/ticket-type/list',   NULL, NULL, NULL, 1, 1),
+  (2210, 2003, '库存流水',   'MENU', '/ticket-type/stock-log', NULL, NULL, NULL, 2, 1),
+
+  -- 订单管理（2004）
+  (2211, 2004, '订单列表',   'MENU', '/order/list',         NULL, NULL, NULL, 1, 1),
+
+  -- 退款管理（2005）
+  (2212, 2005, '退款审批',   'MENU', '/refund/apply',       NULL, NULL, NULL, 1, 1),
+
+  -- 核销管理（2006）
+  (2213, 2006, '核销台',     'MENU', '/verify/scan',        NULL, NULL, NULL, 1, 1),
+  (2214, 2006, '核销记录',   'MENU', '/verify/records',     NULL, NULL, NULL, 2, 1),
+  (2215, 2006, '核销工作台', 'MENU', '/verify/workbench',   NULL, NULL, NULL, 3, 1),
+
+  -- 报名管理（2007）
+  (2216, 2007, '报名项目',   'MENU', '/signup/item',        NULL, NULL, NULL, 1, 1),
+  (2217, 2007, '报名记录',   'MENU', '/signup/record',      NULL, NULL, NULL, 2, 1),
+  (2218, 2007, '现场签到',   'MENU', '/signup/checkin',     NULL, NULL, NULL, 3, 1),
+
+  -- 留言管理（2008）
+  (2219, 2008, '留言列表',   'MENU', '/message/list',       NULL, NULL, NULL, 1, 1),
+  (2220, 2008, '敏感词库',   'MENU', '/message/sensitive',  NULL, NULL, NULL, 2, 1),
+
+  -- 用户管理（2009）
+  (2221, 2009, '用户列表',   'MENU', '/user/list',          NULL, NULL, NULL, 1, 1),
+  (2222, 2009, '实名审计',   'MENU', '/user/realname-audit',NULL, NULL, NULL, 2, 1),
+
+  -- 营销管理（2010）
+  (2223, 2010, '优惠券',     'MENU', '/marketing/coupon',   NULL, NULL, NULL, 1, 1),
+  (2224, 2010, '兑换码',     'MENU', '/marketing/redeem',   NULL, NULL, NULL, 2, 1),
+
+  -- 报表对账（2011）
+  (2225, 2011, '销售日报',   'MENU', '/report/sales',       NULL, NULL, NULL, 1, 1),
+  (2226, 2011, '场次报表',   'MENU', '/report/session',     NULL, NULL, NULL, 2, 1),
+  (2227, 2011, '退款报表',   'MENU', '/report/refund',      NULL, NULL, NULL, 3, 1),
+  (2228, 2011, '核销报表',   'MENU', '/report/verify',      NULL, NULL, NULL, 4, 1),
+  (2229, 2011, '支付对账',   'MENU', '/report/reconcile',   NULL, NULL, NULL, 5, 1),
+
+  -- 内容管理（2012）
+  (2230, 2012, 'Banner 管理', 'MENU', '/cms/banner',        NULL, NULL, NULL, 1, 1),
+  (2231, 2012, '公告管理',   'MENU', '/cms/notice',         NULL, NULL, NULL, 2, 1),
+  (2232, 2012, '客服与协议', 'MENU', '/cms/config',         NULL, NULL, NULL, 3, 1),
+
+  -- 数据看板（2013）
+  (2233, 2013, '数据看板',   'MENU', '/dashboard',          NULL, NULL, NULL, 1, 1),
+
+  -- 票券管理（2014）
+  (2234, 2014, '票券列表',   'MENU', '/ticket/list',        NULL, NULL, NULL, 1, 1);
+
+-- ---------- 6. 角色 → 权限映射（口径：API-CONTRACT-ADMIN.md §7.3 + §7.1） ----------
+
+-- 6.1 SUPER_ADMIN：全部菜单（含 V9 新增节点）
+--     超管鉴权链对 is_super=1 直接放行、不读权限集合，但前端菜单树仍按本映射渲染，故必须插满。
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1001 * 100000 + m.`id`, 1001, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0;
+
+-- 6.2 OPERATOR：运营
+--     注意（V3 裁决）：**不含 adm:event:review** —— 运营可建活动/送审/上下架，审批仅超管。
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1002 * 100000 + m.`id`, 1002, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` IN (
+    -- 活动、票种：全量授予，但活动审核（adm:event:review）已按 V3 收回，仅超管保留
+    'adm:event:view', 'adm:event:create', 'adm:event:update', 'adm:event:delete',
+    'adm:event:publish', 'adm:event:session', 'adm:event:copy',
+    'adm:tickettype:view', 'adm:tickettype:create', 'adm:tickettype:update', 'adm:tickettype:status',
+    'adm:tickettype:stock', 'adm:tickettype:bind', 'adm:tickettype:sort', 'adm:tickettype:batch',
+    -- 订单：文档列 close / export；view 为操作前置，按最小可用补充
+    'adm:order:view', 'adm:order:close', 'adm:order:export',
+    -- 退款：仅初审；文档明确不含 final-review
+    'adm:refund:view', 'adm:refund:first-review',
+    -- 核销：文档列 revoke；§7.1 中运营对核销接口为 ●，故补 scan / view
+    --      V13：运营额外持有 view:all（看全局核销记录）与通行证扫码/明文
+    'adm:verify:scan', 'adm:verify:view', 'adm:verify:view:all', 'adm:verify:revoke',
+    'adm:pass:scan', 'adm:pass:identity',
+    -- 报名、留言、营销、CMS：全量
+    'adm:signup:view', 'adm:signup:item', 'adm:signup:audit',
+    'adm:signup:material:download', 'adm:signup:checkin', 'adm:signup:export',
+    'adm:message:view', 'adm:message:audit', 'adm:message:sensitive',
+    'adm:message:report', 'adm:message:reply',
+    'adm:marketing:coupon:view', 'adm:marketing:coupon:edit', 'adm:marketing:coupon:grant',
+    'adm:marketing:redeem:view', 'adm:marketing:redeem:generate', 'adm:marketing:redeem:export',
+    'adm:cms:banner:view', 'adm:cms:banner:edit', 'adm:cms:notice:view', 'adm:cms:notice:edit',
+    'adm:cms:config:view', 'adm:cms:config:edit', 'adm:cms:agreement:edit',
+    -- 用户：文档仅明确「不含 realname:view/reveal」，故授只读的 view
+    'adm:user:view',
+    -- 报表：仅销售与核销（不含 session / refund / reconcile / export）
+    'adm:report:sales', 'adm:report:verify',
+    -- 看板：全量
+    'adm:dashboard:view', 'adm:dashboard:patrol'
+  );
+
+-- 6.3 AUDITOR：审核员
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1003 * 100000 + m.`id`, 1003, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` IN (
+    -- 报名：查看 / 项目 / 审核 / 材料下载 / 签到（不含 export）
+    'adm:signup:view', 'adm:signup:item', 'adm:signup:audit',
+    'adm:signup:material:download', 'adm:signup:checkin',
+    -- 留言：查看 / 审核 / 举报处置 / 敏感词库（不含 reply）
+    'adm:message:view', 'adm:message:audit', 'adm:message:report', 'adm:message:sensitive',
+    -- 用户：仅查看；文档明确「不含实名查看/明文」
+    'adm:user:view',
+    -- 看板：仅总览（不含巡场）
+    'adm:dashboard:view'
+  );
+
+-- 6.4 FINANCE：财务
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1004 * 100000 + m.`id`, 1004, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` IN (
+    -- 订单：查看 / 导出
+    'adm:order:view', 'adm:order:export',
+    -- 退款：两级审批 + 执行，全量
+    'adm:refund:view', 'adm:refund:first-review', 'adm:refund:final-review', 'adm:refund:execute',
+    -- 报表：全量（含支付对账与导出）
+    'adm:report:sales', 'adm:report:session', 'adm:report:refund',
+    'adm:report:verify', 'adm:report:reconcile', 'adm:report:export',
+    -- 票种：仅查看（不含任何写操作）
+    'adm:tickettype:view',
+    -- 用户：查看 + 实名脱敏 + 实名明文 + 实名访问审计
+    'adm:user:view', 'adm:user:realname:view', 'adm:user:realname:reveal', 'adm:user:realname:audit'
+  );
+
+-- 6.5 VERIFIER：核销员
+--     文档明确「无 adm:verify:revoke」；V13 又收紧两处：
+--       · 收回 adm:dashboard:patrol 巡场看板 —— 连带 DIR 2013 与 MENU 2233
+--         由 6.7 的推导规则自动不再授予（无权限点 ⇒ 无目录 ⇒ 无页面）；
+--       · 核销记录**只看得到自己的** —— 所以刻意**不给** adm:verify:view:all，
+--         后端在无该权限时会把 verifyAdminId 强制覆写为当前登录人。
+--     V13 新增 adm:pass:scan（通行证扫码查身份，只读不核销）；
+--     刻意**不给** adm:pass:identity —— 核销员确认「是不是本人」用脱敏 + 证件尾号已足够。
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1005 * 100000 + m.`id`, 1005, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` IN (
+    'adm:verify:scan', 'adm:verify:view',
+    'adm:pass:scan'
+  );
+
+-- 6.6 VIEWER：只读观察者
+--     所有以 :view 结尾的权限，排除系统管理模块、实名脱敏查看、**核销记录**；
+--     另补报表类只读权限（report 模块的权限标识不以 :view 结尾）与敏感词库查看。
+--     注意 1：排除票券模块（adm:ticket:*）—— V9 裁决其角色归属待检查点 4 评审，
+--     在此之前除 SUPER_ADMIN 外任何角色不得自动获得。
+--     注意 2（V14）：排除 adm:verify:view —— 产品口径明确「核销记录只给超管/运营/核销员」。
+--     观察者既不核销、也不会被授予 view:all，留着它只会得到一个恒空页面；
+--     排除后 6.7 推导规则顺带不再授予 DIR 2006 与 MENU 2213/2214/2215。
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1006 * 100000 + m.`id`, 1006, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` NOT LIKE 'adm:ticket:%'
+  AND (
+        (m.`perm_code` LIKE 'adm:%:view'
+         AND m.`perm_code` NOT LIKE 'adm:system:%'
+         AND m.`perm_code` NOT IN ('adm:user:realname:view', 'adm:verify:view'))
+     OR m.`perm_code` IN (
+          'adm:report:sales', 'adm:report:session', 'adm:report:refund',
+          'adm:report:verify', 'adm:report:reconcile',
+          'adm:message:sensitive'
+        )
+      );
+
+-- 6.7 为非超管角色补齐「模块目录 + 页面」节点
+--     规则：只要该角色在某个模块下拥有至少一个权限点，就授予该模块的 DIR 节点，
+--           以及该模块下的 MENU 页面（V9 扩展），否则导航树点不进任何东西。
+--     依赖顺序：必须在 6.2 ~ 6.6 的按钮权限插入之后执行。
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT r.`id` * 100000 + m.`id`, r.`id`, m.`id`, 1
+FROM `admin_role` r
+JOIN `admin_menu` m ON m.`parent_id` = 0 AND m.`menu_type` = 'DIR' AND m.`deleted` = 0
+WHERE r.`id` IN (1002, 1003, 1004, 1005, 1006)
+  AND r.`deleted` = 0
+  AND EXISTS (
+        SELECT 1
+        FROM `admin_role_menu` rm
+        JOIN `admin_menu` child ON child.`id` = rm.`menu_id`
+        WHERE rm.`role_id` = r.`id`
+          AND child.`parent_id` = m.`id`
+      );
+
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT r.`id` * 100000 + m.`id`, r.`id`, m.`id`, 1
+FROM `admin_role` r
+JOIN `admin_menu` m
+  ON m.`menu_type` = 'MENU' AND m.`deleted` = 0
+WHERE r.`id` IN (1002, 1003, 1004, 1005, 1006)
+  AND r.`deleted` = 0
+  AND EXISTS (
+        SELECT 1
+        FROM `admin_role_menu` rm
+        JOIN `admin_menu` b ON b.`id` = rm.`menu_id`
+        WHERE rm.`role_id` = r.`id`
+          AND b.`parent_id` = m.`parent_id`
+      );
+
+-- ---------- 7. 超管账号 → 角色 ----------
+INSERT INTO `admin_user_role` (`id`, `admin_user_id`, `role_id`, `created_by`)
+VALUES (1, 1, 1001, 1);
+
+-- =====================================================================
+-- 种子数据核对（初始化后执行，期望值）：
+--   SELECT menu_type, COUNT(*) FROM admin_menu GROUP BY menu_type;
+--     → DIR = 15、MENU = 35、BUTTON = 95
+--       （V2 13 DIR/84 BUTTON + V9 1 DIR/34 MENU/3 BUTTON
+--        + V11 1 DIR/1 MENU/5 BUTTON + V13 3 BUTTON）
+--   SELECT COUNT(*) FROM admin_user;                       → 1
+--   SELECT COUNT(*) FROM admin_role;                       → 6
+--   SELECT COUNT(*) FROM admin_role_menu rm
+--     JOIN admin_menu m ON m.id = rm.menu_id
+--    WHERE m.perm_code = 'adm:event:review' AND rm.role_id = 1002;
+--     → 0（V3：活动审核已从 OPERATOR 收回，仅 SUPER_ADMIN 可审）
+--
+-- 【V13/V14 专项核对】
+--   -- 核销记录权限归属：期望 超管/运营/核销员 各 1，只读观察者 0（V14）
+--   SELECT r.role_code, COUNT(*) FROM admin_role_menu rm
+--     JOIN admin_role r ON r.id = rm.role_id
+--    WHERE rm.menu_id = 2145 GROUP BY r.role_code ORDER BY r.role_code;
+--
+--   -- 查看全部核销记录：期望仅 超管 + 运营（V13）
+--   SELECT r.role_code FROM admin_role_menu rm
+--     JOIN admin_role r ON r.id = rm.role_id
+--    WHERE rm.menu_id = 2193 ORDER BY r.role_code;
+--
+--   -- 只读观察者在核销管理模块下应为 0 行（V14）
+--   SELECT COUNT(*) FROM admin_role_menu
+--    WHERE role_id = 1006 AND menu_id IN (2006, 2145, 2213, 2214, 2215);
+--
+--   -- 核销员不应再有巡场看板（V13）：期望 0
+--   SELECT COUNT(*) FROM admin_role_menu
+--    WHERE role_id = 1005 AND menu_id IN (2013, 2184, 2233);
+--
+-- 【V12 演示种子核对】
+--   SELECT COUNT(*) FROM `event` WHERE status='ON_SALE' AND deleted=0;        → 2
+--   SELECT COUNT(*) FROM `event_session` WHERE status='ENABLED' AND deleted=0; → 4
+--   SELECT COUNT(*) FROM `ticket_type` WHERE status='ON_SALE' AND deleted=0;  → 6
+--   SELECT COUNT(*) FROM `dict_data` WHERE dict_code='pass_type' AND deleted=0; → 7
+--   -- ⛔ 反向核对：确认没有个人身份数据被种进来（期望全为 0）
+--   SELECT COUNT(*) FROM `realname`; SELECT COUNT(*) FROM `pass`; SELECT COUNT(*) FROM `pass_apply`;
+-- =====================================================================
+
+
+-- =====================================================================
+-- V11 增量种子（公共支撑目录 + 5 权限点 + 导出任务中心页面，仅绑超管）
+-- ---------------------------------------------------------------------
+-- 与 V11__p1_marketing_cms_tables_and_perms.sql 逐条一致：
+--   · DIR 2015 公共支撑（承载 adm:common:*，2001–2014 已被既有目录占用）
+--   · BUTTON 2188–2192 五个细粒度权限点（对 §7.2 的 84 个口径是增量扩展，
+--     原 adm:message:sensitive / adm:message:report 仍存在且继续使用）
+--   · MENU 2235 导出任务中心
+--   · 仅绑定 SUPER_ADMIN（admin_role.id = 1001，is_super = 1）；其余角色归属待评审，
+--     与 V9「票券模块」同口径处理。admin_role_menu.id 用「role_id * 100000 + menu_id」派生。
+-- =====================================================================
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2015, 0, '公共支撑', 'DIR', '/common', NULL, NULL, 'tool', 15, 0);
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2188, 2008, '敏感词查看',   'BUTTON', NULL, NULL, 'adm:message:sensitive:view', NULL, 6, 0),
+  (2189, 2008, '敏感词维护',   'BUTTON', NULL, NULL, 'adm:message:sensitive:edit', NULL, 7, 0),
+  (2190, 2008, '举报处置',     'BUTTON', NULL, NULL, 'adm:message:report:handle',  NULL, 8, 0),
+  (2191, 2015, '站内消息',     'BUTTON', NULL, NULL, 'adm:common:message',         NULL, 1, 0),
+  (2192, 2015, '导出任务中心', 'BUTTON', NULL, NULL, 'adm:common:export',          NULL, 2, 0);
+
+INSERT INTO `admin_menu`
+  (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
+VALUES
+  (2235, 2015, '导出任务中心', 'MENU', '/common/export-tasks', NULL, NULL, NULL, 1, 1);
+
+INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1001 * 100000 + m.`id`, 1001, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND (m.`id` = 2015 OR m.`id` BETWEEN 2188 AND 2192 OR m.`id` = 2235);
+
+
+-- =====================================================================
+-- V12 增量种子（C 端演示业务数据；纯业务数据，无 RBAC 改动）
+-- ---------------------------------------------------------------------
+-- 来源：V12__c_demo_seed.sql 全量（该迁移已并入本基线，故不再单列迁移文件）。
+-- 目的：让「首页活动列表 → 活动详情 → 票种 → 下单」演示闭环有数据可跑 ——
+--       此前 C 端业务表**零种子**：列表恒空、详情 41005、下单第一步即断。
+-- 纪律：本节 INSERT 一律 INSERT IGNORE（允许反复执行，冲突不抛 1062）；
+--       固定 ID 取 900x_0000_0000_000_xxx 高位段，与雪花 ID 不会碰撞；
+--       **不种** user / realname / pass / pass_apply —— 实名与证件类数据严禁入库，
+--       而 pass.realname_id 为 NOT NULL 且逻辑外键指向 realname.id，
+--       种 pass 就必须先种实名 ⇒ 与铁律冲突，故主动不种通行证记录；
+--       通行证类型改以 dict_type / dict_data 表达（纯枚举元数据，无个人身份）。
+-- 核对：见上方「种子数据核对」的 V12 专项 5 条。
+-- =====================================================================
+
+-- =====================================================================
+-- 一、活动（event）—— 2 个ON_SALE 活动
+-- ---------------------------------------------------------------------
+-- 字段取值依据：
+--   status       = 'ON_SALE'     API-C-005 列表**只返回** ON_SALE（EventBrowseService.pageOnSale）
+--   event_type   = 'TICKET'      首页「购票」Tab 只取纯售票型（MIXED/SIGNUP 归报名 Tab）
+--   start_time    活动开始（当日 00:00）
+--   end_time      活动结束（第 3 天 23:59:59）
+--   用 `TIMESTAMP(日期, '时刻')` 而非 `日期 + INTERVAL n HOUR`：
+--     前者是 MySQL 8 与 MariaDB 的共同语法，后者在两种数据库上的
+--     「DATE + TIME」返回类型推导不一致（DATE vs DATETIME），跨库有坑。
+-- =====================================================================
+
+INSERT IGNORE INTO `event` (
+  `id`, `title`, `subtitle`, `cover_url`, `event_type`,
+  `start_time`, `end_time`, `city`, `venue`, `address`,
+  `longitude`, `latitude`, `area`,
+  `detail_rich`, `rule_tips`, `announcement`,
+  `status`, `publish_time`, `sort`, `view_count`, `remark`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  9001000000000000001,
+  '夏日漫展·幻境嘉年华（演示活动）',
+  '两天展期，一票通行，含限定周边',
+  'https://cdn.example-manzhan.cn/demo/event-summer-fair-cover.jpg',
+  'TICKET',
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 30 DAY), '00:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 32 DAY), '23:59:59'),
+  '上海',
+  '国家会展中心（上海）1 号馆',
+  '上海市青浦区崧泽大道333 号',
+  121.288970,
+  31.187400,
+  '12000',
+  '<p>本活动为<b>演示数据</b>，不构成真实交易凭证。</p><p>展期两天，按天购票：单日票仅限所选场次当日入场；VIP 双日票可两日通行。</p><p>现场实行实名核验，一票一证，入场需携带与实名一致的证件原件。</p>',
+  '1. 单日票按场次入场，VIP 双日票两日通用；<br/>2. 每单最多购买 6 张，每张票需单独绑定入场人实名；<br/>3. 门票一经核销不可再次入场；<br/>4. 本活动为系统演示用途，出票信息不具备任何真实效力。',
+  '【演示公告】本活动、票种与库存均为演示种子数据，出票结果不构成真实票务凭证。',
+  'ON_SALE',
+  NOW(),
+  100,
+  0,
+  '演示种子数据（V12），非真实运营活动',
+  NULL, NULL, 0, 0
+),
+(
+  9001000000000000002,
+  '冬日漫展·星光剧场（演示活动）',
+  '室内场馆，小而精的主题快闪',
+  'https://cdn.example-manzhan.cn/demo/event-winter-show-cover.jpg',
+  'TICKET',
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 45 DAY), '00:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 46 DAY), '23:59:59'),
+  '杭州',
+  '杭州国际博览中心 3 号馆',
+  '杭州市萧山区奔竞大道 1818 号',
+  120.211700,
+  30.191300,
+  '4500',
+  '<p>本活动为<b>演示数据</b>，不构成真实交易凭证。</p><p>单日快闪展，室内场馆，设普通票与 VIP 票两个票档。</p>',
+  '1. 门票按场次使用，过期未入场视为放弃；<br/>2. 每张票需绑定入场人实名；<br/>3. 本活动为系统演示用途。',
+  NULL,
+  'ON_SALE',
+  NOW(),
+  90,
+  0,
+  '演示种子数据（V12），非真实运营活动',
+  NULL, NULL, 0, 0
+);
+
+
+-- =====================================================================
+-- 二、场次（event_session）—— 每个活动 2 个场次（按天购票）
+-- ---------------------------------------------------------------------
+-- 字段取值依据：
+--   session_name长度 ≤ 64（V1 约束）
+--   checkin_rule  = 'DATE_MATCH'  按日期匹配（漫展主流是「按天购票」）
+--   status        = 'ENABLED'     EventBrowseService.detail 只内嵌 isEnabled=true 的场次
+--   entry_limit_default = 1       普通票默认入场 1 次
+--   capacity      设容量上限，供 listSessions 计算 soldOut
+--   session_date  = 活动 start_time 同日（CURDATE + 30 / 45）
+--   start_time / end_time 用 `TIMESTAMP(日期, '时刻')` 拼装（同上，跨库安全）
+--
+-- 唯一键：uk_event_session_date(event_id, session_date, session_name, deleted)
+--   ⇒ INSERT IGNORE 保证重复执行不报1062。
+-- =====================================================================
+
+INSERT IGNORE INTO `event_session` (
+  `id`, `event_id`, `session_name`, `session_date`,
+  `start_time`, `end_time`, `capacity`,
+  `checkin_rule`, `entry_limit_default`, `status`, `sort`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  9002000000000000001, 9001000000000000001,
+  '第一天（上午场）', DATE_ADD(CURDATE(), INTERVAL 30 DAY),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 30 DAY), '09:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 30 DAY), '17:00:00'),
+  300, 'DATE_MATCH', 1, 'ENABLED', 1, NULL, NULL, 0, 0
+),
+(
+  9002000000000000002, 9001000000000000001,
+  '第二天（全天场）', DATE_ADD(CURDATE(), INTERVAL 31 DAY),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 31 DAY), '09:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 31 DAY), '17:00:00'),
+  300, 'DATE_MATCH', 1, 'ENABLED', 2, NULL, NULL, 0, 0
+),
+(
+  9002000000000000003, 9001000000000000002,
+  '开展日（全天场）', DATE_ADD(CURDATE(), INTERVAL 45 DAY),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 45 DAY), '10:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 45 DAY), '18:00:00'),
+  150, 'DATE_MATCH', 1, 'ENABLED', 1, NULL, NULL, 0, 0
+),
+(
+  9002000000000000004, 9001000000000000002,
+  '开展日（夜场）', DATE_ADD(CURDATE(), INTERVAL 45 DAY),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 45 DAY), '18:00:00'),
+  TIMESTAMP(DATE_ADD(CURDATE(), INTERVAL 45 DAY), '21:00:00'),
+  80, 'TIME_WINDOW', 1, 'ENABLED', 2, NULL, NULL, 0, 0
+);
+
+
+-- =====================================================================
+-- 三、票种（ticket_type）—— 每场次 1 个票档，活动 1 另加 1 个双日 VIP
+-- ---------------------------------------------------------------------
+-- 字段取值依据（与 V8冻结的业务参数对齐，**不可凭印象写**）：
+--   session_bind_type    = 'SINGLE_SESSION'   V8 已把默认值改为 SINGLE_SESSION
+--                                               （漫展主流是按天购票）
+--   ticket_category      ∈ {NORMAL, VIP}      V7 已把票档收敛为**仅二值**
+--                                               （PRESS / GUEST 已移除）
+--   price                单位「分」          契约 §2.1 全站金额单位
+--   available_stock      = total_stock        StockService 是available_stock 的
+--                                               **唯一写入口**，种子阶段三列相等即一致
+--   limit_per_order      = 6                 §10.1 冻结值，且与
+--                                               CommonProperties.c.order.max-items=6 一致
+--   limit_per_idcard     = 1                 一人一票一证（BR-BUY-002）；
+--                                               与 ticket表生成列 dedup_key
+--                                               （realname_id-session_id-ticket_category）
+--                                               的唯一约束同口径
+--   limit_scope          = 'PER_TICKET_TYPE'  V1 默认值
+--   refund_rollback_stock= 0                 **V8 已把默认值改为 0**（展会类口径）
+--   entry_limit          普通票 1 / VIP 3    产品决策 D5（VIP 可多次入场）
+--   original_price       非空时前端展示划线价（components/price 的 original 属性）
+--
+-- ⚠️ 限购联动提醒（演示时必读）：
+--   ticket.dedup_key = realname_id-session_id-ticket_category
+--   ⇒ 买 2 张必须绑**两个不同的实名**（BR-RN-014 / 40218）。
+--   演示前请先在「实名管理」页录入 ≥ 2 条实名，否则第2 张会被
+--   「该证件在本场次已购买过同类门票」拦住。
+-- =====================================================================
+
+INSERT IGNORE INTO `ticket_type` (
+  `id`, `event_id`, `session_id`, `session_bind_type`,
+  `name`, `ticket_category`, `price`, `original_price`, `price_desc`,
+  `total_stock`, `sold_stock`, `locked_stock`, `available_stock`,
+  `entry_limit`,
+  `sale_start_time`, `sale_end_time`,
+  `limit_per_order`, `limit_per_idcard`, `limit_scope`, `refund_rollback_stock`,
+  `description`, `purchase_notice`, `sort`, `status`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  -- 活动一 · 第一天 · 普通票
+  9003000000000000001, 9001000000000000001, 9002000000000000001, 'SINGLE_SESSION',
+  '单日普通票', 'NORMAL',
+  12800, 15800, '单日入场，含基础周边礼包',
+  300, 0, 0, 300,
+  1,
+  NULL, NULL,
+  6, 1, 'PER_TICKET_TYPE', 0,
+  '单日普通票：仅限所选场次当日入场一次。含基础周边礼包一份。',
+  '实名核验入场，一票一证；门票一经核销不可再次入场。',
+  1, 'ON_SALE', NULL, NULL, 0, 0
+),
+(
+  -- 活动一 · 第二天 · 普通票
+  9003000000000000002, 9001000000000000001, 9002000000000000002, 'SINGLE_SESSION',
+  '单日普通票', 'NORMAL',
+  12800, 15800, '单日入场，含基础周边礼包',
+  300, 0, 0, 300,
+  1,
+  NULL, NULL,
+  6, 1, 'PER_TICKET_TYPE', 0,
+  '单日普通票：仅限所选场次当日入场一次。含基础周边礼包一份。',
+  '实名核验入场，一票一证；门票一经核销不可再次入场。',
+  2, 'ON_SALE', NULL, NULL, 0, 0
+),
+(
+  -- 活动一 · 双日 VIP（全场通用，session_id 为空 ⇒ EVENT_WIDE）
+  9003000000000000003, 9001000000000000001, NULL, 'EVENT_WIDE',
+  '双日 VIP 票', 'VIP',
+  38800, 45800, '两日通用，含限定周边与快速通道',
+  80, 0, 0, 80,
+  3,
+  NULL, NULL,
+  6, 1, 'PER_EVENT', 0,
+  '双日 VIP 票：两日均可入场，每日限入场一次（共 3 次）；含限定周边礼包与快速通道。',
+  '实名核验入场；VIP 每日可入场一次，两日共 3 次，不可转让。',
+  3, 'ON_SALE', NULL, NULL, 0, 0
+),
+(
+  -- 活动二 · 全天场 · 普通票
+  9003000000000000004, 9001000000000000002, 9002000000000000003, 'SINGLE_SESSION',
+  '快闪展普通票', 'NORMAL',
+  8800, 10800, '室内场，单日入场',
+  150, 0, 0, 150,
+  1,
+  NULL, NULL,
+  6, 1, 'PER_TICKET_TYPE', 0,
+  '快闪展普通票：开展日全天场可入场一次。',
+  '实名核验入场，一票一证。',
+  1, 'ON_SALE', NULL, NULL, 0, 0
+),
+(
+  -- 活动二 · 夜场 · 普通票
+  9003000000000000005, 9001000000000000002, 9002000000000000004, 'SINGLE_SESSION',
+  '快闪展夜场票', 'NORMAL',
+  6800, NULL, '夜场限定，入场时间 18:00-21:00',
+  80, 0, 0, 80,
+  1,
+  NULL, NULL,
+  6, 1, 'PER_TICKET_TYPE', 0,
+  '快闪展夜场票：仅夜场时段（18:00-21:00）可入场。',
+  '实名核验入场；检票时间窗见场次配置。',
+  2, 'ON_SALE', NULL, NULL, 0, 0
+),
+(
+  -- 活动二 · 全天场 · VIP
+  9003000000000000006, 9001000000000000002, 9002000000000000003, 'SINGLE_SESSION',
+  '快闪展 VIP 票', 'VIP',
+  18800, NULL, '含限定周边与快速通道',
+  40, 0, 0, 40,
+  3,
+  NULL, NULL,
+  6, 1, 'PER_TICKET_TYPE', 0,
+  '快闪展 VIP 票：含限定周边礼包与快速通道，每日限入场一次（共 3 次）。',
+  '实名核验入场，不可转让。',
+  3, 'ON_SALE', NULL, NULL, 0, 0
+);
+
+
+-- =====================================================================
+-- 四、pass_type字典（dict_type + dict_data）
+-- ---------------------------------------------------------------------
+-- 为什么种字典而不种 pass 记录：
+--   ① `pass` / `pass_apply` 的 realname_id 均为 NOT NULL 且逻辑外键指向
+--      `realname.id` ⇒ 种pass 必须先种 realname ⇒ **触碰「个人身份数据严禁入库」铁律**
+--      （见本文件头部「纪律三」）；
+--   ② `pass_type` 本身**不是表**，而是 `pass.type` 与 `pass_apply.pass_type`
+--      两个 VARCHAR 列的**枚举取值域**（V6 已由三值扩展为七值）。
+--      把这七值落进 `dict_type` / `dict_data`，既让「通行证类型」有权威取值清单，
+--      又**不含任何个人身份**，是本约束下唯一正确的落法。
+--
+-- 取值与中文名对齐 `constants/enums.js#PASS_TYPE` 与契约 §8.1：
+--   COSER_FREE / OFFICIAL_PHOTOGRAPHER / STAFF / EXHIBITOR / PARTNER / GUEST / PRESS
+-- `self_apply` 落在 remark 里（该表无该列），标明是否允许 C 端自助申请：
+--   true 仅 COSER_FREE 与 OFFICIAL_PHOTOGRAPHER（BR-PASS-005 / 006）。
+--
+-- 唯一键：uk_dict_type_code(dict_code) / uk_dict_data_code_value(dict_code, value)
+--   ⇒ INSERT IGNORE 保证重复执行不报 1062。
+-- =====================================================================
+
+INSERT IGNORE INTO `dict_type` (
+  `id`, `dict_code`, `dict_name`, `is_system`, `status`, `remark`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES (
+  9004000000000000001,
+  'pass_type',
+  '通行证类型',
+  0,
+  'ENABLED',
+  'V12 演示种子：pass.type / pass_apply.pass_type 的七值枚举字典（V6 冻结）',
+  NULL, NULL, 0, 0
+);
+
+INSERT IGNORE INTO `dict_data` (
+  `id`, `dict_code`, `dict_type_id`, `label`, `value`,
+  `sort`, `css_class`, `is_system`, `status`, `remark`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(9005000000000000001, 'pass_type', 9004000000000000001, 'COSER 自由行凭证', 'COSER_FREE', 1, NULL, 0, 'ENABLED', 'selfApply=true（C 端可申请，需管理端资质审核）', NULL, NULL, 0, 0),
+(9005000000000000002, 'pass_type', 9004000000000000001, '官方摄影师凭证', 'OFFICIAL_PHOTOGRAPHER', 2, NULL, 0, 'ENABLED', 'selfApply=true（C 端可申请，需管理端资质审核）', NULL, NULL, 0, 0),
+(9005000000000000003, 'pass_type', 9004000000000000001, '工作人员凭证', 'STAFF', 3, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0),
+(9005000000000000004, 'pass_type', 9004000000000000001, '摊位摊主凭证', 'EXHIBITOR', 4, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0),
+(9005000000000000005, 'pass_type', 9004000000000000001, '合作伙伴凭证', 'PARTNER', 5, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0),
+(9005000000000000006, 'pass_type', 9004000000000000001, '嘉宾凭证', 'GUEST', 6, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0),
+(9005000000000000007, 'pass_type', 9004000000000000001, '媒体凭证', 'PRESS', 7, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0);
+
+
 

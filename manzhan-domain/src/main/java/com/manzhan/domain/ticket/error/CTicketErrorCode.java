@@ -3,10 +3,17 @@ package com.manzhan.domain.ticket.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * C 端转让与通行证错误码（号段 {@code 40811~40815}、{@code 40901~40907}）。
+ * C 端转让与通行证错误码（号段 {@code 40811~40815}、{@code 40901~40911}）。
  *
  * <p>与 docs/API-CONTRACT-MINIAPP.md §3.8 / §3.9 逐条对齐。
  * {@code 40812} 在契约中承载三种触发条件（未实名 / 自领 / 已过期），对应三个枚举项。
+ *
+ * <p><b>40908~40911 是管理端通行证扫码链路的补充</b>（非契约原有）：原 40901~40907
+ * 全是「申请 / 审核」语义，扫到 {@code EXPIRED} / {@code VOIDED} 的通行证时无码可用，
+ * 而核销台必须明确区分「已失效」与「已作废」——两者的现场处置完全不同。
+ *
+ * <p><b>本枚举无 {@code httpStatus} 字段</b>：{@link ErrorCode} 接口给了 default = HTTP 200，
+ * 符合契约「其余业务失败统一 HTTP 200」。
  */
 public enum CTicketErrorCode implements ErrorCode {
 
@@ -54,7 +61,27 @@ public enum CTicketErrorCode implements ErrorCode {
     PASS_NOT_FOUND(40906, "通行证不存在或无权访问"),
 
     /** 活动未开放对应类型申请 */
-    PASS_APPLY_CLOSED(40907, "该活动暂不开放通行证申请");
+    PASS_APPLY_CLOSED(40907, "该活动暂不开放通行证申请"),
+
+    // ==================== 通行证扫码核验（409xx 续，VER-P01 ~ VER-P04）====================
+
+    /**
+     * 扫到的不是通行证二维码（{@code payload.kind() != PASS}）。
+     *
+     * <p><b>为什么要单独一码而不是复用 {@code PASS_NOT_FOUND}</b>：本条的成因是
+     * 「凭证类型不对」（扫到的是票），与「通行证不存在」是两回事 ——
+     * 现场误扫票券时给出「这是票，不是通行证」比「通行证不存在」可诊断得多。
+     */
+    PASS_CODE_KIND_MISMATCH(40908, "该二维码不是通行证，请确认后重试"),
+
+    /** 通行证已失效（{@code status = EXPIRED}，有效期自然届满，BR-PASS-008） */
+    PASS_STATUS_EXPIRED(40909, "该通行证已失效"),
+
+    /** 通行证已作废（{@code status = VOIDED}，管理端吊销 / 发现转借冒用） */
+    PASS_STATUS_VOIDED(40910, "该通行证已作废，请联系主办方"),
+
+    /** 通行证不在有效期内（{@code valid_start} / {@code valid_end} 之外） */
+    PASS_VALIDITY_OUT_OF_RANGE(40911, "该通行证不在有效期内");
 
     private final int code;
     private final String message;

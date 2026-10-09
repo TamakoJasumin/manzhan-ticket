@@ -4,6 +4,10 @@ import com.manzhan.common.core.ErrorCode;
 
 /**
  * 票券 / 核销错误码（号段 {@code 405xx}，见契约 §3 与附录 B 核销失败原因码清单）。
+ *
+ * <p><b>号段空洞说明</b>：{@code 40520} 是历史空洞（V2 契约定义时跳过，
+ * 被 {@link #REISSUE_NOT_ALLOWED} 的 40521 越过），<b>新码不得填 40520</b>，
+ * 否则后续若契约回头补上 40520 的语义会产生一号两义。
  */
 public enum TicketErrorCode implements ErrorCode {
 
@@ -54,6 +58,9 @@ public enum TicketErrorCode implements ErrorCode {
 
     /** 200：无本场次核销权限（核销员绑定场次的权限模型落地前仅超管/运营放行） */
     NO_SESSION_PERMISSION(40516, "您无本场次核销权限", 200),
+
+    /** 200：扫到的是**通行证**二维码，请走通行证扫码（只读查身份，不核销） */
+    PASS_CODE_SCANNED(40522, "该二维码为通行证，请使用「通行证扫码」查询身份（通行证不参与核销）", 200),
 
     /** 200：核销并发锁获取失败 */
     VERIFY_LOCK_FAILED(40517, "该票券正在核销中，请稍后重试", 200),

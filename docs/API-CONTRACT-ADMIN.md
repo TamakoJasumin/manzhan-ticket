@@ -525,6 +525,7 @@
 | API-VER-03 | GET | `/verify/records` | 核销记录（含异常筛选） | ADM-G04/G06 | `adm:verify:view` | P0 |
 | API-VER-04 | POST | `/verify/{id}/revoke` | **撤销核销**（仅超管/运营） | ADM-G05 | `adm:verify:revoke` | P0 |
 | API-VER-05 | GET | `/verify/workbench` | 核销员工作台（今日核销/场次进度） | ADM-G / 移动端 | `adm:verify:view` | P1 |
+| API-VER-P01 | POST | `/pass/scan` | **通行证扫码查身份**（只读，不核销、不改证状态） | ADM-G / 移动端 | `adm:pass:scan`（明文另需 `adm:pass:identity`） | P0 |
 
 ### 4.8 `/signup/**` 报名管理（ADM-H01 ~ H07）
 
@@ -2638,8 +2639,9 @@
 |---|---|
 | 方法 + 路径 | `GET /verify/records` |
 | 需求 | **ADM-G04 / ADM-G06** |
-| 权限 | `adm:verify:view` |
+| 权限 | `adm:verify:view`（**进得了门**）；查看**他人**记录需另持 `adm:verify:view:all` |
 | 说明 | 记录**不可删除**；**仅含成功核销**（`verify_record` 只记录成功核销的入场事实，核销失败不落此表）；支持已撤销核销单独筛选（`isRevoked = 1`）。**核销失败请从操作日志查询**（`admin_operation_log`，`result = FAIL` + `error_msg`） |
+| 数据可见性 | **后端强制**：无 `adm:verify:view:all` 时服务端**忽略**请求里的 `verifyAdminId`，强制覆写为当前登录人 ⇒ 核销员只看得到自己的记录；持该权限者尊重传参（不传 = 全局）。前端过滤只是体验优化，挡不住直接调接口 |
 
 **Query 参数**
 
@@ -2727,6 +2729,51 @@
 ```
 
 **错误码**：**`40021`（核销员越权 → 403）**、`40506`（未处于已核销状态）、`40507`（超可撤销时间窗）、`40508`（票券已 `EXPIRED` 自然失效）、`40520`（票券已 `VOIDED` 作废）、`40518`（撤销原因必填）、`40050`
+
+#### API-VER-P01 通行证扫码（只读查身份）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `POST /pass/scan` |
+| 需求 | ADM-G / 移动端（核销台的并列动作，**不是核销**） |
+| 权限 | `adm:pass:scan`；实名**明文**为可选增强，需**另持** `adm:pass:identity` |
+| 说明 | **只读语义**：通行证不参与核销（**BR-PASS-008**，`pass.status` 独立三值无 `USED` 态）。成功仅累加 `pass.verify_count` 并刷新 `first_verify_time` / `last_verify_time` / `last_verify_admin_id`，**不改 `pass.status`**，**不产生 `verify_record`** |
+| 实名字段 | `realnameMask` / `idCardMask` **始终返回**（不需解密，不因密钥缺失而不可用）；`realnamePlain` / `idCardPlain` 仅当持 `adm:pass:identity` 且 AES 密钥可用时有值；密钥未配置时**优雅降级**（`plaintextAvailable = false` + `plaintextNotice`），**不抛异常、不阻断现场作业** |
+| 架构约束 | 身份解析只在 Web 层（`SecurityUtils` / `AdminPermissionChecker`），`adminId` 与 `allowPlaintext` 以普通参数下传领域层 |
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `code` | string | 是 | 扫到的码：二维码签名串，或人工兜底的通行证编号 |
+| `sessionId` | bigint | 否 | 核销台当前场次；传了会校验通行证所属活动与本场次一致（不一致报 `40513`） |
+
+**响应字段（对应 `PassScanView`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `passId` / `passNo` | bigint/string | 通行证 ID / 编号 |
+| `passType` / `passTypeName` | string | 类型（七值枚举） / 中文名 |
+| `eventId` / `eventTitle` | bigint/string | 绑定活动 |
+| `sessionId` / `sessionName` | bigint/string | 请求入参回显（未传时 `null`） |
+| `orgName` / `physicalPassNo` | string | 所属机构 / 实体通行证编号 |
+| `realnameMask` / `idCardMask` | string | 姓名 / 证件号**脱敏**（始终有值） |
+| `realnamePlain` / `idCardPlain` | string | 姓名 / 证件号**明文**（可为 `null`） |
+| `plaintextAvailable` | boolean | 明文是否可用（`false` = 无权限或密钥未配置） |
+| `plaintextNotice` | string | 明文不可用时的说明 |
+| `validStart` / `validEnd` | string | 有效期 |
+| `status` / `statusText` | string | 状态（`UNUSED` / `EXPIRED` / `VOIDED`） |
+| `verifyCount` | int | 累计核验次数（本次扫码已 +1） |
+| `firstVerifyTime` / `lastVerifyTime` | string | 首次 / 最近核验时间 |
+| `verifiedToday` | boolean | 今日是否已核验（`Asia/Shanghai` 自然日） |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success", "data": { "passId": 77001, "passNo": "P20261001000007", "passType": "COSER_FREE", "passTypeName": "COSER 自由行", "eventId": 2001, "eventTitle": "2026 国庆漫展", "sessionId": null, "sessionName": null, "orgName": "XX 社团", "physicalPassNo": null, "realnameMask": "张*", "idCardMask": "110***********1234", "realnamePlain": null, "idCardPlain": null, "plaintextAvailable": false, "plaintextNotice": "实名明文不可用（未配置解密密钥或无明文查看权限），当前仅返回脱敏信息", "validStart": "2026-10-01 00:00:00", "validEnd": "2026-10-03 23:59:59", "status": "UNUSED", "statusText": "待使用", "verifyCount": 3, "firstVerifyTime": "2026-10-01 09:10:00", "lastVerifyTime": "2026-10-01 09:32:11", "verifiedToday": true }, "traceId": "b5c6d7e8f90a1b2c" }
+```
+
+**错误码**：`40510`（码无效 / 验签失败）、`40906`（通行证不存在或无权访问）、`40908`（扫到的不是通行证）、`40909`（已失效）、`40910`（已作废）、`40911`（不在有效期）、`40513`（场次不属于该证所属活动）、`40021`
 
 ---
 
@@ -3833,7 +3880,8 @@
 | `/refund/{id}/final-review`（**退款复核**） | ● | **—** | — | ● | — | — |
 | `/refund/{id}/retry`、`/fail-terminate`（退款执行/终止） | ● | — | — | ● | — | — |
 | `/verify/scan`、`/verify/manual`（扫码/手工核销） | ● | — | — | — | ● | — |
-| `/verify/records`（核销记录） | ● | ◐ | — | — | ● | ◐ |
+| `/pass/scan`（**通行证扫码查身份**，只读不核销） | ● | ● | — | — | ●（**仅脱敏**） | — |
+| `/verify/records`（核销记录） | ● | ●（全局） | — | — | ●（**仅本人**） | —（V14 已收回） |
 | **`/verify/{id}/revoke`（撤销核销）** | **●** | **●** | — | — | **—** | — |
 | `/signup/items`（报名项目 CRUD） | ● | ◐ | — | — | — | ◐ |
 | `/signup/records`（报名查询） | ● | ◐ | ● | — | — | ◐ |
@@ -3853,18 +3901,19 @@
 | `/user/export`（用户导出） | ● | ● | — | ● | — | **—** |
 | `/user/realname-audit`（实名访问审计） | ● | — | — | ● | — | ◐ |
 | `/marketing/**`（营销资产） | ● | ● | — | ◐ | — | ◐ |
-| `/report/sales`、`/report/verify`（销售/核销报表） | ● | ◐ | — | ● | ◐（巡场看板） | ◐ |
+| `/report/sales`、`/report/verify`（销售/核销报表） | ● | ◐ | — | ● | —（V13 已收回巡场看板） | ◐ |
 | `/report/sessions`、`/report/refunds` | ● | ◐ | — | ● | — | ◐ |
 | `/report/reconcile`（支付对账） | ● | — | — | ● | — | ◐ |
 | `/report/export`（**报表导出**） | ● | ● | — | ● | — | **—** |
 | `/cms/**`（Banner/公告/客服/协议） | ● | ● | ◐（敏感词库） | — | — | ◐ |
 | `/dashboard/overview`、`sales-trend` | ● | ● | ◐ | ◐ | ◐ | ◐ |
-| `/dashboard/patrol`（巡场看板） | ● | ● | ◐ | ◐ | ● | ◐ |
+| `/dashboard/patrol`（巡场看板） | ● | ● | ◐ | ◐ | —（V13 已收回） | ◐ |
 | `/common/upload`、`messages`、`export-tasks` | ● | ● | ● | ● | ● | ◐ |
 
 ### 7.2 关键权限标识清单（`adm:{模块}:{动作}`）
 
-> 共 **84 个权限标识**，全部初始化进 `admin_menu`（`menu_type = BUTTON`，`perm_code` 唯一）。
+> 以下为 **V2 基线**的 84 个权限标识（全部初始化进 `admin_menu`，`menu_type = BUTTON`，`perm_code` 唯一）。
+> V9 / V11 / V13 迁移另追加了菜单层与营销 / CMS / **通行证**权限点，以对应迁移文件为准。
 
 | 模块 | 权限标识 |
 |---|---|
@@ -3873,7 +3922,8 @@
 | tickettype | `adm:tickettype:view`、`adm:tickettype:create`、`adm:tickettype:update`、`adm:tickettype:status`、`adm:tickettype:stock`、`adm:tickettype:bind`、`adm:tickettype:sort`、`adm:tickettype:batch` |
 | order | `adm:order:view`、`adm:order:close`、`adm:order:export`、`adm:order:remark`、`adm:order:reconcile` |
 | refund | `adm:refund:view`、`adm:refund:first-review`、`adm:refund:final-review`、`adm:refund:execute` |
-| verify | `adm:verify:scan`、`adm:verify:view`、`adm:verify:revoke` |
+| verify | `adm:verify:scan`、`adm:verify:view`、`adm:verify:view:all`（V13）、`adm:verify:revoke` |
+| pass | `adm:pass:scan`、`adm:pass:identity`（均 V13，权限点挂在「核销管理」模块下） |
 | signup | `adm:signup:view`、`adm:signup:item`、`adm:signup:audit`、`adm:signup:material:download`、`adm:signup:checkin`、`adm:signup:export` |
 | message | `adm:message:view`、`adm:message:audit`、`adm:message:sensitive`、`adm:message:report`、`adm:message:reply` |
 | user | `adm:user:view`、`adm:user:realname:view`、`adm:user:realname:reveal`、`adm:user:ban`、`adm:user:export`、`adm:user:realname:audit` |
@@ -3882,18 +3932,20 @@
 | cms | `adm:cms:banner:view`、`adm:cms:banner:edit`、`adm:cms:notice:view`、`adm:cms:notice:edit`、`adm:cms:config:view`、`adm:cms:config:edit`、`adm:cms:agreement:edit` |
 | dashboard | `adm:dashboard:view`、`adm:dashboard:patrol` |
 
-> **⚠️ 编号口径**：上表与第 4 章「权限」列一一对应；同一权限标识在多个接口复用（如 `adm:event:view` 同时用于活动列表与详情）。合计去重后 **84** 个。
+> **⚠️ 编号口径**：上表与第 4 章「权限」列一一对应；同一权限标识在多个接口复用（如 `adm:event:view` 同时用于活动列表与详情）。合计去重后 **84** 个（V2 基线；V13 追加的 `adm:verify:view:all` / `adm:pass:scan` / `adm:pass:identity` 已同步进上表）。
+
+> **⚠️ V14 角色绑定调整**：`adm:verify:view` 已从 `VIEWER` 收回（连带「核销管理」的 DIR / MENU 绑定），核销记录页只对 **超管 / 运营 / 核销员** 开放。
 
 ### 7.3 预置角色的权限包（初始化建议）
 
 | 角色编码 | 角色 | 权限包（要点） |
 |---|---|---|
 | `SUPER_ADMIN` | 超级管理员 | `is_super = 1`，鉴权链直接放行全部（不查 `perms`）；拥有含 `adm:verify:revoke`、`adm:user:realname:reveal` 的全部权限 |
-| `OPERATOR` | 运营 | `adm:event:*`（**不含 `adm:event:review`** —— 活动审核仅超管可用，运营可建活动与提交审核）、`adm:tickettype:*`、`adm:order:close`、`adm:order:export`、`adm:refund:first-review`、`adm:verify:revoke`、`adm:signup:*`（受限）、`adm:message:*`、`adm:marketing:*`、`adm:cms:*`、`adm:report:sales`、`adm:report:verify`、`adm:dashboard:*`；**不含** `adm:refund:final-review`、`adm:user:realname:view/reveal`、`adm:system:*` |
+| `OPERATOR` | 运营 | `adm:event:*`（**不含 `adm:event:review`** —— 活动审核仅超管可用，运营可建活动与提交审核）、`adm:tickettype:*`、`adm:order:close`、`adm:order:export`、`adm:refund:first-review`、`adm:verify:revoke`、`adm:verify:view:all`、`adm:pass:scan`、`adm:pass:identity`、`adm:signup:*`（受限）、`adm:message:*`、`adm:marketing:*`、`adm:cms:*`、`adm:report:sales`、`adm:report:verify`、`adm:dashboard:*`；**不含** `adm:refund:final-review`、`adm:user:realname:view/reveal`、`adm:system:*` |
 | `AUDITOR` | 审核员 | `adm:signup:view/item/audit/material:download/checkin`、`adm:message:view/audit/report`、`adm:message:sensitive`（受限）、`adm:user:view`、`adm:dashboard:view`；**不含**实名查看/明文 |
 | `FINANCE` | 财务 | `adm:order:view/export`、`adm:refund:view/first-review/final-review/execute`、`adm:report:sales/session/refund/verify/reconcile/export`、`adm:tickettype:view`、`adm:user:view/realname:view/realname:reveal`、`adm:user:realname:audit`；**不含**活动/票种写操作、`adm:verify:revoke` |
-| `VERIFIER` | 核销员 | 仅 `adm:verify:scan`、`adm:verify:view`、`adm:dashboard:patrol`；**无 `adm:verify:revoke`**；菜单级仅可见「核销管理」 |
-| `VIEWER` | 只读观察者 | 各业务模块 `*:view` 只读权限 + `adm:dashboard:view`；**无任何写权限、无任何导出权限**（`adm:*:export` 全部不授予） |
+| `VERIFIER` | 核销员 | 仅 `adm:verify:scan`、`adm:verify:view`（**无 `adm:verify:view:all`，核销记录只看得到自己的**）、`adm:pass:scan`（通行证只查身份，**仅脱敏**）；**无 `adm:verify:revoke` / `adm:pass:identity`**；**V13 已收回 `adm:dashboard:patrol` 巡场看板**；菜单级仅可见「核销管理」 |
+| `VIEWER` | 只读观察者 | 各业务模块 `*:view` 只读权限 + `adm:dashboard:view`；**无任何写权限、无任何导出权限**（`adm:*:export` 全部不授予）；**V14 已从 VIEWER 收回 `adm:verify:view`，「核销管理」模块整体不可见** —— 核销记录只给超管 / 运营 / 核销员 |
 
 ### 7.4 需二次确认 / 二次授权的接口（安全强化）
 

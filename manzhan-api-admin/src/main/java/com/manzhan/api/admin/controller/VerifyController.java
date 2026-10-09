@@ -1,6 +1,7 @@
 package com.manzhan.api.admin.controller;
 
 import com.manzhan.api.admin.aspect.OperationLog;
+import com.manzhan.api.admin.security.AdminPermissionChecker;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.api.admin.util.RequestUtils;
@@ -36,18 +37,35 @@ import java.util.Map;
  * <p>VER-05 工作台为核销员与移动端的只读概览（今日核销数 + 场次进度）。
  *
  * <p>核销响应含大字展示所需字段（entrySeq/entryLimit/remainingEntries/realnameMask）。
+ *
+ * <p><b>★ 核销记录的数据可见性（VER-03，后端强制）</b>：
+ * {@code verifyAdminId} 曾经是普通 {@code @RequestParam}，不传即不加任何过滤 ——
+ * 核销员能看到<b>全部</b>核销记录（含他人核销的、含票号/核销人/IP 的）。
+ * 现改为：持有 {@code adm:verify:view:all} 者尊重前端传参，
+ * 否则<b>强制覆写为当前登录人</b>（忽略请求参数）。
+ * 这是<b>后端</b>约束，前端过滤只是体验优化、挡不住直接调接口的人。
+ *
+ * <p><b>为什么用权限点而不是角色码 {@code VERIFIER}</b>：角色可被改名、可被自定义授权，
+ * 硬编码角色码会让「谁能看全部记录」变成隐式约定；权限点是 {@code admin_menu.perm_code}
+ * 经 {@code admin_role_menu} 绑定的显式事实，与本工程其他接口（{@code @admAuth.has}）口径一致。
  */
 @RestController
 @RequestMapping("/api/admin/verify")
 @Tag(name = "核销管理", description = "扫码/手工核销、核销记录、撤销核销")
 public class VerifyController {
 
+    /** 查看<b>全部</b>核销记录的权限点；无此权限时强制只看自己的。 */
+    private static final String PERM_VERIFY_VIEW_ALL = "adm:verify:view:all";
+
     private final VerifyService verifyService;
     private final TicketService ticketService;
+    private final AdminPermissionChecker admAuth;
 
-    public VerifyController(VerifyService verifyService, TicketService ticketService) {
+    public VerifyController(VerifyService verifyService, TicketService ticketService,
+                            AdminPermissionChecker admAuth) {
         this.verifyService = verifyService;
         this.ticketService = ticketService;
+        this.admAuth = admAuth;
     }
 
     /** 核销请求体（scan 与 manual 共用；manual 时 code 即手工票券码）。 */
@@ -80,7 +98,9 @@ public class VerifyController {
     /** VER-03 核销记录（仅成功核销，含已撤销筛选）。 */
     @GetMapping("/records")
     @PreAuthorize("@admAuth.has('adm:verify:view')")
-    @Operation(summary = "核销记录", description = "仅成功核销；失败尝试查操作日志；支持已撤销筛选")
+    @Operation(summary = "核销记录",
+            description = "仅成功核销；失败尝试查操作日志；支持已撤销筛选；"
+                    + "无 adm:verify:view:all 时强制只看本人核销记录")
     public R<PageResult<VerifyRecord>> records(
             @RequestParam(required = false) String ticketNo,
             @RequestParam(required = false) Long eventId,
@@ -93,7 +113,9 @@ public class VerifyController {
             @RequestParam(required = false)
             @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime endTime,
             PageQuery query) {
-        var page = verifyService.pageRecords(ticketNo, eventId, sessionId, verifyAdminId,
+        // 可见范围收敛：无「查看全部」权限 ⇒ 忽略请求参数，强制只看自己
+        Long scopedAdminId = resolveVerifyAdminId(verifyAdminId);
+        var page = verifyService.pageRecords(ticketNo, eventId, sessionId, scopedAdminId,
                 verifyMethod, isRevoked, startTime, endTime, query);
         return R.ok(PageResult.of(page.getRecords(), page.getTotal(),
                 page.getCurrent(), page.getSize()));
@@ -131,6 +153,23 @@ public class VerifyController {
     }
 
     // ==================== 内部工具 ====================
+
+    /**
+     * 收敛 {@code verifyAdminId} 过滤条件（VER-03 的数据可见性）。
+     *
+     * <p>有 {@code adm:verify:view:all} → 原样返回前端传参（可查他人、可不传查全部）；
+     * 无该权限 → <b>强制覆写</b>为当前登录人，请求里传什么都不影响结果。
+     *
+     * <p>用编程式 {@code @admAuth.has(...)} 而非 SpEL：本方法是 {@link #records} 的内部步骤，
+     * 与其他 {@code @PreAuthorize} 复用同一个 {@link AdminPermissionChecker}，
+     * 保证「超管通配符放行」这条规则只在一处实现。
+     */
+    private Long resolveVerifyAdminId(Long requestedAdminId) {
+        if (admAuth.has(PERM_VERIFY_VIEW_ALL)) {
+            return requestedAdminId;
+        }
+        return SecurityUtils.currentPrincipal().adminId();
+    }
 
     private Map<String, Object> doVerify(VerifyRequest request, HttpServletRequest servletRequest) {
         AdminPrincipal principal = SecurityUtils.currentPrincipal();

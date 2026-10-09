@@ -41,6 +41,22 @@ import java.util.concurrent.TimeUnit;
  *
  * <p><b>撤销窗口</b>：{@code verify.revoke_window_minutes=720}（BR-VER-012，与角色无关）；
  * 业务参数配置层落地后改读配置，当前为常量（0 = 不限，暂未启用）。
+ *
+ * <p><b>★ 码解析的两条路径（安全关键，勿改）</b>：
+ * <ol>
+ *   <li><b>明文票号</b>：{@code code} 直接等于 {@code ticket.ticket_no}
+ *       （现场手工输码走这条）；</li>
+ *   <li><b>二维码签名串</b>：{@code code} 是 {@code Base64Url(payload).signature}，
+ *       必须经 {@link QrTokenService#verify} <b>验签</b>后取 {@code payload.code}。</li>
+ *   </ol>
+ * <p><b>⛔ 绝不可降级为 {@code WHERE qr_token = ?} 精确匹配</b>（改动前的实现）：
+ * 那等价于把整个签名串当明文凭证 —— 任何人转发/截图一枚二维码即可核销票券，
+ * 签名（HMAC）形同虚设。验签失败一律按 {@link TicketErrorCode#CODE_INVALID} 拒绝。
+ * demo profile 用独立盐签发的演示票，其签名在生产核销端<b>必然验签失败</b>
+ * （DEMO-LOOP-DESIGN §7.4 D-4「假票核销」防护）—— 该防护正是在本类接入
+ * {@link QrTokenService#verify} 之后才真正生效。
+ *
+ * <p><b>不读 SecurityContextHolder</b>：{@code adminId} / {@code adminName} 由 Controller 传入。
  */
 @Service
 public class VerifyService {
@@ -54,21 +70,27 @@ public class VerifyService {
     /** 统一时区（「今日」与场次日期一律按此口径） */
     private static final ZoneId ZONE = ZoneId.of(GlobalConstants.ZONE_ASIA_SHANGHAI);
 
+    /** {@code qr_version} 缺省值：V1 建表时 {@code ticket.qr_version} 默认 1，历史行为按 1 兜底。 */
+    private static final int DEFAULT_QR_VERSION = 1;
+
     private final TicketMapper ticketMapper;
     private final VerifyRecordMapper verifyRecordMapper;
     private final EventSessionMapper eventSessionMapper;
     private final TicketService ticketService;
+    private final QrTokenService qrTokenService;
     private final RedissonClient redissonClient;
 
     public VerifyService(TicketMapper ticketMapper,
                          VerifyRecordMapper verifyRecordMapper,
                          EventSessionMapper eventSessionMapper,
                          TicketService ticketService,
+                         QrTokenService qrTokenService,
                          RedissonClient redissonClient) {
         this.ticketMapper = ticketMapper;
         this.verifyRecordMapper = verifyRecordMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.ticketService = ticketService;
+        this.qrTokenService = qrTokenService;
         this.redissonClient = redissonClient;
     }
 
@@ -77,20 +99,11 @@ public class VerifyService {
     public VerifyRecord verify(Long adminId, String adminName, String code, Long sessionId,
                                String verifyMethod, String verifyChannel, String deviceInfo,
                                String verifyIp) {
-        // 1-2. 码 → 票
+        // 1-2. 码 → 票（两条路径：明文票号直查 → 签名串验签，见类注释「码解析的两条路径」）
         if (code == null || code.isBlank()) {
             throw new BizException(TicketErrorCode.CODE_INVALID);
         }
-        Ticket ticket = ticketMapper.selectOne(
-                new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketNo, code));
-        if (ticket == null) {
-            // 再尝试二维码签名串（验签待签名组件落地，当前按精确匹配）
-            ticket = ticketMapper.selectOne(
-                    new LambdaQueryWrapper<Ticket>().eq(Ticket::getQrToken, code));
-        }
-        if (ticket == null) {
-            throw new BizException(TicketErrorCode.TICKET_NOT_FOUND);
-        }
+        Ticket ticket = resolveTicket(code);
         // 分布式锁（BR-VER-008）
         RLock lock = redissonClient.getLock(VERIFY_LOCK_KEY + ticket.getId());
         boolean locked = false;
@@ -155,6 +168,57 @@ public class VerifyService {
         } finally {
             lock.unlock();
         }
+    }
+
+    // ==================== 码解析（安全关键） ====================
+
+    /**
+     * 码 → 票券（{@code VER-01/02} 的第 1-2 步）。
+     *
+     * <p><b>为什么先明文后签名</b>：现场手工输码传的是 {@code ticket_no}（如
+     * {@code T20261001000001}），不是签名串 —— 若把顺序反过来，所有手工输码都会
+     * 先走一次无意义的验签并因「不是签名串格式」被拒。反过来，先直查既保住手工输码，
+     * 又让签名串路径只承接真正的二维码。
+     *
+     * <p><b>kind 分流</b>：签名串里的 {@code k} 字段区分票券与通行证（附录 8.2）。
+     * 扫到 {@code PASS} 时<b>不能</b>按票券继续核销（通行证不参与核销、
+     * 无 {@code USED} 态），而是明确引导到通行证扫码（只读查身份）。
+     *
+     * <p><b>版本校验</b>：{@code payload.version()} 必须等于 {@code ticket.qr_version}。
+     * 补发时 {@code qr_version + 1} 使旧码立即失效（{@link QrTokenService} 类注释
+     * 刻意不在 {@code verify()} 内做版本比对，因为 {@code version} 只有验签通过后才可信）。
+     *
+     * @throws BizException 40510（码无效/验签失败/版本不符）、40511（票不存在）、
+     *                      40522（扫到的是通行证）
+     */
+    private Ticket resolveTicket(String code) {
+        // 路径一：明文票号（手工输码 / 极少数直接展示票号的场景）
+        Ticket ticket = ticketMapper.selectOne(
+                new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketNo, code));
+        if (ticket != null) {
+            return ticket;
+        }
+        // 路径二：二维码签名串 —— 必须验签（verify 失败/过期返回 null，不抛异常）
+        QrTokenService.QrPayload payload = qrTokenService.verify(code);
+        if (payload == null) {
+            throw new BizException(TicketErrorCode.CODE_INVALID);
+        }
+        // kind 分流：通行证不参与核销
+        if (!QrTokenService.KIND_TICKET.equals(payload.kind())) {
+            throw new BizException(TicketErrorCode.PASS_CODE_SCANNED);
+        }
+        Ticket verified = ticketMapper.selectOne(
+                new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketNo, payload.code()));
+        if (verified == null) {
+            throw new BizException(TicketErrorCode.TICKET_NOT_FOUND);
+        }
+        // 版本比对：补发后旧码立即失效
+        int currentVersion = verified.getQrVersion() == null
+                ? DEFAULT_QR_VERSION : verified.getQrVersion();
+        if (payload.version() != currentVersion) {
+            throw new BizException(TicketErrorCode.CODE_INVALID);
+        }
+        return verified;
     }
 
     /** VER-03：核销记录分页（仅成功核销，含已撤销筛选）。 */

@@ -22,13 +22,20 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
-    # baseline-on-migrate 与 baseline-version 必须成对出现：
-    #   只写 baseline-on-migrate: true 时，Spring Boot 的默认 baseline-version 是 1，
-    #   若库非空且无 flyway_schema_history，Flyway 会插入一条 version=1 的基线记录，
-    #   然后【跳过 V1__init_schema.sql】——典型的「迁移没执行也不报错」事故。
-    #   显式设 baseline-version=0 后：空库正常执行 V1；已手工建表的库也会照样执行 V1。
+    # baseline-on-migrate 与 baseline-version 必须成对出现；
+    # 【2026-10-09 压缩为单一基线后，语义发生了变化】
+    #   现在只有一个迁移 V1__baseline.sql（全量：40 张表 + 全部种子数据），
+    #   它是「已应用过的基准」，而不是每次都要重跑的增量。
+    #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
+    #   · 非空库且无历史（手工跑过 docs/schema.sql）：自动 baseline 到 1
+    #     ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
+    #   · 旧迁移链（V1–V14 逐版本）建过库的环境：历史表里的 V1..V14 与本地脚本对不上，
+    #     validate-on-migrate 会拦下启动。一次性处置（先备份）：
+    #       DELETE FROM flyway_schema_history;   -- 然后重启：非空库自动 baseline 到 1
+    #   ⚠️ 为什么基线版本必须是 1 而不是 0：设 0 时非空库会被记为「V0 已应用」，
+    #     但 Flyway 仍会去执行 V1 ⇒ 在已有表的库上重复 CREATE TABLE 直接报错。
     baseline-on-migrate: true
-    baseline-version: 0
+    baseline-version: 1
     validate-on-migrate: true
     out-of-order: false
     # 生产铁律：禁止 flyway clean 清库
@@ -59,4 +66,4 @@ jwt:
 
 ## 说明
 ## - 接口路径前缀为 /api/admin/**，白名单仅 /api/admin/auth/captcha 与 /login
-## - 首次启动即会建表并灌入种子数据（14 模块目录 + 34 菜单 + 87 权限点）
+## - 首次启动即会建表并灌入种子数据（15 模块目录 + 35 菜单 + 95 权限点 + C 端演示业务种子）

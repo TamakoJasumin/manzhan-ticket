@@ -8,7 +8,7 @@ import lombok.Setter;
 /**
  * 角色（表 {@code admin_role}）。
  *
- * <p>预置六个角色（见 {@code V2__init_seed.sql}）：
+ * <p>预置六个角色（见 {@code docs/schema.sql}「种子数据」节 / {@code V1__baseline.sql}）：
  * {@code SUPER_ADMIN} / {@code OPERATOR} / {@code AUDITOR} / {@code FINANCE} /
  * {@code VERIFIER} / {@code VIEWER}，均 {@code is_system = true} 不可删除。
  */

@@ -89,8 +89,9 @@ manzhan-ticket/                       (parent pom · Java 21 · Spring Boot 3.5.
 │   └── resources/
 │       ├── application-shared.yml                    两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
-│       └── db/migration/V1__init_schema.sql          33 张表（由 docs/schema.sql 派生）
-│                        V2__init_seed.sql            6 角色 + 84 权限点 + 超管
+│       └── db/migration/V1__baseline.sql             全量基线：40 张表 + 全部种子数据
+│                                                     （由 docs/schema.sql 派生；15 目录 / 35 菜单 /
+│                                                      95 权限点 + 6 角色 + 超管 + C 端演示种子）
 ├── manzhan-domain/                   ✅ BaseEntity、MyBatis-Plus 拦截器、8 个域包（enforcer 依赖闸门）
 ├── manzhan-api-c/                    ✅ 小程序端  :8080 ｜ com.manzhan.api.miniapp
 ├── manzhan-api-admin/                ✅ 管理端    :8081 ｜ com.manzhan.api.admin（唯一执行 Flyway）

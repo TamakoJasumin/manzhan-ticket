@@ -17,7 +17,7 @@
 | 服务间通信 | **不做 RPC**，靠共享库 + 共享 domain 层协作 | 见第 6 章 |
 | 端口 | C 端 `8080` / 管理端 `8081`，均只监听本机或容器内网 | — |
 | 技术栈基线 | **Java 21 + Spring Boot 3.5.16 + MyBatis-Plus 3.5.17 + Redisson 3.52.0 + Flyway 11.7.2 + Knife4j(Next) 5.7.5 + HikariCP** | 原定 Java 17 / Spring Boot 3；2026-09-29 按裁决升至 **Java 21**（本机默认 JDK 已是 Zulu 21，无需切换）。依赖版本一并锁定，理由见各条注释：Spring Boot 3.5.16 是 3.5.x 最后一个 OSS 版本；Redisson 必须用 3.x（4.x 默认捆绑 `redisson-spring-data-41`，与 SB 3.5 不兼容）；Knife4j 上游 `com.github.xiaoymin` 已停更且与 Spring Framework 6.2 不兼容，改用社区维护分支 `com.baizhukui`（Java 包名与配置键不变） |
-| 数据库迁移 | **Flyway**，脚本放 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行** | 放弃「两个应用各自执行」：两进程会争抢 `flyway_schema_history` 且脚本出现副本漂移。C 端不引入 Flyway 依赖，从物理上杜绝重复迁移 |
+| 数据库迁移 | **Flyway**，脚本放 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行**；2026-10-09 起为**单一全量基线** `V1__baseline.sql`（原 V1–V14 已压缩，见第 9 章「Flyway 归属」） | 放弃「两个应用各自执行」：两进程会争抢 `flyway_schema_history` 且脚本出现副本漂移。C 端不引入 Flyway 依赖，从物理上杜绝重复迁移 |
 
 ---
 
@@ -360,7 +360,14 @@ manzhan-domain/src/main/java/.../domain/
 
 - 迁移脚本只有一份，放在 `manzhan-common/src/main/resources/db/migration/`（两个应用共同依赖 common，天然可见）。
 - 只有 `manzhan-api-admin` 引入 Flyway 并设 `spring.flyway.enabled: true`；C 端 `enabled: false` 且**不引入依赖**。
-- `baseline-on-migrate: true` 必须与 **`baseline-version: 0`** 成对出现：只写前者时 Spring Boot 的默认基线版本是 1，若库非空且无历史表，Flyway 会插入 version=1 的基线并**跳过 V1**，造成「迁移没执行也不报错」。
+- **2026-10-09：迁移压缩为单一全量基线 `V1__baseline.sql`**（原 V1–V14 逐版本脚本已删除）。基线由 `docs/schema.sql` 派生，**两者必须同源**：改结构或种子时**先改 `schema.sql`，再同步基线**，仅剥离 DB 级语句（`CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` / `IF NOT EXISTS`）。
+  - 压缩理由：产品尚未上线、无生产库需要按版本升级；逐版本迁移的成本（每加一个权限点就要新开一个永不重放的迁移文件，且 `V1~V11` 的 `admin_role_menu` 授权与后续收回彼此叠加）已高于其价值。
+  - 代价：失去按版本增量升级与回滚能力；代价可接受的前提是**上线前把基线冻结**。
+- `baseline-on-migrate: true` 必须与 **`baseline-version: 1`** 成对出现：
+  - 空库（零张表）→ Flyway 视作全新，执行 `V1__baseline.sql` 建表灌种子；
+  - 非空库且无历史（手工跑过 `schema.sql`，或旧迁移链建过库）→ 自动记为「V1 已应用」并跳过，**不重复建表**；
+  - ⚠️ **不能设 0**：设 0 时非空库被记为「V0 已应用」，但 Flyway 仍会执行 V1 ⇒ 在已有表的库上重复 `CREATE TABLE` 直接报错。
+- 旧迁移链（V1–V14 逐版本）建过库的环境需**一次性重置历史**（先备份）：`DELETE FROM flyway_schema_history;` 然后重启，Flyway 会自动 baseline 到 1。
 - `clean-disabled: true` 为生产铁律；`validate-on-migrate: true` 保证脚本被改动后立即暴露。
 
 ---
@@ -433,8 +440,9 @@ manzhan-ticket/
 │   └── resources/
 │       ├── application-shared.yml              两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
-│       └── db/migration/V1__init_schema.sql    33 张表（由 docs/schema.sql 派生）
-│                      V2__init_seed.sql        6 角色 + 84 权限点 + 超管
+│       └── db/migration/V1__baseline.sql        全量基线：40 张表 + 全部种子数据
+│                                                （由 docs/schema.sql 派生；15 目录 / 35 菜单 /
+│                                                 95 权限点 + 6 角色 + 超管账号 + C 端演示种子）
 ├── manzhan-domain/            BaseEntity、MyBatis-Plus 拦截器、8 个域包（含 enforcer 依赖闸门）
 ├── manzhan-api-c/             :8080 ｜ com.manzhan.api.miniapp
 └── manzhan-api-admin/         :8081 ｜ com.manzhan.api.admin（唯一执行 Flyway）
