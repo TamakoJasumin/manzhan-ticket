@@ -24,10 +24,12 @@ import org.springframework.validation.annotation.Validated;
 public class CJwtProperties {
 
     /**
-     * 签名密钥（≥32 字节）。生产环境用环境变量 {@code JWT_C_SECRET} 注入。
+     * 签名密钥。生产环境用环境变量 {@code JWT_C_SECRET} 注入。
      *
-     * <p>{@code @NotBlank} 让「忘了配密钥」在**启动期就失败**，
-     * 而不是等到第一次登录才抛 {@code WeakKeyException} —— 后者会被误当成业务故障排查。
+     * <p>{@code @NotBlank} 让「忘了配密钥」在**启动期就失败**。
+     * 密钥字符串由 {@link com.manzhan.common.util.JwtUtils#secretKey(String)} 经 SHA-256
+     * 派生为 256-bit HMAC 密钥，因此对长度无硬性约束（任意非空字符串均可），
+     * 但仍应保持足够随机性、且与管理端 {@code jwt.admin.secret} 不同。
      */
     @NotBlank(message = "必须配置 jwt.c.secret（生产环境用环境变量 JWT_C_SECRET 注入）")
     private String secret;

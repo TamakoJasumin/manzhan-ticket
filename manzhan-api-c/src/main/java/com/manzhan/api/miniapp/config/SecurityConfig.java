@@ -100,7 +100,15 @@ public class SecurityConfig {
             //   排除 AGREEMENT/AUDIT/PAY（见 CmsService#C_PUBLIC_GROUPS），
             //   故免登录<b>不会</b>泄露敏感配置；且该路径下不存在任何写端点。
             "/api/cms/config",
-            "/api/cms/agreement"
+            "/api/cms/agreement",
+            // API-C-101 推广位（2026-10-10 补齐 C 端读出口）。
+            // ★ 为什么必须免登录：游客首页必需 —— 契约「鉴权」列标注免登录（白名单），
+            //   且前端 services/event.js#banners 显式 skipAuth（纵深防御）；
+            //   若不放行，游客打开首页即 401，被 app.js 全局出口误弹登录页。
+            //   ★ 安全前提：BannerController 只读且只暴露 ONLINE 状态的 Banner
+            //   （过滤在 PublicBannerService#list 内完成），该路径下不存在任何写端点
+            //   （写入唯一入口在管理端 /api/admin/cms）。
+            "/api/banners"
     };
 
     /**
