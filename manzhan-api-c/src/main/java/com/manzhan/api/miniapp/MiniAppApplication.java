@@ -1,8 +1,11 @@
 package com.manzhan.api.miniapp;
 
+import com.manzhan.api.miniapp.config.WxAuthProviderBeanGuard;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 
@@ -25,6 +28,15 @@ import org.springframework.context.annotation.FilterType;
  * </ol>
  *
  * <p>另注：C 端<b>不引入 Flyway</b>，数据库迁移由 {@code manzhan-api-admin} 独占执行。
+ *
+ * <p><b>2026-10-09（解除 B2）新增白名单项</b>：{@code com.manzhan.domain.cms.mapper}。
+ * 起因是 C 端需要读 {@code cms_config}（客服配置 / 协议文案，API-C-114/115），
+ * 而该表原本只被 {@code domain.admin} 下的实体与 Mapper 覆盖 ——
+ * 于是「表是共享的、但访问入口只在被排除的包里」，这正是 B2 长期无解的真正原因。
+ * 解法是新建<b>共享域包</b> {@code domain.cms}（只读投影 + 只读 Mapper），
+ * 与既有 {@code domain.marketing} 同范式：<b>共享能力放共享包，而不是给 admin 包开例外</b>。
+ * 注意 {@code cms_config} <b>不带 {@code admin_} 前缀</b>，故第 2/3 条的
+ * 「C 端禁止访问 {@code admin_*} 表」纪律<b>未被削弱</b>。
  */
 @SpringBootApplication
 @ComponentScan(
@@ -53,9 +65,26 @@ import org.springframework.context.annotation.FilterType;
         "com.manzhan.domain.ticket.mapper",
         "com.manzhan.domain.signup.mapper",
         "com.manzhan.domain.message.mapper",
-        "com.manzhan.domain.marketing.mapper"
+        "com.manzhan.domain.marketing.mapper",
+        // 2026-10-09 解除 B2：C 端读 cms_config（客服配置 / 协议文案）
+        "com.manzhan.domain.cms.mapper"
 })
 public class MiniAppApplication {
+
+    /**
+     * 注册「登录档位」启动守门：容器里没有任何 {@code WxAuthProvider} 实现时 fail-fast。
+     *
+     * <p><b>为什么必须是 {@code static} 方法</b>：非静态 {@code @Bean} 会迫使
+     * {@link BeanFactoryPostProcessor} 的配置类被提前实例化（此时 BeanPostProcessor 尚未注册），
+     * Spring 会打出 {@code is not eligible for getting processed by all BeanPostProcessors} 警告。
+     * 静态工厂方法不触发配置类提前实例化，是官方推荐写法。
+     *
+     * <p>详见 {@link WxAuthProviderBeanGuard} 的类注释（尤其是「为什么不能用 ApplicationRunner」）。
+     */
+    @Bean
+    static WxAuthProviderBeanGuard wxAuthProviderBeanGuard() {
+        return new WxAuthProviderBeanGuard();
+    }
 
     public static void main(String[] args) {
         SpringApplication.run(MiniAppApplication.class, args);

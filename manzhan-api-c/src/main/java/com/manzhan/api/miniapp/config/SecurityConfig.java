@@ -55,7 +55,7 @@ public class SecurityConfig {
      * 让「浏览公开 / 发布需登录」在同一路径上被框架层正确区分，
      * <b>而不是依赖每个 Controller 都记得调 {@code CSecurityUtils.currentUserId()}</b>。
      *
-     * <p>放行清单与契约「鉴权」列<b>逐条对应</b>（共 9 条）：
+     * <p>放行清单与契约「鉴权」列<b>逐条对应</b>（共 11 条）：
      * <ul>
      *   <li>{@code POST /api/auth/wx-login}（001）、{@code POST /api/auth/refresh}（002）；</li>
      *   <li>{@code POST /api/pay/notify}（019）—— 微信服务器回调，
@@ -65,7 +65,9 @@ public class SecurityConfig {
      *       {@code GET /api/events/{id}/ticket-types}（008）；</li>
      *   <li>{@code GET /api/events/{id}/signup-items}（023）；</li>
      *   <li>{@code GET /api/events/{id}/messages}（031）——
-     *       <b>只有 GET</b>；同路径的 POST（032）仍需登录。</li>
+     *       <b>只有 GET</b>；同路径的 POST（032）仍需登录；</li>
+     *   <li>{@code GET /api/cms/config}（114）、{@code GET /api/cms/agreement}（115）——
+     *       <b>2026-10-09 新增</b>，协议与客服方式属合规/可达性要求，未登录也须可读。</li>
      * </ul>
      *
      * <p>其余 34 个接口全部 {@code authenticated()}。
@@ -74,7 +76,8 @@ public class SecurityConfig {
      * 免登录白名单：<b>浏览类（GET）</b>。
      *
      * <p>对应契约 API-C-005/006/007/008（活动列表 / 详情 / 场次 / 票种）、
-     * API-C-023（报名项目）、API-C-031（留言列表）。
+     * API-C-023（报名项目）、API-C-031（留言列表）、
+     * API-C-114/115（客服配置 / 协议文案，<b>2026-10-09 解除 B2 时新增</b>）。
      *
      * <p><b>★ 刻意逐条带 {@link HttpMethod} 声明</b>：{@code requestMatchers(String...)}
      * <b>只按路径匹配、不看 HTTP 方法</b>，而 API-C-031（GET，免登录）与
@@ -89,7 +92,15 @@ public class SecurityConfig {
             "/api/events/{id}/ticket-types",
             "/api/events/{id}/signup-items",
             // API-C-031 留言列表（免登录）。★ 仅 GET；同路径的 POST（032）仍需登录
-            "/api/events/{id}/messages"
+            "/api/events/{id}/messages",
+            // API-C-114 / C-115 内容配置（客服配置 / 协议文案，B2 解除）。
+            // ★ 为什么这两个必须免登录：协议与客服方式是**合规与基础可达性**要求，
+            //   未登录用户同样需要能看到（「我的」页入口在未登录时依然展示）。
+            //   ★ 安全前提：CmsController 只读且只暴露 ENABLED 配置，分组白名单
+            //   排除 AGREEMENT/AUDIT/PAY（见 CmsService#C_PUBLIC_GROUPS），
+            //   故免登录<b>不会</b>泄露敏感配置；且该路径下不存在任何写端点。
+            "/api/cms/config",
+            "/api/cms/agreement"
     };
 
     /**

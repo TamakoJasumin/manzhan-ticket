@@ -117,6 +117,31 @@ public class WxProperties {
      */
     private String apiV3SerialNo;
 
+    /**
+     * 演示档位的<b>固定 openid</b>（{@code provider=demo} 时使用）。
+     *
+     * <h3>为什么必须有它（不能像 {@code WxAuthProviderStub} 那样派生自 code）</h3>
+     * <p>桩的 {@code openid = "stub_openid_" + md5(code)} 只保证「<b>同一个</b> code
+     * ⇒ 同一个 openid」，而 {@code wx.login()} <b>每次返回新的 code</b>
+     * ⇒ 真机上<b>每登录一次就是一个全新用户</b>。
+     * <p>本地联调可以把 code 固定，所以该问题一直没暴露；
+     * 但演示是<b>真机真登录</b>，会在现场翻车：JWT access token 有效期 2 小时，
+     * 中途续期失败或清缓存后重新登录 ⇒ <b>演示者刚展示的订单/票券/实名全部消失</b>，
+     * 而代码一行没报错。
+     *
+     * <p>取值允许用环境变量覆盖（便于多位演示者用不同账号互不干扰）。
+     * <b>非敏感</b>：它不是任何真实用户的标识，只是一个明显的假值。
+     *
+     * <h3>★ 为什么刻意不给代码默认值</h3>
+     * <p>本字段<b>没有</b>默认取值，缺失即 null，由
+     * {@link com.manzhan.domain.integration.wx.WxAuthProviderDemo} 启动时 fail-fast。
+     * 理由与 {@code manzhan.crypto.demo-qr-sign-secret} 完全同源：
+     * <b>一个「看起来能跑」的静默兜底，会让配置缺失这件事永远不被发现</b>。
+     * 若默认成某个固定值，则「忘了配环境变量」这件事会一路无声地跑下去，
+     * 演示者看到的现象是「不同演示场次的账号莫名串了」——比直接启动失败难查得多。
+     */
+    private String demoOpenid;
+
     // ==================== 档位常量 ====================
 
     /** 本地桩档位（缺省兜底，{@code matchIfMissing = true}） */
@@ -175,6 +200,8 @@ public class WxProperties {
                 + ", apiV3Key=" + mask(apiV3Key)
                 + ", privateKeyPath='" + mask(privateKeyPath) + '\''
                 + ", apiV3SerialNo='" + mask(apiV3SerialNo) + '\''
+                // demoOpenid 是**假值标识**而非机密，打印出来便于演示前确认「当前是哪个演示账号」
+                + ", demoOpenid='" + (demoOpenid == null || demoOpenid.isBlank() ? "未配置" : demoOpenid) + '\''
                 + '}';
     }
 

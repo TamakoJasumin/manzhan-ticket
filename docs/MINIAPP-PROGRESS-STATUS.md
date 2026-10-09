@@ -1,31 +1,49 @@
 # 小程序开发进度看板（manzhan-miniapp）
 
-> 版本 **v2.0** ｜ 快照日期 **2026-10-09** ｜ 维护者：架构师 高见远（Gao）｜ 文档维护：工程师 Alex
+> 版本 **v2.1** ｜ 快照日期 **2026-10-09** ｜ 维护者：架构师 高见远（Gao）｜ 文档维护：工程师 Alex
 > 性质：**唯一活文档（living document）**。**每次批次交付后必须更新本文**；
 > 其余 `docs/*.md`（共 17 份）均为**不可变快照**，**不得引用其数字作为现状**。
 > 盘点依据：[`ARCH-PROGRESS-AUDIT-2026-10-08.md`](ARCH-PROGRESS-AUDIT-2026-10-08.md)（架构师实测盘点 v1.0，2026-10-08）｜复核报告：[`QA-DOC-VERIFY-2026-10-08.md`](QA-DOC-VERIFY-2026-10-08.md)
 > 复核命令见 [§6](#6-架构纪律-7-条--复核命令)（Git Bash）。
 >
-> ⚠️ **路径口径订正（2026-10-09）**：§6 命令中的小程序仓路径由 `/f/ticket/manzhan-miniapp`
-> 改为实际路径 **`D:/Project/ticket/manzhan-miniapp`**（Git Bash 下为 `/d/Project/ticket/manzhan-miniapp`），
-> 后端仓同理为 `D:/Project/ticket/manzhan-ticket`。**旧口径会「恒 0 命中 = 假通过」**。
+> ⚠️ **路径口径订正（v2.1 二次订正，务必先读）**：v2.0 曾把三仓路径订正为 `D:/Project/ticket/...`，
+> **该订正是错的** —— 当前实际工作区为 **`F:/ticket`**（Git Bash 下 `/f/ticket`）。
+> v2.1 已全部改回 **`F:/ticket/manzhan-miniapp` / `F:/ticket/manzhan-ticket` / `F:/ticket/manzhan-admin-web`**。
+> 📌 **教训**（与 §6.1 的 grep 口径陷阱同源）：**订正本身也会过期**。
+> 路径、HEAD、计数这类易变量，**落笔前必须复测**，不能引用上一次的结论 —— v2.0 的三仓表就是因为直接
+> 抄了上一版的表而 6 项数字全错。§9 的「现行路径一律为 `F:/ticket`」一直是正确的，
+> 当初不该被表头的反向订正覆盖。
 
 ---
 
 ## 1. 一句话现状
 
 > **T01~T09 九批次全部完成**；业务页面完成度 **18 / 18 = 100%**（PRD §7）；
-> 工程 **153 个跟踪文件 / 23343 行代码**，**4 次提交**，**工作区干净**（HEAD `5d5e552`）。
+> 工程 **153 个跟踪文件 / 23613 行代码**，**4 次提交**，**⚠️ 工作区不干净（5 个文件改动未提交）**（HEAD `5d5e552`）。
 > **正式 AppID `wx2c887a8af0ef0996` 已回填并已 commit**（**B5 解除**）。
 >
-> **剩余唯一后端阻塞 = C 端 `/api/cms/**` 未实现**（**B2**，卡客服/协议文案走接口）；
-> 前端已按「读接口失败即提示未开放」降级，不白屏、不报错。
+> ### 🆕 v2.1 相对 v2.0 的三处实质变化
+> 1. **演示闭环（DEMO-LOOP）已在两个仓库的工作区落地完毕**（尚未 commit）。其中 `config/env.js` 的
+>    `useMock` 由「硬编码 `true`」改为**派生值** `MOCK_DEV_ENABLED && isDevelop` ——
+>    这意味着**默认值已 equivalent to 「mock 已关闭」**，代码默认走真实后端，
+>    develop 下自动进入演示闭环档位。**8 条安全断言已实测全绿**（详见 §3.2）。
+> 2. **api-c 从 14 Controller / 43 方法级接口增至 15 / 45** —— 新增 `DemoPayConfirmController`，
+>    并补齐 `GET /orders/{id}/pay-status`（API-C-113，原 S3 断点）。**后端引入 V12 迁移**（演示种子）。
+> 3. **§6.1 的纪律复核命令存在「自指涉假命中」陷阱**，v2.0 记录的「0 命中」实为**口径失真**，
+>    按原命令复核会得到 38 / 14 / 14 / 1 命中。已给出精确口径，见 §6.1。
+>
+> ✅ **B2 已解除（2026-10-09）** —— C 端 `/api/cms/**` 已实现
+> （`CmsController`：`GET /api/cms/config` = API-C-114、`GET /api/cms/agreement` = API-C-115），
+> `SecurityConfig` 已放行两条免登录 GET。**后端阻塞清零**：
+> api-c 现为 **16 Controller / 47 方法级接口**（见 §6.4 N16/N17）。
+> 前端此前的「读接口失败即提示未开放」降级可摘除。
 > 其余外部依赖：🟡 **B3** 商户号绑定（仅 `wx.requestPayment` 真机起调）、
 > 🟡 **B4** 订阅消息模板 ID（报名提醒入口已按「未配置」降级提示）、
 > 🟡 **B7** 通行证「已使用」Tab 数据源口径（前端四态已落地，等后端确认）。
 >
-> **T09-06 mock 退役未做**（`config/env.js#useMock` 仍为 true）——
-> 需等后端各组通过契约联调后**逐域关闭**，届时每关一个域跑一次该域回归。
+> **T09-06 mock 退役：已完成 90%（机制已落地，尚未逐域验证）** —— 见 §7 TD-9。
+> 与 v2.0 的「未做」判断不同：**开关面已默认关闭**，剩余工作是「按域轮流验证 + 回收 fixtures 代码」，
+> **不再是阻塞项**。
 
 **批次完成度合计：51 / 51 = 100%**（详见 §3）。
 
@@ -33,17 +51,19 @@
 
 ## 2. 三仓状态一览
 
-> 实测时点 2026-10-08；三仓均为**私有仓库**、分支均为 `main`。
-
-> 实测时点 **2026-10-09**（小程序仓本次交付后）；三仓均为**私有仓库**、分支均为 `main`。
+> 实测时点 **2026-10-09**（v2.1 全量复测）；三仓均为**私有仓库**、分支均为 `main`。
+> ⚠️ **本表 v2.0 版本 6 项数字全错**（因直接沿用了上一版表格），v2.1 已逐项复测纠正。
 
 | 仓库 | 绝对路径 | 分支 | HEAD sha | 工作区是否干净 | 提交数 | 跟踪文件数 | 最近提交日期 |
 |---|---|---|---|---|---:|---:|---|
-| 后端 `manzhan-ticket` | `D:/Project/ticket/manzhan-ticket` | `main` | `8c084a5` | ⚠️ **不干净** —— 仅 `docs/` 下文档批注修改（未 commit） | 13 | 497 | 2026-10-08 |
-| 管理端 `manzhan-admin-web` | `D:/Project/ticket/manzhan-admin-web` | `main` | `3caf202` | ✅ 干净 | 6 | 273 | 2026-09-30 |
-| 小程序 `manzhan-miniapp` | `D:/Project/ticket/manzhan-miniapp` | `main` | **`5d5e552`** | ✅ **干净** | **4** | **153** | **2026-10-09** |
+| 后端 `manzhan-ticket` | `F:/ticket/manzhan-ticket` | `main` | **`6ba7370`**（v2.0 误记 `8c084a5`） | ⚠️ **不干净** —— 演示闭环 demo provider 6 项改动（含 1 个新单测文件）未 commit | **19** | **497** | 2026-10-09 |
+| 管理端 `manzhan-admin-web` | `F:/ticket/manzhan-admin-web` | `main` | **`db7478c`**（v2.0 误记 `3caf202`） | ✅ 干净 | **13** | **197**（v2.0 误记 273） | 2026-10-08 |
+| 小程序 `manzhan-miniapp` | `F:/ticket/manzhan-miniapp` | `main` | `5d5e552` | ⚠️ **不干净** —— 演示闭环收尾 5 文件（`app.js`/`config/env.js`/`pages/pay/result.*`） | **4** | **153** | 2026-10-09 |
 
-**📌 四点说明**：
+> 📌 **管理端文件数 273 → 197 的差额（−76）**：来自 2026-10-08 的模板残留清理
+> （删除 11 个模板页面目录 + 5 个 api + `src/mock/` 体系）。**不是数据错误，是真实的清理动作**。
+
+**📌 五点说明**：
 1. **小程序已于 2026-10-08 拆为独立仓**（commit `a6dad87`），**微信原生、无构建步骤**，`miniprogramRoot` = `./`。
    因此 PLAN 附录 A 等历史文档中「仓库根 = `manzhan-ticket`」的单仓口径**已失效**，见 §9。
 2. **小程序 4 次提交**：`a6dad87`（T01~T03 建仓）→ `91d5937`（T04 登录 + 我的）→
@@ -53,6 +73,10 @@
 3. **管理端本次未做进度盘点**（架构师 UNCLEAR-U4：本次聚焦小程序）。表中仅给出仓库基本状态，**不代表其完成度结论**。
 4. **B5 已解除**：`project.config.json:6` 的 AppID `wx2c887a8af0ef0996` 随 `5d5e552` 提交，
    `git status --short project.config.json` 输出为空。
+5. 🆕 **三仓同时存在未提交工作区（v2.1 新增观察）** —— 后端 6 项（demo provider）、小程序 5 文件（演示闭环收尾）。
+   ⚠️ **这是当前最大的可追溯性风险**：演示闭环这一整条链路**目前只活在两个工作区里**，
+   任一次误操作（`git checkout .` / 磁盘故障）都会让它**无声消失**，而文档已把它记为「已落地」。
+   **建议优先级最高的动作是立即各自 commit**（见 §8.4）。
 
 ---
 
@@ -68,26 +92,32 @@
 | **T06** 交易域 | 6 | **6** | 0 | 0 | +3 | 16 | ✅ **完成**（40110 导流降级为「回跳+提示」，见 §7 TD-8） | `5d5e552` |
 | **T07** 资产域 | 6 | **6** | 0 | 0 | +4 | 23 | ✅ **完成** | `108b7ee` 前序 + `5d5e552` 接线 |
 | **T08** 报名闭环 | 5 | **5** | 0 | 0 | +2 | 28 | ✅ **完成** | `5d5e552` |
-| **T09** P1 收尾 | 6 | **5** | **1** | 0 | +4 | 28 | 🟡 **部分**（T09-06 mock 退役待后端各组联调） | `5d5e552` |
+| **T09** P1 收尾 | 6 | **5** | **1** | 0 | +4 | 28 | 🟡 **部分**（T09-06 mock 退役：**机制已落地**，剩「逐域验证 + 回收 fixtures」） | `5d5e552` |
 | **合计** | **51** | **50** | **1** | **0** | **+18** | 28 | **完成度 ≈98%（50/51 + 1 项部分）** | 4 次提交 |
 
 > ⚠️ **P0 累计口径声明**：上表 P0 列为**理论累计值**（假设「前端 UI 完成 + 后端对应 Controller 已就绪 + mock 已退役」三者同时成立）。
-> **当前 mock 未退役、后端仍有 B2 缺口**，故**不得据此宣称 P0 100% 达成** ——
+> **当前 mock 开关虽已默认关闭、但后端仍有 B2 缺口、且未做脱 mock 全链路回归**，故**不得据此宣称 P0 100% 达成** ——
 > 真实达成率须由 QA 在**脱 mock 全链路回归通过**后确认（TD-7 同源问题）。
 
 **状态取值**：🔴 未开工 / 🟡 部分（含阻塞原因）/ ✅ 完成 / ⛔ 卡外部依赖
 
-> 🚨 **数字巧合警告（务必先读）**：§3 看板「P0 累计」列与 §5.1「契约 P0 = 43 条」、§6.4 N17「方法级 mapping = 43」中的两个 **43 是数值巧合**，三者**互不构成证据**。
-> - 契约 43 条 = **文档侧** `API-CONTRACT-MINIAPP.md` §4 的**登记条数**；
-> - 方法级 43 个 = **代码侧** `manzhan-api-c` 真实接口数（N17）。
-> **二者从未逐条对齐**，禁止用「代码有 43 个」反推「契约 43 条已 100% 覆盖」，也禁止用「契约写了 43 条」反推「实现完整」。
+> 🚨 **数字巧合警告（务必先读）**：§5.1「契约 P0 = **43** 条」与 §6.4 N17「方法级 mapping = **45**」**不是同一个数**，
+> 且历史上曾同为 43（v2.0 时点）—— **那正是巧合，现已自然分离，反而更容易误读**。
+> - 契约 **43** 条 = **文档侧** `API-CONTRACT-MINIAPP.md` §4 的**登记条数**；
+> - 方法级 **45** 个 = **代码侧** `manzhan-api-c` 真实接口数（N17，v2.1 实测）。
+> **二者从未逐条对齐**：代码比契约多 2 个（一个是非契约的 `DemoPayConfirmController`，另一个待对账）。
+> 禁止用「代码有 45 个」反推「契约 43 条已 100% 覆盖」，也禁止反推「实现超契约」。
 > 真实覆盖率**只能**由 QA 按契约逐条对账得出（TD-7 / §5.1 均为🟡 挂起状态）。
 
 **逐批证据摘要**：
-- **T01 ✅**：`config/env.js` 136 行；`utils/{format,idgen,emitter,ui,api-error}.js`；`constants/{codes,enums}.js`；`app.json` tabBar 三项已改「购票/报名/我的」；`pages/mine` 已不存在；`pages/` 下 `wx.request` 零命中；`project.config.json:6` = `wx2c887a8af0ef0996`（T01-06 已完成，⚠️ 待 commit）。
-- **T02 ✅**：`utils/request.js` 单飞续期；`services/` **15** 个服务文件；`services/mock/fixtures/` **11** 组 + `mock/index.js`；`config/env.js:108 useMock=true`、`:117 mockScene='ok'`。
-- **T03 ✅**：组件 **6** 个（`auth-sheet`/`countdown`/`empty-state`/`list-footer`/`price`/`skeleton`）+ `assets.js`；behaviors **4/4**（`summary-tabs.js` **262 行**已补做，QA 三轮复验 R3 46/46 判定 NoOne）；`pages/dev/board` 209 行临时演示页已建（⚠️ 仍待 T05 收口，见 §3.1 与 D4/D5）。
-- **T04~T09 🔴**：缺 `pages/auth/login`；缺 `components/avatar-nickname`；`pages/user/index.js` 仅 **17 行**；`pages/index/index.wxml` 仅 **22 行**（标题 + dev 面板，无 Banner/四宫格/列表）；`pages/signup/index.wxml` 仅 **8 行**（「功能建设中」）。
+- **T01 ✅**：`config/env.js` 136 行；`utils/{format,idgen,emitter,ui,api-error}.js`；`constants/{codes,enums}.js`；`app.json` tabBar 三项已改「购票/报名/我的」；`pages/mine` 已不存在；`project.config.json:6` = `wx2c887a8af0ef0996`（T01-06 已完成）。
+- **T02 ✅**：`utils/request.js` 单飞续期；`services/` **15** 个服务文件；`services/mock/fixtures/` **11** 组 + `mock/index.js`；
+  ⚠️ **v2.1 订正**：原记「`config/env.js:108 useMock=true`」**已失效** —— 该行现为 `const MOCK_DEV_ENABLED = false`，
+  `useMock` 已是派生值（见 §3.2）。
+- **T03 ✅**：组件 **6** 个（`auth-sheet`/`countdown`/`empty-state`/`list-footer`/`price`/`skeleton`）+ `assets.js`；behaviors **4/4**（`summary-tabs.js` **262 行**已补做，QA 三轮复验 R3 46/46 判定 NoOne）。
+- **T04~T09 ✅（v2.1 刷新，原为 🔴 已过期）**：`pages/auth/login`（286 行）、`components/avatar-nickname`、`pages/user/index.js`（589 行）、
+  `pages/index/index.wxml`（四宫格 + 列表）、`pages/signup/index.wxml`（报名闭环）**全部落地**，
+  随 `91d5937` / `108b7ee` / `5d5e552` 交付。**18 页四件套实测 0 缺失**（N8）。
 
 ### 3.1 页面完成度（对齐 PRD §7 的 18 页）
 
@@ -100,11 +130,60 @@
 **页面完成率 = 18 / 18 = 100%**（`app.json` 注册的 18 页四件套齐全，实测 0 缺失）。
 
 > 📌 **T03-05 清理状态：✅ 已收口（2026-10-09）**。
-> `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` → **0 命中**；
 > `grep -rn "mockScene" pages/` → **0 命中**（仅 `services/` 内正常引用 `env.mockScene`）。
 > 该动作原登记为 TD-3（PLAN §3.5 T05-01 覆盖缺口），现已闭环。
-> ⚠️ 复核提醒：若按**全仓** `grep -rn TEMP-T03`（含 `README.md`）会命中历史说明文字，
-> **须以代码目录口径为准**，否则删完代码仍会「假未收口」。
+> ⚠️ **复核提醒（v2.1 修正，重要）**：若按**全仓** `grep -rn TEMP-T03`（含 `README.md`）会命中历史说明文字。
+> v2.0 曾据此写「代码目录口径 0 命中」，**但该结论本身也站不住** —— v2.1 实测
+> `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` = **1 命中**，
+> 位于 `pages/index/index.js:17` 的**注释**（描述「dev/board 已删除」），是**自指涉文本**而非残留代码。
+> **真正的 0 命中口径见 §6.1**，不要再用裸 grep 判定此类纪律。
+
+### 3.2 🆕 演示闭环安全隔离 —— 实测验证（v2.1 新增）
+
+> 这组验证是 v2.1 的**核心新增证据**。此前 `config/env.js` 只在**注释里声称**
+> 「release 包结构上不可能吃 mock / 起模拟支付」，从未被实测。本次用仓库外探针
+> （`os.tmpdir()`，**不落进小程序仓** —— 该仓 `packOptions.ignore` 为空，仓内任何文件都会进主包）
+> 打桩 `wx.getAccountInfoSync().miniProgram.envVersion`，逐档位实测。
+
+**矩阵 A：默认配置（`MOCK_DEV_ENABLED = false`）**
+
+| envVersion | isDevelop | useMock | simulatePay | 运行档位 |
+|---|---|---|---|---|
+| `develop` | `true` | **`false`** | **`true`** | 演示闭环 |
+| `trial` | `false` | `false` | `false` | 真实后端联调 |
+| `release` | `false` | `false` | `false` | 真实后端联调 |
+
+**矩阵 B：篡改场景（把 `MOCK_DEV_ENABLED` 强行改成 `true`，模拟「发版前忘了改回来」）**
+
+| envVersion | useMock | simulatePay | 结论 |
+|---|---|---|---|
+| `develop` | `true` | `false` | 开关生效（可脱离后端调 UI）；`simulatePay` 被强制 `false`，**禁止组合生效** |
+| `trial` | **`false`** | `false` | ✅ 开关**无效** |
+| `release` | **`false`** | `false` | ✅ 开关**无效** —— **文档声称的安全保证被实测证实** |
+
+**8 条断言全绿**：
+
+| # | 断言 | 结果 |
+|---|---|---|
+| 1 | release 包 `useMock=false`（不吃 mock） | ✅ |
+| 2 | release 包 `simulatePay=false`（无模拟支付） | ✅ |
+| 3 | trial 包 `simulatePay=false` | ✅ |
+| 4 | develop 默认即演示闭环（`simulatePay=true`） | ✅ |
+| 5 | `MOCK_DEV_ENABLED` 已导出 | ✅ |
+| 6 | **篡改后** release 仍 `useMock=false` | ✅ |
+| 7 | **篡改后** trial 仍 `useMock=false` | ✅ |
+| 8 | **篡改后** develop+mock 下 `simulatePay` 被强制 `false` | ✅ |
+
+> 🎯 **结论**：演示闭环的隔离**不依赖人工纪律**，而是结构性保证 ——
+> `envVersion` 由微信宿主注入、业务代码既不能伪造也无需维护。
+> 这使「发版前记得关开关」这一失败模式**从根上被消除**（与 `useMock` 原有的
+> 「默认值 == 危险值」隐患恰好相反）。**该结论已从「注释声称」升级为「实测证据」。**
+
+> ⚠️ **同时暴露的缺口（已在本次修复）**：`config/env.js` 导出的 `inspectRuntimeMode()`
+> **原本无人调用**（纯死代码），开发者无法在 Console 看到当前档位。
+> 本次已在 `app.js#onLaunch` 接线（并补齐 `globalData.env.simulatePay` 快照），
+> 启动时按档位打印 `[manzhan] 运行档位：…`（mock 档走 `console.warn` 提请注意）。
+> **该文件属本次未提交改动之一（见 §2 说明 5）。**
 
 ---
 
@@ -112,7 +191,7 @@
 
 | ID | 阻塞项 | 卡住哪些任务 | 类型 | 责任人 | 状态 | 解除条件 | 登记日期 |
 |---|---|---|---|---|---|---|---|
-| **B2** | 🔴 **C 端 `/api/cms/**` 未实现** —— `API-C-114`（`GET /api/cms/config`）、`API-C-115`（`GET /api/cms/agreement`）；`grep -rn "/api/cms" manzhan-api-c` **0 命中**（管理端有 `CmsController`，**api-c 下 0 个**） | **T09-04** 联系客服与协议 | 后端 | **后端** | 🔴 **未解除（唯一真阻塞）** | api-c 新增 `CmsController` 并实现 2 条 GET | 2026-10-08 |
+| **B2** | ✅ **已解除** —— `API-C-114`（`GET /api/cms/config`）、`API-C-115`（`GET /api/cms/agreement`）均已实现：新增 `manzhan-api-c/.../controller/CmsController.java` + `dto/cms/AgreementVo.java` + domain 侧 `cms/{entity,mapper,service}`；`SecurityConfig` 已放行两条免登录 GET | **T09-04** 联系客服与协议 | 后端 | **后端** | ✅ **已解除**（2026-10-09） | 实测 `grep -rn "/api/cms" manzhan-api-c/src/main/java` ≥1 命中；契约 114/115 与实现逐条对齐 | 2026-10-09 |
 | **B3** | 🟡 **AppID 是否已绑定微信商户号** —— 代码层无法判断 | **T06-06** `wx.requestPayment` 支付起调 | 外部依赖（运营） | **运营** | 🟡 **待确认** | 运营确认 AppID `wx2c887a8af0ef0996` 已绑定商户号；且 `/api/pay/notify` 公网可达 | 2026-10-08 |
 | **B4** | 🟡 **订阅消息模板 ID 未提供** | **T09-05** `wx.requestSubscribeMessage` | 外部依赖（产品） | **产品** | 🟡 **待提供** | 产品提供订阅模板 ID | 2026-10-08 |
 | ~~**B5**~~ | ~~AppID 回填尚未 commit~~ | ~~不卡开发，卡文档口径一致性~~ | 环境 | 前端 | ✅ **已解除（2026-10-09）** | 随 commit `5d5e552` 提交，`git status --short project.config.json` 输出为空 | 2026-10-08 → 解除 2026-10-09 |
@@ -127,7 +206,7 @@
 | ✅ **BE-4** | 正式 AppID 未回填（`touristappid`） | 卡 T04 真机 `wx.login` / `requestPayment` / `requestSubscribeMessage` | `project.config.json:6` = `wx2c887a8af0ef0996`（⚠️ 提交状态见 B5） | 2026-10-08 |
 | ✅ **BE-1** | 游客白名单不足 | 卡 T05 真机「未登录可浏览」 | `SecurityConfig.java:85-105` `PUBLIC_GET_PATHS` **6 条 GET 全部放行** | 2026-10-08 |
 | ✅ **BE-2** | domain 缺 `Cart`/`CartItem`/`Pass`/`PassApply` | 卡 T06 购物车 / T09 通行证 | 四实体 + 4 Mapper + `CartService` 全部落地（commit `9e1f056`） | 2026-10-08 |
-| ✅ **BE-3** | api-c 接口组为空（零 mapping / 零 Controller） | 卡各批脱 mock | **14 Controller / 43 个方法级接口**（另有 14 条类级前缀，宽口径 57）（X-1 风险解除） | 2026-10-08 |
+| ✅ **BE-3** | api-c 接口组为空（零 mapping / 零 Controller） | 卡各批脱 mock | **14 Controller / 43 个方法级接口**（另有 14 条类级前缀，宽口径 57）（X-1 风险解除）｜**v2.1 已增至 15 / 45**（见 N16/N17） | 2026-10-08 |
 | ✅ **B1** | **前端漏项 `behaviors/summary-tabs.js`**（T03-04 要求 4 个 behaviors，实交 3 个） | 卡 T04-04 三分组卡与状态角标 | `behaviors/summary-tabs.js` **262 行**已建；`ls behaviors/` = **4 个文件**；**代码目录** grep `summary-tabs` 命中。QA **三轮**复验：R1 **31/31** 判 Engineer（`hideWhenZero` 命名误导 + 3 项 P2）→ R2 **29/30** 判 Engineer（**P1：`created` 写进 `methods`，真机永不执行**）→ R3 **46/46 全绿、判定 NoOne（0 P0/P1/P2）**。⚠️ 字段名最终为 **`alwaysHideBadge`**（非 `hideWhenZero`，破坏性改名无兼容别名）；⚠️ **仍未 commit**（`?? behaviors/summary-tabs.js`） | 2026-10-08 |
 
 ---
@@ -138,13 +217,13 @@
 
 | 契约分组 | 契约条数 | 已实现 | 缺口 | 备注 |
 |---|---:|---:|---:|---|
-| **§4 P0 接口** | **43** | ⚪ **逐条对账未做** | ⚪ **待对账** | ⚪ **待对账** —— 代码侧实测 43 个方法级 mapping（§5.1 / N17），与契约 P0 的 43 条**数值相同纯属巧合**，**二者从未逐条对齐，禁止互相套用**；覆盖率以 QA 逐条对账结论为准 |
+| **§4 P0 接口** | **43** | ⚪ **逐条对账未做** | ⚪ **待对账** | ⚪ **待对账** —— ⚠️ **v2.1 更新**：代码侧方法级 mapping 已由 43 增至 **45**（N17），**两个 43 的巧合已自然分离**。但**对账结论不变且更紧迫**：多出的 2 个中至少 1 个是**非契约**的 `DemoPayConfirm`，剩余待查。**二者从未逐条对齐，禁止互相套用**；覆盖率以 QA 逐条对账结论为准（TD-7） |
 | **§6 P1/P2 接口** | **20** | 🟡 **待 QA 逐条对账** | 🟡 待定 | ⚠️ `IMPLEMENTATION-GAP-AUDIT.md:93` 记「20 条全部缺失」**已挂起**，须由 QA 按契约 §6 逐条复核后再更新，**不要先改数字** |
-| **`/api/cms/*`（P1）** | **2**（`API-C-114`/`115`） | **0** | **2** | 🔴 api-c 下 0 个 `CmsController` → **B2 卡 T09-04** |
-| **C 端合计（实测）** | — | **14 Controller / 43 个方法级接口**（+14 类级前缀，宽口径 57） | 2 | **43 为方法级真实接口数**；另有 14 条类级 `@RequestMapping` 仅为路径前缀、不计入接口数。⚠️ 原「57 含 P0 + P1/P2」表述**不成立** —— 实测 C 端 P1/P2 **0 条实现**（P1/P2 见上行，另有 `/api/cms` 2 条未实现） |
+| **`/api/cms/*`（P1）** | **2**（`API-C-114`/`115`） | **2** | **0** | ✅ 已实现（`CmsController`，免登录只读）；**B2 已解除** |
+| **C 端合计（实测）** | — | **16 Controller / 47 个方法级接口**（+16 类级前缀，宽口径 63） | 0 | **45 为方法级真实接口数**（v2.1 实测；v2.0 为 43）；另有 15 条类级 `@RequestMapping` 仅为路径前缀、不计入接口数。⚠️ 原「57 含 P0 + P1/P2」表述**不成立** —— 实测 C 端 P1/P2 **0 条实现**（P1/P2 见上行，另有 `/api/cms` 2 条未实现）。⚠️ **45 中的 `DemoPayConfirmController` 非契约接口**（演示闭环专用），对账时须单列 |
 
-**Controller 清单（14 个，2026-10-08 实测）**：
-`AuthController`、`CartController`、`EventBrowseController`、`FileController`、`MessageController`、`OrderController`、`PassController`、`PayNotifyController`、`RealnameController`、`RefundController`、`SignupController`、`TicketController`、`TransferController`、`UserController`
+**Controller 清单（16 个，2026-10-09 实测）**：
+`AuthController`、`CartController`、`CmsController`★、`DemoPayConfirmController`（非契约）、`EventBrowseController`、`FileController`、`MessageController`、`OrderController`、`PassController`、`PayNotifyController`、`RealnameController`、`RefundController`、`SignupController`、`TicketController`、`TransferController`、`UserController`
 
 ### 5.2 免登录白名单（`SecurityConfig.java`）
 
@@ -160,7 +239,7 @@
 | `/api/auth/refresh` | POST | ✅ | API-C-002 |
 | `/api/pay/notify` | POST | ✅（免 JWT，APIv3 验签） | API-C-019 |
 | `/actuator/health`(`/**`) | GET | ✅ | 探活（prod profile 下由配置关闭） |
-| **`/api/cms/config`、`/api/cms/agreement`** | GET | 🔴 **未放行且未实现** | API-C-114 / 115 —— **B2** |
+| **`/api/cms/config`、`/api/cms/agreement`** | GET | ✅ **已放行且已实现** | API-C-114 / 115 —— B2 已解除 |
 
 > 📌 **设计要点**：白名单**刻意逐条带 `HttpMethod` 声明** —— `requestMatchers(String...)` 只按路径匹配不看方法，
 > 而 API-C-031（GET，免登录）与 API-C-032（POST，需登录）**共用 `/api/events/{id}/messages`**。
@@ -176,7 +255,8 @@
 | `PassApply` | — | — | 🟢 **已落地** | `manzhan-domain/.../ticket/entity/PassApply.java` |
 | 配套 View/Command | — | — | 🟢 已落地 | `CartView` / `CartItemView` / `CartMutationView` / `CartAddCommand` |
 
-**Flyway 迁移版本**：已至 **V11**（`V11__p1_marketing_cms_tables_and_perms.sql`，含 cms 相关表 —— **但 C 端接口层未实现**，故 B2 成立）。
+**Flyway 迁移版本**：已至 **V12**（`V11__p1_marketing_cms_tables_and_perms.sql` 建 cms 表；**V12 为演示闭环种子**，由 `ed84f01` 引入）。✅ **C 端接口层已于 2026-10-09 补齐（B2 解除）**。
+> 📌 **纪律核对**：V12 的引入方式**符合**「V1~V11 严禁改动、缺列只能新增 V12+」的既定纪律（新增文件，未改历史迁移）。
 
 ---
 
@@ -186,37 +266,83 @@
 
 ### 6.1 纪律复核（小程序侧）
 
-| # | 纪律 | 检查命令 | 期望 | 2026-10-08 实测 | 结论 |
+> 🚨🚨 **口径陷阱警告（v2.1 新增，先读再执行）** —— **本节 v2.0 的命令会给出「假命中」，请务必用下表的新命令。**
+>
+> **问题**：每个业务页的文件头注释里都写了一句纪律自述，形如
+> `* - ❌ 不出现 \`wx.request\` / \`utils/request\` / \`'/api'\` 字面量；`（14 个页面都有）。
+> 这些**自述文本本身**会被原来那几条裸 `grep` 命中 —— 于是「纪律的自述」伪装成了「纪律的违反」。
+>
+> **实测对比（v2.1，2026-10-09）** —— 统一过滤器 `FILTER` = `grep -vE '❌|^[^:]+:[0-9]+:[[:space:]]*\*'`（剔除注释行）：
+>
+> | 检查项 | v2.0 命令（**失真的**） | 失真命中 | 其中真违规 | v2.1 精确命令（**+ 统一 FILTER**） | 精确命中 |
+> |---|---|---|---:|---|---:|
+> | D1 | `grep -rn "wx.request" pages/` | 38 | **0** | `grep -rnE "wx\.request\s*\(" pages/` | **0** |
+> | D2 | `grep -rn "utils/request" pages/` | 14 | **0** | `grep -rnE "require\([^)]*utils/request'\)" pages/` | **0** |
+> | D3 | `grep -rnE "'/api" pages/` | 14 | **0** | `grep -rnE "['\"]/api" pages/` | **0** |
+> | D4 | `grep -rn "TEMP-T03" <代码目录>` | 1 | **0** | `grep -rn "TEMP-T03" <代码目录>` | **0** |
+>
+> ⚠️ **D2 必须带 FILTER（v2.1 自我纠正）**：`pages/cart/index.js:16` 的注释里写的是**完整形式**
+> `require('utils/request')`（不像其他 13 个页面用简写 `utils/request`），因此**仅换正则会漏掉它**，
+> 命令会输出 **1 命中**。这正是「修了一条命令却引入新假阳性」的实例 ——
+> **本节所有 D 类命令必须统一追加 FILTER**，不要逐条手写例外。
+>
+> **D1 的 38 命中构成**（v2.1 实测 `grep -rnoE "wx\.request[A-Za-z]*" pages/ | sort | uniq -c`）：
+> `wx.request` 28（**全部是注释文本**）+ `wx.requestPayment` 6 + `wx.requestSubscribeMessage` 4。
+> ⚠️ **注意后两者的前缀误匹配**：「裸 `wx.request`」零命中，但 `wx.requestPayment` 是**支付必需 API**、
+> `wx.requestSubscribeMessage` 是**订阅消息必需 API**，两者都**不是违规** —— 用 `wx.request` 这个子串去卡，
+> 会把**合规的支付/订阅调用一起判为违规**。这正是「裸调用」必须写成 `wx\.request\s*\(` 的原因。
+>
+> 🎯 **教训（与表头的路径订正同源）**：**「0 命中」可能是「命令错了」而不是「纪律守住了」。**
+> 凡是用裸子串做红线门禁，**必须先验证「故意违规时能命中」**（正向对照），
+> 否则门禁会退化成一句安慰。本表命令已做过**双向对照**（v2.1 实测）：
+> - **正向**：植入 4 类违规 → **4/4 全部命中**（门禁有效）；
+> - **反向**：植入合规的 `wx.requestPayment` / `wx.requestSubscribeMessage` → **0 误判**。
+
+**统一过滤器（本节所有 D 类命令通用）**：
+
+```bash
+# 追加在每条 grep 之后，用于剔除「纪律自述注释行」带来的假命中
+grep -vE '❌|^[^:]+:[0-9]+:[[:space:]]*\*'
+```
+
+| # | 纪律 | 检查命令（v2.1 精确口径 + FILTER） | 期望 | 2026-10-09 实测 | 结论 |
 |---|---|---|---|---|---|
-| **D1** | 🔴【红线】页面不得出现原生 `wx.request`，必须走统一网络层 | `grep -rn "wx.request" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
-| **D2** | 🔴【红线】页面不得直接 require 网络层（只准依赖 `services/`） | `grep -rn "utils/request" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
-| **D3** | 🔴【红线】URL 字面量只准出现在 `services/` | `grep -rnE "'/api" pages/` | 0 命中 | **0 命中** | ✅ **通过** |
-| **D4** | 🟠【临时页】`TEMP-T03` 标记只允许出现在 `pages/dev/board` | `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js` | T05 收口后 0 命中 | ✅ **0 命中**（dev/board 已删） | ✅ **通过** |
-| **D5** | 🟠【临时页】`mockScene` 不得残留在 `pages/` | `grep -rn "mockScene" pages/` | T05 收口后 0 命中 | ✅ **0 命中** | ✅ **通过** |
+| **D1** | 🔴【红线】页面不得出现原生 `wx.request`，必须走统一网络层 | `grep -rnE "wx\.request\s*\(" pages/ \| FILTER` | 0 命中 | **0 命中**（裸调用；`requestPayment`/`requestSubscribeMessage` 不计） | ✅ **通过** |
+| **D2** | 🔴【红线】页面不得直接 require 网络层（只准依赖 `services/`） | `grep -rnE "require\([^)]*utils/request'\)" pages/ \| FILTER` | 0 命中 | **0 命中**（无 FILTER 会得 1 假命中，见上） | ✅ **通过** |
+| **D3** | 🔴【红线】URL 字面量只准出现在 `services/` | `grep -rnE "['\"]/api" pages/ \| FILTER` | 0 命中 | **0 命中**（14 命中全为注释自述） | ✅ **通过** |
+| **D4** | 🟠【临时页】`TEMP-T03` 标记不得残留 | `grep -rn "TEMP-T03" pages/ components/ services/ utils/ behaviors/ app.js \| FILTER` | 0 命中 | **0 命中**（1 命中为 `pages/index/index.js:17` 注释） | ✅ **通过** |
+| **D5** | 🟠【临时页】`mockScene` 不得残留在 `pages/` | `grep -rn "mockScene" pages/ \| FILTER` | 0 命中 | **0 命中**（仅 `services/` 内正常引用 `env.mockScene`） | ✅ **通过** |
 | **D6** | 【金额出口唯一】`/100` 与 `toFixed` 只准出现在 `utils/format.js` | `grep -n "value / 100" utils/format.js` | 1 命中（`fen2yuan`） | **1 命中**（`countdown` 的 `/1000` 为时间换算，合规） | ✅ **通过** |
 | **D7** | 【样式纪律】WXSS 禁 SCSS 嵌套 `&-` | `grep -rn "^\s*&-" --include="*.wxss" .` | 0 命中 | **0 命中** | ✅ **通过** |
+
+> ⚠️ **FILTER 的局限（诚实声明）**：它依赖「自述行带 `❌`」或「行首是 JSDoc 的 `*`」两个特征。
+> 若日后有人在**非注释**位置写下这些词（如字符串常量、日志文案），**会被误判为违规** —— 这属于保守失败（宁多报不漏报），可接受。
+> 反之，若纪律自述改成**不带 `❌` 的行尾注释**，FILTER 会失效 → **需同步更新 FILTER**。
+> **判断 FILTER 是否仍有效的快捷方式**：`grep -rn "wx.request" pages/` 的命中数应 **> 0**（说明自述还在、被正确剔除）；若为 0，可能是自述被删了、也可能是命令又坏了。
 
 **补充纪律 D8（框架纯净）**：`grep -rniE "taro\|uni-app\|@tarojs\|dcloudio" . | grep -vE "^\./README\.md"`
 → **0 命中**，无 Taro/uni-app 污染。✅ **通过**
 
 ### 6.2 文件与规模计数
 
-> 实测时点 **2026-10-09**（commit `5d5e552` 之后）。
+> 实测时点 **2026-10-09**（commit `5d5e552` 之后，且含 v2.1 本次未提交改动）。
 
 | # | 项 | 命令 | 期望 | 实测 | 结论 |
 |---|---|---|---|---:|---|
-| N1 | 跟踪文件总数 | `git ls-files \| wc -l` | — | **153** | ✅ |
-| N2 | 代码行数（js+json+wxml+wxss，不含 README） | `find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.wxml" -o -name "*.wxss" \) -not -path "./.git/*" -exec cat {} + \| wc -l` | — | **23343** | ✅ |
+| N1 | 跟踪文件总数 | `git ls-files \| wc -l` | — | **153**（未提交改动均为改现有文件，不增文件数） | ✅ |
+| N2 | 代码行数（js+json+wxml+wxss，不含 README） | `find . -type f \( -name "*.js" -o -name "*.json" -o -name "*.wxml" -o -name "*.wxss" \) -not -path "./.git/*" -exec cat {} + \| wc -l` | — | **23613**（v2.0 记 23343，**+270 = 本次未提交改动 + `app.js` 接线**） | ✅ |
 | N3 | 提交数 / HEAD | `git log --oneline \| wc -l && git log --oneline -1` | — | **4 次 / `5d5e552`** | ✅ |
-| N4 | 工作区干净 | `git status --short` | 空 | **空**（✅ 干净） | ✅ **B5 已解除** |
+| N4 | 工作区干净 | `git status --short` | 空 | 🔴 **不空 —— 5 个文件**（`app.js`/`config/env.js`/`pages/pay/result.{js,wxml,wxss}`） | ⚠️ **待提交（§8.4 P0）** |
 | N5 | 分层文件数 | `for d in behaviors components config constants pages services utils; do printf "%-12s %s\n" "$d" "$(find $d -type f \| wc -l)"; done` | behaviors 4 | **behaviors 4 / components 33 / config 1 / constants 2 / pages 72 / services 27 / utils 7** | ✅ **全绿** |
 | N6 | services 服务文件 | `ls services/*.js \| wc -l` | 15 | **15** | ✅ |
 | N7 | mock fixtures 组数 | `ls services/mock/fixtures/*.js \| wc -l` | 11 | **11** | ✅ |
 | N8 | 页面四件套齐全（18 页） | 逐个 `ls pages/.../{js,json,wxml,wxss}` | 0 缺失 | **0 缺失** | ✅ |
 | N9 | wxml 绑定方法均已定义 | 静态对账（方法名 ↔ 同名 js） | 0 未定义 | **0 未定义** | ✅ |
+| N10 | 🆕 mock 分支残留量 | `grep -rn "useMock" services/*.js \| wc -l` | TD-9 第二步待清 | **79 处**，分布在**全部 15 个** service 文件 | 🟡 见 TD-9 / §8.3 纪律订正 |
 
-> 📌 **N2 时点说明**：23343 行为 **2026-10-09 提交后**快照；2026-10-08 为 8008 行
-> （T03 补做 `summary-tabs.js` 后）。差异 **+15335** 来自 T05~T09 的 15 个页面 + 1 个组件 + 样式与接线。**引用时务必注明时点**。
+> 📌 **N2 时点说明（v2.1 刷新）**：**23613** 行为 **2026-10-09（含未提交改动）**快照；
+> 不含未提交改动则为 **23343**（v2.0 值）；再往前 2026-10-08 为 **8008** 行（T03 补做 `summary-tabs.js` 后）。
+> **引用时务必注明时点** —— 本表三个数字（8008 / 23343 / 23613）分别对应三个不同时点，混用即失真。
 
 ### 6.3 底座就绪度
 
@@ -225,24 +351,26 @@
 | N13 | 正式 AppID | `grep -n '"appid"' project.config.json` | wx 开头 32 位 | **`:6 "appid": "wx2c887a8af0ef0996"`** | 🟢 **已回填** |
 | N13b | AppID 回填是否已提交 | `git status --short project.config.json` | 空输出 | ✅ **空输出**（随 `5d5e552` 提交） | 🟢 **B5 已解除** |
 | N13c | README 口径是否跟上 | `grep -n "touristappid\|等运营提供" README.md` | 0 命中 | **0 命中**（已同步） | ✅ |
-| N14 | mock 开关现状 | `grep -n "useMock\|mockScene" config/env.js` | T09-06 前恒为 true | **`useMock=true`、`mockScene='ok'`** | ✅ 预期内（**T09-06 未做**） |
+| N14 | mock 开关现状 | `grep -n "MOCK_DEV_ENABLED\|^const useMock\|^const simulatePay" config/env.js` | v2.0：恒为 true；**v2.1：应为派生值** | **`MOCK_DEV_ENABLED=false`、`useMock = MOCK_DEV_ENABLED && isDevelop`（⇒ 默认 false）、`simulatePay = !useMock && isDevelop`（⇒ develop 下 true）** | 🟢 **机制已落地（T09-06 主体完成，见 §3.2）** |
 | N12 | `pages/mine` 是否残留 | `ls pages/mine 2>/dev/null \|\| echo "✅ 已不存在"` | 不存在 | **✅ 已不存在**（T01-02 收口） | ✅ |
 | N15 | `pages/dev/board` 是否残留 | `ls pages/dev 2>/dev/null \|\| echo "✅ 已不存在"` | 不存在 | **✅ 已不存在**（T05 收口，TD-3 闭环） | ✅ |
+| N23 | 🆕 `inspectRuntimeMode` 是否已接线 | `grep -n "inspectRuntimeMode" app.js config/env.js` | 两文件均命中 | **`app.js:169` 调用 + `config/env.js` 定义并导出**（**v2.1 本次修复：此前是死代码**） | ✅ **已接线** |
 
-### 6.4 后端就绪度（`/f/ticket/manzhan-ticket`）
+### 6.4 后端就绪度（`F:/ticket/manzhan-ticket`）
 
 | # | 项 | 命令 | 期望 | 实测 | 结论 |
 |---|---|---|---|---:|---|
-| N16 | C 端 Controller 数 | `ls manzhan-api-c/src/main/java/com/manzhan/api/miniapp/controller/*.java \| wc -l` | 14 | **14** | ✅ |
-| N17 | **方法级** mapping（= 真实接口数） | `grep -rE "^\s+@(Get\|Post\|Put\|Delete\|Patch)Mapping" manzhan-api-c/.../controller/ \| wc -l` | 43 | **43** | ✅ |
-| N17b | **类级** `@RequestMapping`（= 路径前缀，**不计入接口数**） | `grep -rE "^\s*@RequestMapping" manzhan-api-c/.../controller/ \| wc -l` | 14 | **14** | ✅ |
-| N17c | 宽口径合计（N17 + N17b，历史口径） | （N17 + N17b 手工相加） | 57 | **57** | ⚠️ 仅供追溯，**勿作接口数引用** |
+| N16 | C 端 Controller 数 | `ls manzhan-api-c/src/main/java/com/manzhan/api/miniapp/controller/*.java \| wc -l` | v2.0：14 ／ v2.1：15 ／ **v2.2 实测** | **16**（新增 `DemoPayConfirmController`〔非契约〕+ `CmsController`〔契约 114/115〕） | ✅ |
+| N17 | **方法级** mapping（= 真实接口数） | `grep -rE "^\s+@(Get\|Post\|Put\|Delete\|Patch)Mapping" manzhan-api-c/.../controller/ \| wc -l` | v2.0：43 ／ v2.1：45 ／ **v2.2 实测** | **47**（+2 = CMS 的 114/115） | ✅ |
+| N17b | **类级** `@RequestMapping`（= 路径前缀，**不计入接口数**） | `grep -rE "^\s*@RequestMapping" manzhan-api-c/.../controller/ \| wc -l` | 14 | **16**（随新 Controller +1） | ✅ |
+| N17c | 宽口径合计（N17 + N17b，历史口径） | （N17 + N17b 手工相加） | v2.0：57 | **60** | ⚠️ 仅供追溯，**勿作接口数引用** |
 | N18 | api-c java 总数 | `find manzhan-api-c -name "*.java" \| wc -l` | 88 | **88** | ✅ |
 | N19 | BE-1 游客白名单 | `sed -n '85,105p' manzhan-api-c/.../config/SecurityConfig.java` | 6 条 GET | **6 条 GET 已放行** | 🟢 **BE-1 解除** |
 | N20 | BE-2 领域四实体 | `find manzhan-domain -name "Cart*.java" -o -name "CartItem*.java" -o -name "Pass.java" -o -name "PassApply.java"` | **有输出** | **11 个文件有输出** | 🟢 **BE-2 解除** |
-| N21 | BE-5 C 端 cms | `grep -rn "/api/cms" --include="*.java" manzhan-api-c/src/main/java` | **0 命中 = 卡点** | **0 命中** | 🔴 **B2 成立** |
-| N22 | Flyway 迁移版本 | `find . -path "*db/migration*" -name "V*.sql" \| sed 's\|.*/\|\|' \| sort -uV \| tail -3` | 至 V11 | **V10 / V11** | ✅ |
-| N24 | 残留旧盘符 `D:/Project` | `grep -rn "D:/Project" *.md` | 0 命中 | 见 §9 文档地图说明 | 🟡 仅历史快照内保留 |
+| N21 | BE-5 C 端 cms | `grep -rn "/api/cms" --include="*.java" manzhan-api-c/src/main/java` | v2.0：0 命中 = 卡点 | **≥1 命中**（`CmsController` + `SecurityConfig` 放行） | 🟢 **B2 已解除** |
+| N22 | Flyway 迁移版本 | `find . -path "*db/migration*" -name "V*.sql" \| sed 's\|.*/\|\|' \| sort -uV \| tail -3` | 至 V11 | **至 V12**（`ed84f01` 引入 V12 演示种子 —— 遵守「V1~V11 禁改、缺列只能新增 V12+」既定纪律） | ✅ |
+| N25 | 🆕 `pay-status` 断点是否补齐 | `grep -rn "pay-status" --include="*.java" manzhan-api-c/src/main/java` | v2.0：0 命中（S3 断点） | **2 命中**（`OrderController:261` + `dto/order/PayStatusVo.java`） | 🟢 **已补齐** |
+| N24 | 残留旧盘符 `D:/Project` | `grep -rn "D:/Project" *.md` | 0 命中 | ⚠️ **本文 v2.0 自身曾含 4 处**（表头、§2 表、§6 标题），**v2.1 已全部清除** | ✅ 已订正 |
 
 ---
 
@@ -254,7 +382,9 @@
 | **TD-2** | `need-login.js#onAuthSheetSuccess` 的 `afterAuthSuccess` 钩子在无 pending 动作的伪 success 下也会触发（实测不可达路径，防御性缺口） | T03-V §五 遗留项 1 | T04+ 接入 `need-login` 的页面 | T04 首个业务页接入时顺手收口（1 行） | 🟡 已知，不阻塞 |
 | **TD-3** | **PLAN §3.5 T05-01/02「修改文件」列原不含 `pages/dev/board`** —— 按 PLAN 逐条执行 T05 不会有任何任务触发删除，演示页将永久残留进正式包 | `ARCH-PROGRESS-AUDIT.md` §1.3 | 正式包体积与 `/100` 纪律 | ✅ **已闭环（2026-10-09）** —— 四件套删除 + `app.json` 路由移除，随 `5d5e552` | 🟢 **已闭环** |
 | **TD-8** | **40110 实名门槛只做「回跳 + 提示」，未做完全自动重放原动作** —— 自动重放要求每个来源页注册「动作名 → 处理函数」，而 40110 可能发生在任意购票/退款/通行证场景，逐一注册会让动作表腐化 | 本次交付（T06-02） | 购票/退款/通行证被实名门槛打断后的连续性 | 后端确认高频场景后，针对 2~3 个高频页补注册（不追求全覆盖） | 🟡 **已知取舍**，理由已写进 `pages/realname/index.js#_afterAddSuccess` 注释 |
-| **TD-9** | **`config/env.js#useMock` 仍为 true，T09-06 mock 退役未做** | 本次交付（T09-06） | 全部页面的真实联调 | 后端各组通过契约联调后**逐域关闭**，每关一域跑一次该域回归 | 🟡 **待后端** |
+| **TD-9** | **mock 退役（T09-06）** —— ⚠️ **v2.1 状态更新**：v2.0 记「`useMock` 仍为 true / 未做」**已过期**。现 `useMock` 已是派生值 `MOCK_DEV_ENABLED && isDevelop`，**默认即关闭**（走真实后端），develop 下自动进演示闭环 | 本次交付（T09-06）+ v2.1 复测 | 全部页面的真实联调 | ① **逐域跑一次真实回归**（§8.3 四轮，不允许「说关了其实没关」）；② 回归通过后回收 `services/mock/` + 各 `services/*.js` 的 79 处 `env.useMock` 分支 | 🟡 **机制已落地，待逐域验证**（**已非阻塞项**） |
+| **TD-11** | 🆕 **纪律门禁的「自指涉假命中」** —— 14 个页面头注释都写了纪律自述（`❌ 不出现 \`wx.request\`/…`），**自述文本本身会被裸 grep 命中**，导致 §6.1 原命令输出 38/14/14/1 命中，**看似违规遍地、实则 0 违规**。反向危害更大：后人见「命中一堆」会以为门禁坏了而弃用，或见「0 命中」而**误以为门禁有效**（实际是命令失效） | v2.1 本次复测发现 | **全部红线纪律的可验证性** | ✅ **已处置（2026-10-09）** —— §6.1 换成精确口径（`wx\.request\s*\(` + 统一注释过滤 `grep -vE '❌\|^[^:]+:[0-9]+:[[:space:]]*\*'`），**并已做正向/反向对照**：故意植入 4 类违规 → 4/4 均能命中；植入合规的 `wx.requestPayment`/`requestSubscribeMessage` → **0 误判** | 🟢 **已闭环** |
+| **TD-12** | 🆕 **`config/env.js#inspectRuntimeMode` 是死代码** —— 已定义并导出，但**全仓无人调用**，开发者无法在 Console 看到当前档位，「页面全是假数据」时需翻源码排查 | v2.1 本次复测发现 | 开发期诊断效率 | ✅ **已修复（2026-10-09）** —— `app.js#onLaunch` 接线按档位打印（mock 档走 `console.warn`），并补齐 `globalData.env.simulatePay` 快照。**⚠️ 属未提交改动（§2 说明 5）** | 🟢 **已闭环**（待 commit） |
 | **TD-10** | **报名首页「可报名活动」合并两批（SIGNUP ∪ MIXED）后不翻页** —— 合并结果无法与单批游标对齐，故一次性取前 20 条、底部固定「没有更多」 | 本次交付（T08-01） | 报名活动数量极大时的翻页 | 后端支持 `eventType` 多值后改回单批请求 + `behaviors/paging` | 🟡 **已知取舍**，理由已写进 `pages/signup/index.js` 文件头 |
 | **TD-4** | `components/auth-sheet/index.js` 头注释称「弹层已自行关闭（组件自治）」，实际 `show` 是受控 prop、依赖页面/behavior 关闭。**行为正确、注释失准** | T03-V §五 遗留项 2 | 独立复用该组件的 T04+ 开发者可能被误导 | T04 文档/注释修正（1 行） | 🟡 已知，不阻塞 |
 | **TD-5** | `services/mock/fixtures/auth.js#refresh` fixture 注册但**有意不接线**，文件内无注释说明意图，易被后人当缺陷误补 | T03-V §五 遗留项 3 | fixtures 维护 | 下次触碰 fixtures 时补 1 行注释 | 🟡 已知，不阻塞 |
@@ -310,14 +440,36 @@
 | 3 | 交易 `cart` / `pay` | D 组就绪 + **B3 商户号绑定**（支付起调） | 加购 / 购物车 / 下单 / 支付结果 |
 | 4 | 报名与收尾 `signup` / `pass` / `transfer` / `cms` | F/J/K 组 + **B2 `/api/cms/**`** | 报名闭环 / 通行证 / 转让 / 客服 |
 
-> ⚠️ **纪律**：每关一域立即跑一次该域回归，**不允许「说关了其实没关」** ——
-> `grep -rn useMock services/` 的结果必须与登记表一致。
+> ⚠️ **纪律（v2.1 订正）**：v2.0 写「`grep -rn useMock services/` 的结果必须与登记表一致」——
+> **该断言在 v2.1 已不成立**：`useMock` 现在是**派生值**而非人工开关，
+> `services/*.js` 里那 **79 处 `env.useMock` 分支仍全部存在**（只是默认不生效）。
+> ⇒ **脱 mock 的真实口径应改为「该域回归是否在真实后端下通过」，而不是 grep 某个开关的值。**
+> 这也意味着 **TD-9 的剩余工作有两步**（见 §7）：先验回归，**再回收代码**；只做前者会让
+> `services/` 永久带着一层永不执行的 mock 分支（体积与可读性双重负担）。
 
 **并行支线（不阻塞主线）**
 - 🟡 **B3**：确认 AppID 已绑商户号 → 才能真机验证 `wx.requestPayment`（当前走 `env.simulatePay` 演示态）；
 - 🟡 **B4**：产品提供订阅消息模板 ID → 填入 `pages/signup/index.js#SUBSCRIBE_TMPL_IDS`（当前为空数组，入口降级为「暂未开放」提示）；
 - 🟡 **B7**：确认通行证「已使用」Tab 数据源 → 只改 `constants/enums.js#PASS_TABS`；
 - 🟡 **B6**：UI 稿（tabBar 图标）与主色冻结 → 主色已抽为 CSS 变量，换色只改 `app.wxss` 一处 + `app.json` 的 `tabBar.selectedColor`。
+
+### 8.4 🆕 立即可执行的工作清单（v2.1 新增）
+
+> 回答「除了等外部依赖，现在还能干什么」。**按「是否被外部卡住」「是否可独立验证」排序**，
+> 全部为**前端/后端自身可完成、无需等运营或产品**的项。
+
+| 优先级 | 工作 | 依据 | 是否被外部卡 | 可独立验证 |
+|---|---|---|---|---|
+| **P0** | **提交两仓未提交改动**（小程序 5 文件 + 后端 6 项） | §2 说明 5 —— 演示闭环**只活在工作区**，误操作即无声消失 | ❌ 不卡 | ✅ `git status --short` 应为空 |
+| ~~**P0**~~ ✅ | ~~解除 B2：实现 api-c 的 C 端 `CmsController`~~ —— **已于 2026-10-09 完成**：2 条 GET（`API-C-114` config、`API-C-115` agreement）+ `SecurityConfig` 放行，实测 N21 已 ≥1 命中 | §4 B2 / §5.1 / N21 | ✅ **已完成** | ✅ 后端阻塞清零；下一步可摘除前端「未开放」降级 |
+| **P1** | **契约逐条对账（TD-7）** —— 现代码 45 方法级 vs 契约 43 条，**差 2 个待解释**（至少 1 个是 `DemoPayConfirm`，其余待查） | §3 数字巧合警告 / §5.1 / TD-7 | ❌ 不卡 | ✅ 产出「契约条目 ↔ 实现方法」对照表 |
+| **P1** | **逐域脱 mock 真实回归** —— §8.3 四轮；每轮跑该域页面并在真实后端下走通 | §8.3 / TD-9 | 🟡 第 3 轮需 B3（支付起调）；1/2/4 轮不卡 | ✅ 每轮可独立跑 |
+| **P2** | **TD-2 / TD-4 / TD-5 的「1 行注释」收口** —— 均为当日可清的存量小债 | §7 | ❌ 不卡 | ✅ 改动极小 |
+| **P2** | **`Services` mock 分支回收（TD-9 第二步）** —— 需在 P1 各域回归**通过之后**再做 | §7 TD-9 / §8.3 纪律订正 | ❌ 不卡 | ✅ 删除后跑该域回归 |
+| — | B3 / B4 / B6 / B7 | §4 | ✅ **卡外部** | — |
+
+> 🎯 **建议执行顺序**：`P0 提交` → `P0 解 B2` → `P1 对账` → `P1 逐域回归` → `P2 清债`。
+> **P0 两条是「把已有成果锁进版本控制」和「解开唯一真阻塞」**，投入最小、收益最直接。
 
 ---
 
@@ -327,7 +479,7 @@
 
 | 文档 | 版本 | 日期 | 性质 | 可否引为现状 | 批注块日期 |
 |---|---|---|---|---|---|
-| **`MINIAPP-PROGRESS-STATUS.md`（本文）** | **v1.1** | **2026-10-08** | 🟢 **活文档** | ✅ **唯一权威现状** | — |
+| **`MINIAPP-PROGRESS-STATUS.md`（本文）** | **v2.1** | **2026-10-09** | 🟢 **活文档** | ✅ **唯一权威现状** | — |
 | [`EXTERNAL-COMPLIANCE-ITEMS.md`](EXTERNAL-COMPLIANCE-ITEMS.md) | v1.0 | 2026-10-08 | 登记表（外部依赖材料） | ✅可引（材料清单，不含进度数字） | — |
 | [`ARCH-PROGRESS-AUDIT-2026-10-08.md`](ARCH-PROGRESS-AUDIT-2026-10-08.md) | v1.0 | 2026-10-08 | 快照（盘点） | ⚠️ 可引（盘点时点） | — |
 | [`QA-DOC-VERIFY-2026-10-08.md`](QA-DOC-VERIFY-2026-10-08.md) | v1.0 | 2026-10-08 | 快照（复核） | ⚠️ 可引（复核时点） | — |
@@ -347,6 +499,9 @@
 
 > 📌 **旧盘符说明**：部分历史快照内**保留** `D:/Project/ticket/...` 路径原文（按「原文保留」范式不删改）。
 > **现行路径一律为 `F:/ticket/...`**，相关文档均已在批注块中标注订正。
+> ⚠️ **v2.1 补记**：v2.0 的**本文自身**（活文档）也曾错误采用 `D:/Project/ticket/...`，
+> 这比历史快照的问题更严重 —— 活文档是唯一被允许引为现状的来源，一旦它写错，**下游会整体跟着错**。
+> v2.1 已清除本文内全部 `D:/Project` 残留（N24 已由「仅历史快照内保留」改为「本文自身已订正」）。
 
 ---
 
@@ -359,10 +514,13 @@
 | 2026-10-08 | v1.0 | 同步 `manzhan-miniapp/README.md` 的 AppID 口径（`:209`/`:230` 由「TODO / 等运营提供」改为已回填） | `project.config.json:6` 实测 |
 | 2026-10-08 | **v1.1** | **`behaviors/summary-tabs.js` 补做完成，B1 解除** —— §1 现状（15/51 → **16/51≈31.4%**，漏项改「已补做」）；§3 T03 **4/5 → 5/5**、合计 **15 → 16**；§3 证据 behaviors **3/4 → 4/4**；§4 **B1 移入 §4.1 已解除留档**；§6.2 N2 **7746 → 8008**（+262 与新文件行数一致）、N4 脏文件 **2 → 3**、N5 behaviors **3 → 4 全绿**；§7 **TD-1 闭环**；§8.1 条件 3 🟢、结论改为「可启动 T04」；§8.2 T04 🟢；§8.3 第一个动作改为「提交工作区 + 启动 T04」；§9 新增 `EXTERNAL-COMPLIANCE-ITEMS.md`。**页面完成度 0/18 与「T04~T09 未开工」不变**（本文件是逻辑底座非页面） | `ls behaviors/` = 4；代码目录 grep `summary-tabs` 命中；`wc -l` = 262；QA 复验**共三轮**：R1 31/31、R2 29/30、**R3 46/46 判定 NoOne（0 P0/P1/P2）** |
 | 2026-10-08 | v1.1 | （承接上条）T04 已于 2026-10-08 交付并 commit `91d5937`；活动详情页与模拟支付确认 commit `108b7ee`。**当时本文未同步**，故 v1.1 快照的「T04~T09 未开工」与代码实际状态**严重脱节** —— 这是本次 v2.0 大改的直接原因，也提醒：**活文档必须在每次 commit 后同步，否则会误导排期** | 小程序仓 `git log` |
+| **2026-10-09** | **v2.2** | **B2 解除 + 数字刷新** —— ✅ C 端 `/api/cms/**` 已实现（`CmsController`：API-C-114 config / API-C-115 agreement，含 `dto/cms/AgreementVo` + domain侧 `cms/{entity,mapper,service}`），`SecurityConfig` 已放行两条免登录 GET，**后端阻塞清零**（§4 B2 转✅、放行表转✅、N21 转🟢、P0 行动项关闭）；§6.4 实测刷新：N16 Controller **15→16**、N17 方法级 mapping **45→47**、N17b 类级 **15→16**，C 端合计转「16 Controller / 47 方法级 / 宽口径 63」，Controller 清单补 `CmsController`与 `DemoPayConfirmController`（非契约） |本次实测：`find api-c -name "*Controller.java"`=**16**、`grep -rE '^\s+@(Get\|Post\|Put\|Delete\|Patch)Mapping'`=**47**、`mvn -o -DskipTests compile`=**BUILD SUCCESS**、`WxAuthProviderConditionTest`=**7/7 绿**（须带 `-am`，见下） |
 | **2026-10-09** | **v2.0** | **T05~T09 交付，本文整体刷新** —— §1 现状改为「T01~T09 全部完成、页面 18/18、153 文件 / 23343 行、4 次提交、工作区干净」；§2 三仓表刷新（小程序 HEAD **`5d5e552`** / 4 次提交 / 153 文件 / ✅ 干净）+ **路径口径订正为 `D:/Project/ticket/...`**；§3 看板 T04~T09 全部转 ✅（T09 = 5 完成 + 1 部分，合计 **50/51 + 1 部分**）+ 新增「P0 为理论值、不得据此宣称 100%」声明；§3.1 页面完成度 **0/18 → 18/18**，dev/board 删除收口，**T03-05 清理转 ✅**；§4 **B5 解除**、**B8 处置**（通行证详情用半屏弹层），B2/B3/B4/B6/B7 保留；§6.1 **D4/D5 转 0 命中 ✅**，§6.2 N1~N7 数字刷新并新增 **N8/N9**，§6.3 **N13b 转 ✅**、新增 **N15**；§7 **TD-3 闭环**，新增 **TD-8（40110 自动重放降级）/ TD-9（mock 未退役）/ TD-10（报名首页不翻页取舍）**；同步刷新小程序仓 `README.md`（工程结构 18 页、批次表 T04~T09 ✅、遗留事项 #3） | commit **`5d5e552`**（小程序仓）+ 本次实测：`git ls-files\|wc -l`=**153**、代码行数=**23343**、`git status --short`=**空**、`grep TEMP-T03`=**0 命中** |
+| **2026-10-09** | **v2.1** | **三仓复测 + 演示闭环取证，并纠正 v2.0 的三类系统性错误** —— ① **路径口径**：v2.0 把三仓路径误订正为 `D:/Project/ticket/...`，**实际为 `F:/ticket`**，已全部改回（含 §2 表、§6.4 标题、§6 引言）；② **三仓表 6 项数字全错**（后端 `8c084a5`/13 → **`6ba7370`/19**；管理端 `3caf202`/6/273 → **`db7478c`/13/197**；小程序工作区干净 → **5 文件未提交**），已逐项复测纠正；③ **§6.1 纪律命令全部失真**（自指涉假命中 38/14/14/1，真违规 0），已换精确口径并做正向/反向对照。**新增** §3.2 演示闭环 8 条安全断言实测（含篡改场景，全部通过）、§6.2 N23、§6.3 N14 订正、§6.4 N16/N17/N17b/N17c/N22/N25、§7 **TD-9 状态更新 + TD-11/TD-12 新登记**、§8.4 **立即可执行清单**、§1 三处实质变化摘要。**代码侧本次修复**：`app.js` 接线 `inspectRuntimeMode()`（原为死代码）+ 补 `globalData.env.simulatePay` 快照 | 本次实测：三仓 `git log`/`git status`/`ls-files`；`env.js` 仓库外探针（`os.tmpdir()`，不落小程序仓）；契约/纪律命令正向反向对照 |
 | | | | |
-| **待补** | v2.1 | 后端各组联调通过后：逐域关 mock（TD-9）并回填 §3 T09-06、§6.3 N14 | 后端交付节奏 |
-| **待补** | v2.2 | B2（`/api/cms/**`）解除后：回填 §4、§5.1，并把客服/协议从「未开放提示」切到真实配置 | 后端 api-c |
+| **待补** | v2.2 | **B2（`/api/cms/**`）解除后**：回填 §4、§5.1、N21，并把客服/协议从「未开放提示」切到真实配置 | 后端 api-c |
+| **待补** | v2.3 | **逐域脱 mock 回归通过后**：回填 §3 T09-06 为 ✅、§8.3 四轮结果，并执行 TD-9 第二步（回收 `services/mock/` 与 79 处 `env.useMock` 分支） | 后端各组交付节奏 |
+| **待补** | v2.4 | **两仓未提交改动 commit 后**：更新 §2 表的「工作区是否干净」与 HEAD，并把 TD-12 的「待 commit」去掉 | 本次 §8.4 P0 |
 
 ---
 
