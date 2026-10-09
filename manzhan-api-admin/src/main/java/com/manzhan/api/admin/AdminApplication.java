@@ -32,6 +32,8 @@ import org.springframework.context.annotation.ComponentScan;
         "com.manzhan.domain.signup.mapper",
         "com.manzhan.domain.message.mapper",
         "com.manzhan.domain.marketing.mapper",
+        // 共享只读域（与 marketing 同范式）：C 端读 cms_config 的只读 Mapper
+        "com.manzhan.domain.cms.mapper",
         // 仅管理端：RBAC、日志、字典
         "com.manzhan.domain.admin.mapper"
 })
