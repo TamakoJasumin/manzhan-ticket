@@ -4,6 +4,7 @@ import com.manzhan.api.miniapp.dto.file.UploadResultVo;
 import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.storage.FileStorage;
+import com.manzhan.common.storage.ImageUrlResolver;
 import com.manzhan.common.storage.StorageProperties;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -54,10 +55,14 @@ public class FileController {
 
     private final FileStorage fileStorage;
     private final StorageProperties storageProperties;
+    private final ImageUrlResolver imageUrlResolver;
 
-    public FileController(FileStorage fileStorage, StorageProperties storageProperties) {
+    public FileController(FileStorage fileStorage,
+                          StorageProperties storageProperties,
+                          ImageUrlResolver imageUrlResolver) {
         this.fileStorage = fileStorage;
         this.storageProperties = storageProperties;
+        this.imageUrlResolver = imageUrlResolver;
     }
 
     /**
@@ -101,8 +106,15 @@ public class FileController {
             fileUrl = fileStorage.store(in, dir, original, file.getContentType());
         }
 
-        return R.ok(new UploadResultVo(fileUrl, original, file.getSize(), fileTypeOf(ext),
-                file.getContentType(), sha256Hex(content)));
+        // ★ 2026-10-10：这里返回的就是前端**落库**的值（UploadResultVo.fileUrl 语义），
+        //   故必须在出口就转成可加载地址，不能把裸 objectKey 丢给前端。
+        //   否则头像等公开图会以 'avatar/202610/u.jpg' 落进 user.avatar_url，
+        //   而管理端与小程序的任何渲染端点都不认识这种形状 —— 表现为
+        //   「上传成功、有文件、就是裂图」，且服务端日志全程无异常。
+        //   非公开 bizType（signup/pass_apply）由 ImageUrlResolver 原样返回 objectKey：
+        //   它们经签名 URL 端点下载，不靠图片列，这是刻意保留的（见该类 javadoc）。
+        return R.ok(new UploadResultVo(imageUrlResolver.resolve(fileUrl), original, file.getSize(),
+                fileTypeOf(ext), file.getContentType(), sha256Hex(content)));
     }
 
     // ==================== 内部 ====================

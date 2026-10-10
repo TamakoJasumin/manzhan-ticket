@@ -145,7 +145,7 @@ public class WxPayProviderStub implements WxPayProvider {
             return HexFormat.of().formatHex(
                     md.digest(content.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception ex) {
-            // 同 WxAuthProviderStub：摘要不可用说明运行环境异常，按下单失败处理
+            // 摘要算法在标准 JDK 中必然可用；真出现说明运行环境异常，按下单失败处理
             return "stub" + Math.abs(content.hashCode());
         }
     }

@@ -1,18 +1,16 @@
 package com.manzhan.api.admin.controller;
 
 import com.manzhan.common.storage.FileStorage;
+import com.manzhan.common.storage.ImagePolicy;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.Locale;
 
 /**
  * 本地存储「签名 URL」的消费端点（{@code GET /api/admin/common/file/**}）。
@@ -120,7 +118,7 @@ public class LocalFileController {
             return notFound();
         }
         return ResponseEntity.ok()
-                .contentType(mediaTypeOf(normalizedKey))
+                .contentType(ImagePolicy.mediaTypeOf(normalizedKey))
                 .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL_NO_STORE)
                 .body(content);
     }
@@ -145,32 +143,5 @@ public class LocalFileController {
     /** 统一 404（不带任何业务体，避免泄露失败原因）。 */
     private ResponseEntity<byte[]> notFound() {
         return ResponseEntity.notFound().build();
-    }
-
-    /** 按扩展名推断 Content-Type；未知类型一律 octet-stream（不猜、不执行）。 */
-    private MediaType mediaTypeOf(String objectKey) {
-        String name = objectKey == null ? "" : objectKey.toLowerCase(Locale.ROOT);
-        if (name.endsWith(".png")) {
-            return MediaType.IMAGE_PNG;
-        }
-        if (name.endsWith(".jpg") || name.endsWith(".jpeg")) {
-            return MediaType.IMAGE_JPEG;
-        }
-        if (name.endsWith(".gif")) {
-            return MediaType.IMAGE_GIF;
-        }
-        if (name.endsWith(".webp")) {
-            return MediaType.parseMediaType("image/webp");
-        }
-        if (name.endsWith(".pdf")) {
-            return MediaType.APPLICATION_PDF;
-        }
-        if (name.endsWith(".txt")) {
-            return MediaType.TEXT_PLAIN;
-        }
-        if (name.endsWith(".csv")) {
-            return MediaType.parseMediaType("text/csv");
-        }
-        return MediaType.APPLICATION_OCTET_STREAM;
     }
 }

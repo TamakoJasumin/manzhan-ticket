@@ -3,26 +3,26 @@ package com.manzhan.domain.integration.wx;
 /**
  * 微信登录抽象（code2session）。
  *
- * <p>纯接口、零外部依赖（ARCHITECTURE-C-EXPANSION §A.4）：业务代码只依赖本接口，
- * 桩（{@code manzhan.wx.provider=stub}，默认）与真实实现（{@code real}）按配置切换，
- * <b>换真实实现零改业务代码</b>。
+ * <p>纯接口、零外部依赖（ARCHITECTURE-C-EXPANSION §A.4）：业务代码只依赖本接口。
  *
- * <h3>★ 为什么实现类也在 domain（2026-10-06 修正）</h3>
- * 本接口与 {@link WxPayProvider} 原先定义为「domain 接口 + api-c 实现」。
- * 但 {@code PayService} / {@code UserAccountService} 也在 domain，
- * 而 {@code AdminApplication} 的 {@code @ComponentScan} <b>不扫 api-c</b>，
- * 导致管理端启动时找不到实现 → {@code No qualifying bean of type 'WxAuthProvider'}。
- * 即「接口在共享层、实现独占层」的分法<b>只对单端成立</b>，
- * 一旦出现第二个消费端（管理端也依赖支付能力）就立刻破。
+ * <h3>实现类的归属（2026-10-10 更新）</h3>
+ * <ul>
+ *   <li><b>登录侧唯一实现 {@code WxAuthProviderReal} 在 api-c</b>
+ *       （{@code com.manzhan.api.miniapp.integration.wx}）：
+ *       登录的唯一注入方是 C 端 {@code AuthController}，管理端从不登录微信。
+ *       若放在 domain（两端组件扫描都可见），管理端容器也会实例化它，
+ *       其启动自检会逼着管理端配置<b>用不上的</b> {@code WX_APP_ID / WX_APP_SECRET}。</li>
+ *   <li><b>支付侧 {@link WxPayProvider} 实现类仍在 domain</b>：
+ *       管理端（退款审核等）共享支付能力，两端扫描都需可见 ——
+ *       「接口在共享层、实现独占层」的分法只对单端成立，
+ *       一旦出现第二个消费端就立刻破（2026-10-06 教训，对支付侧依然适用）。</li>
+ * </ul>
  *
- * <p>因此实现类下沉到<b>与本接口同包</b>（{@code com.manzhan.domain.integration.wx}），
- * 两端 {@code @ComponentScan} 都含 {@code com.manzhan.domain}，自动生效。
- *
- * <p><b>可行性前提</b>：桩不真发 HTTP、real 是占位抛异常，
- * 故这 4 个类<b>零 {@code org.springframework.web.*} 依赖</b>，
- * 不会触 domain 的 enforcer 闸门（{@code forbid-web-dependencies-in-domain}）。
- * 引入真实微信 SDK（{@code wechatpay-java}，会带入 web 栈）时，
- * 两个 {@code *ProviderReal} 需迁回 api-c —— 届时本接口仍留在 domain，契约不变。
+ * <h3>登录不再有 stub / demo 假实现（2026-10-10 裁决）</h3>
+ * <p>原桩按 {@code md5(code)} 派生 openid ⇒ 真机每登录一次就是新用户；
+ * 原演示档返回固定假 openid ⇒ 测试行为与生产脱节。两者均已删除，
+ * 登录恒走真实 {@code jscode2session}。{@code manzhan.wx.provider}
+ * 现在只决定支付侧实现，登录侧无档位。
  */
 public interface WxAuthProvider {
 

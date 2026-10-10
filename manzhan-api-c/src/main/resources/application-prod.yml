@@ -1,36 +1,30 @@
 # =====================================================================
 # prod profile（C 端）：生产环境
 #
-# 与 local/dev/remote 的差异（安全收紧项）：
-#   1. 关闭接口文档（knife4j + springdoc 双层关闭）
-#   2. 关闭 SQL 日志
-#   3. 健康检查不对外暴露组件明细
-#   4. 连接池参数按生产压力调优
+# 与 base 的差异（安全收紧项）：
+#   1. 数据库强制 SSL；连接池按生产压力调优（其余 hikari 参数继承 base）
+#   2. Redis 必须显式提供密码（REDIS_PASSWORD 无默认值，缺失即启动失败）
+#   3. 关闭接口文档（knife4j + springdoc 双层关闭）与 SQL 日志
+#   4. 健康检查不对外暴露组件明细
 # 纪律：只准出现 ${ENV_VAR} 占位符，不准出现明文密码；敏感配置走环境变量或配置中心。
 # =====================================================================
 
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # ⚠️ DB_HOST 刻意不带默认值：环境变量缺失必须 fail-fast
     url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=true&requireSSL=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
-      pool-name: manzhan-c-pool
+      # 生产压力调优；connection-timeout / idle-timeout 等公共参数继承 base
       maximum-pool-size: 40
       minimum-idle: 10
-      connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      connection-init-sql: "SET time_zone = '+08:00'"
-
   data:
     redis:
       host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
+      # ⚠️ 无默认值：生产 Redis 必须显式配密码
       password: ${REDIS_PASSWORD}
-      database: 0
-      timeout: 3000ms
       lettuce:
         pool:
           max-active: 32
@@ -61,13 +55,20 @@ management:
 # 生产环境【必须】通过环境变量或配置中心注入，且【必须与 JWT_ADMIN_SECRET 不同】（ARCHITECTURE.md §4）。
 manzhan:
   wx:
-    # 生产环境走微信真实实现（资质到位后生效）
+    # 生产环境支付走真实实现（资质到位后生效）
     provider: real
+    # 登录凭据（登录恒为真实 jscode2session，缺一启动即失败）
+    app-id: ${WX_APP_ID}
+    app-secret: ${WX_APP_SECRET}
   storage:
     # 生产默认本地磁盘；接入 OSS/MinIO 后切 oss（ARCHITECTURE-C-EXPANSION H-5）
     type: local
     # 生产目录建议放数据盘并经 Nginx 限流访问
-    dir: ${STORAGE_DIR:uploads}
+    # ⚠️ 必须与管理端注入**同一个** STORAGE_DIR（绝对路径）：
+    #    两个应用各写各的时，C 端写入的图片管理端读不到。
+    #    不设默认值是刻意的 —— 生产漏配会让两个应用各自落到 workdir 下的 uploads/，
+    #    目录分叉且无任何报错，等到发现「图裂了」已经过了很久。
+    dir: ${STORAGE_DIR}
 
 logging:
   level:

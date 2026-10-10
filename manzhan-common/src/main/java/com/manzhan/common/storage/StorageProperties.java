@@ -55,6 +55,34 @@ public class StorageProperties {
     private String urlPrefix = "/api/admin/common/file";
 
     /**
+     * 非敏感图片的<b>站内访问前缀</b>（匿名可读），供 {@link ImageUrlResolver} 把
+     * {@code FileStorage} 的裸 objectKey 拼成可渲染地址。
+     *
+     * <p><b>刻意不叫 {@code /api/admin/...}</b>：库里的值不含域名，客户端要自己拼；
+     * 而小程序连 C 端 {@code :8080}、管理端连 {@code :8081}，<b>两个前端连的不是同一个进程</b>。
+     * 前缀挂在 {@code /api/admin} 下会让小程序拼出一个指向「不存在该路由的端口」的地址 ——
+     * 404，且日志在另一个进程里。本前缀对应的 {@link PublicFileController} 注册进
+     * <b>两个应用</b>，同一路径两端都能出，库里的值与客户端连哪个端口彻底解耦。
+     *
+     * <p><b>与 {@link #urlPrefix} 并存而非合并</b>：签名端点管的是<b>敏感材料</b>
+     * （身份证件、通行证材料），凭证是 URL 里的 HMAC；本前缀管的是<b>公开展示图</b>
+     * （头像、活动封面、Banner），靠 {@link ImagePolicy#isPublicImage} 的
+     * bizType + 扩展名双重白名单收口。两者的准入条件不可互换，合成一个必然把
+     * 签名语义或公开语义搞坏。
+     */
+    private String publicUrlPrefix = "/api/public/file";
+
+    /**
+     * 演示图片静态资源的前缀（{@code manzhan-common} 的 {@code static/demo/**}）。
+     *
+     * <p><b>放在 common 而不是前端各自的 assets</b>：{@code demo://} 标记由
+     * {@link ImageUrlResolver} 在服务端翻译成 {@code /demo/{family}/{key}.svg}，
+     * 而 {@code manzhan-common} 是<b>两个应用共用的 jar</b>，同一路径在
+     * C 端（:8080）与管理端（:8081）都能出，翻译结果与部署无关、不随前端构建产物漂移。
+     */
+    private String demoUrlPrefix = "/demo";
+
+    /**
      * 本地「签名 URL」的 HMAC 密钥。
      *
      * <p>生产环境应通过环境变量 {@code STORAGE_SIGN_KEY} 覆盖（≥32 字符）；

@@ -5,7 +5,7 @@
 #   cp application-local.yml.example application-local.yml
 #
 # 为什么必须复制：application-local.yml 被 .gitignore 忽略（可能含明文密码），
-# 不存在时应用会以「Failed to configure a DataSource」启动失败。
+# 不存在时应用会因数据源凭据（DB_USERNAME / DB_PASSWORD 占位符）解析失败而启动失败。
 #
 # 本机环境实测说明：
 #   3306 端口实际由 MariaDB 12.1 提供服务（MySQL 8.0.45 已安装但从未初始化），
@@ -58,11 +58,27 @@ jwt:
 
 manzhan:
   wx:
-    # 资质未到位，本地一律走桩（application.yml 默认即 stub，此处显式写出便于切换）
+    # ===== 登录凭据（必填）=====
+    # 登录恒为真实 jscode2session（无假实现），app-id / app-secret 缺失启动即失败。
+    # 获取：微信公众平台 mp.weixin.qq.com → 开发 → 开发管理 → 开发设置。
+    # ⚠️ appid 必须与小程序前端 project.config.json 一致，否则微信报 invalid appid。
+    # ⚠️ AppSecret 是敏感值：允许写在 local.yml（被 gitignore），严禁写进入库文件。
+    app-id: 填你的小程序AppID
+    app-secret: 填你的小程序AppSecret
+    # provider 只管支付侧（stub 本地桩 / demo / real），与登录无关；本地保持 stub 即可。
     provider: stub
   storage:
     type: local
-    dir: uploads
+    # ★★★ 必须改成**绝对路径**，且与 manzhan-api-admin 的 application-local.yml 完全一致 ★★★
+    #
+    # 两个应用各有各的工作目录，`dir: uploads` 这种相对值会解析到
+    # `…/manzhan-api-c/uploads` 与 `…/manzhan-api-admin/uploads` 两个不同目录。
+    # 后果：小程序（C 端）上传的头像/封面/报名材料，管理端**永远读不到** →
+    # 列表页裂图，而两个进程日志都干干净净，没有任何报错可查。
+    #
+    # 改法：两个进程的 application-local.yml 都写同一个绝对路径，或都设同一个环境变量：
+    #   $env:STORAGE_DIR = 'F:/ticket/manzhan-ticket/uploads'
+    dir: F:/ticket/manzhan-ticket/uploads
 
   # ===== 敏感数据加解密（manzhan.crypto.*）=====
   # 【为什么本地也必须显式写出来】新增实名（API-C-029）会走 AES-256-GCM 加密，

@@ -9,6 +9,7 @@ import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
+import com.manzhan.common.storage.ImageUrlResolver;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.admin.entity.Banner;
@@ -59,9 +60,11 @@ public class CmsController {
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final CmsService cmsService;
+    private final ImageUrlResolver imageUrlResolver;
 
-    public CmsController(CmsService cmsService) {
+    public CmsController(CmsService cmsService, ImageUrlResolver imageUrlResolver) {
         this.cmsService = cmsService;
+        this.imageUrlResolver = imageUrlResolver;
     }
 
     // ==================== Banner（CMS-01 ~ CMS-05） ====================
@@ -76,6 +79,11 @@ public class CmsController {
             @RequestParam(required = false) String status,
             PageQuery query) {
         var page = cmsService.pageBanners(keyword, position, status, query);
+        // ★ 出口统一转换（ImageUrlResolver）：库里 image_url 可能存着 'demo://banner/summer'
+        //   （V14 种子）或裸 objectKey，两种形状直接进 <a-image :src> 都是浏览器侧加载失败，
+        //   服务端不留日志 —— 「小程序能看、管理端裂图」的成因之一。
+        //   就地改写的是本次查询返回的已脱离持久化上下文的实体，不会被回写。
+        page.getRecords().forEach(b -> b.setImageUrl(imageUrlResolver.resolve(b.getImageUrl())));
         return R.ok(PageResult.of(page.getRecords(), page.getTotal(),
                 page.getCurrent(), page.getSize()));
     }

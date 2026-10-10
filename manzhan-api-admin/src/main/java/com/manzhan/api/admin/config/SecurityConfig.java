@@ -54,11 +54,16 @@ public class SecurityConfig {
      * 上传目录中「图片」的匿名下载（个人中心头像、活动封面等）。
      *
      * <p>浏览器 {@code <img src>} 发起的请求**不会携带 Authorization 头**，
-     * 若这些图片也必须鉴权，页面上必然是破图。放行范围刻意收窄：
-     * 仅限于 {@code /common/download/{yyyyMM}/{file}} 且扩展名属图片白名单
-     * （上传白名单本身就只含 jpg/jpeg/png/gif/webp/pdf，这里再排除 pdf）。
-     * 文件名由服务端生成的 uuid 构成，不可枚举；不含 html/svg，无存储型 XSS 风险。
-     * pdf 与导出文件仍要求登录。
+     * 若这些图片也必须鉴权，页面上必然是破图。文件名由服务端生成的 uuid 构成，不可枚举；
+     * 不含 html/svg，无存储型 XSS 风险。pdf 与导出文件仍要求登录。
+     *
+     * <p>仅两段形状（{@code {yyyyMM}/{file}}，管理端自上传产物）。上传白名单本身只含
+     * jpg/jpeg/png/gif/webp/pdf，这里再排除 pdf。
+     *
+     * <p><b>C 端上传的公开图片不在此清单里</b>：它们走
+     * {@code com.manzhan.common.storage.PublicFileController}（{@code /api/public/file/**}），
+     * 那个端点<b>注册在两个应用里</b>（小程序连 C 端 :8080、管理端连 :8081），
+     * 且内部按 {@code ImagePolicy} 判定 bizType + 扩展名，见 {@link #PUBLIC_FILE_WHITELIST}。
      */
     private static final String[] PUBLIC_IMAGE_WHITELIST = {
             "/api/admin/common/download/*/*.jpg",
@@ -66,6 +71,33 @@ public class SecurityConfig {
             "/api/admin/common/download/*/*.png",
             "/api/admin/common/download/*/*.gif",
             "/api/admin/common/download/*/*.webp"
+    };
+
+    /**
+     * 公开图片端点（{@code PublicFileController}）。
+     *
+     * <p>放行整段 {@code /**} 而非按扩展名枚举：bizType 白名单（avatar/cover/banner）
+     * 与扩展名白名单已经在控制器里<b>方法级</b>判定并统一返回 404，
+     * 在这里再枚举一遍只会引入「控制器放行了、白名单漏了」这种偏差 ——
+     * 漏项的后果正是本次修复的那类隐蔽故障（接口正常、浏览器 401/403 裂图）。
+     */
+    private static final String[] PUBLIC_FILE_WHITELIST = {
+            "/api/public/file/**"
+    };
+
+    /**
+     * 演示图片静态资源（{@code manzhan-common} 的 {@code static/demo/**}）。
+     *
+     * <p>只放行三个目录下的图片扩展名，不整段放行 {@code /**}：
+     * {@code classpath:/static} 下将来会陆续放进别的东西（swagger 资源、模板、图标），
+     * 整段放行等于把「谁往 jar 里塞了什么」变成安全边界的一部分。
+     */
+    private static final String[] DEMO_IMAGE_WHITELIST = {
+            "/demo/*/*.svg",
+            "/demo/*/*.png",
+            "/demo/*/*.jpg",
+            "/demo/*/*.jpeg",
+            "/demo/*/*.webp"
     };
 
     /** 探活与接口文档（文档路径在 prod profile 下由配置关闭，此处放行不影响安全性） */
@@ -126,6 +158,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(WHITELIST).permitAll()
                         .requestMatchers(PUBLIC_IMAGE_WHITELIST).permitAll()
+                        .requestMatchers(PUBLIC_FILE_WHITELIST).permitAll()
+                        .requestMatchers(DEMO_IMAGE_WHITELIST).permitAll()
                         .requestMatchers(SIGNED_FILE_WHITELIST).permitAll()
                         .requestMatchers(INFRA_WHITELIST).permitAll()
                         .anyRequest().authenticated())

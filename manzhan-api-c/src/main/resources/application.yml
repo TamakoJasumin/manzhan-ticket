@@ -2,8 +2,10 @@
 # 漫展票务 · C 端小程序服务（manzhan-api-c）
 # 端口 8080 ｜ 面向观众（微信小程序）
 #
-# 本文件只放「引导性」配置：应用名、端口、profile、公共配置引入。
-# 数据源等环境相关配置见 application-{local,dev,remote,prod}.yml。
+# 本文件放「引导性 + 开发态默认」配置：应用名、端口、profile、公共配置引入，
+# 以及开发态连接模板（datasource / redis —— 2026-10-10 由 application-dev.yml
+# 并入，本块即 dev 档的实际内容，项目里不再有独立的 dev 配置文件）。
+# 各环境差异见 application-{local,remote,prod,demo}.yml；
 # 两端完全一致的配置见 manzhan-common 的 application-shared.yml。
 # =====================================================================
 
@@ -29,10 +31,35 @@ spring:
   flyway:
     enabled: false
 
+  # ===== 开发态连接模板（即原 application-dev.yml；SPRING_PROFILES_ACTIVE=dev 就是用本块）=====
+  # local / demo / remote / prod 各 profile 按需覆盖其中任意项。
+  # 【redis 刻意不写 password】空字符串会让 Redisson 误发 AUTH 而启动失败；
+  #   有密码的环境（remote / prod）在各自 profile 显式写 password 键。
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      pool-name: manzhan-c-pool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      connection-init-sql: "SET time_zone = '+08:00'"
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      timeout: 3000ms
+
 server:
   port: 8080
-  # 只监听本机；对外唯一入口是 Nginx（见 docs/ARCHITECTURE.md §3）
-  address: 127.0.0.1
+  # 默认只监听本机；对外唯一入口是 Nginx（见 docs/ARCHITECTURE.md §3）。
+  # 本地真机预览需要对外时，用 SERVER_ADDRESS=0.0.0.0 覆盖（生产保持默认）
+  address: ${SERVER_ADDRESS:0.0.0.0}
   servlet:
     encoding:
       charset: UTF-8
@@ -52,11 +79,20 @@ jwt:
 
 manzhan:
   wx:
-    # 微信实现切换：stub 本地桩（默认，资质未到位）/ real 真实实现（资质到位后启用）
-    provider: stub
+    # ⚠️ provider 只决定【支付侧】实现（WxPayProvider）：stub 本地桩（默认）/ demo 演示 / real 真实。
+    #   登录侧无档位：唯一实现 WxAuthProviderReal 恒为真实 jscode2session（2026-10-10 已删除假登录）。
+    provider: ${MANZHAN_WX_PROVIDER:stub}
+    # 微信小程序凭据：登录（jscode2session）必需，任何 profile 缺一即启动失败（fail-fast）。
+    # 前端必须发真实 wx.login() code（绑定该 appId 的小程序），否则微信返回 invalid code。
+    app-id: ${WX_APP_ID}
+    app-secret: ${WX_APP_SECRET}
   storage:
     # 文件存储类型：local 本地磁盘（默认）/ oss 后续批次
     type: local
+    # ★ 与管理端（manzhan-api-admin）**同一个键、同一个环境变量**：两边必须指向**同一个
+    #   绝对目录**，否则 C 端写入的文件管理端读不到（工作目录不同 → 相对路径分叉）。
+    #   ⚠️ 本地联调请设 $env:STORAGE_DIR（见 application-local.yml.example）；生产由环境变量注入。
+    dir: ${STORAGE_DIR:uploads}
   # ===== C 端业务参数（默认值见 CommonProperties.C，此处显式落配置便于运维调参）=====
   c:
     order:
@@ -76,6 +112,15 @@ manzhan:
     upload:
       max-size-mb: 10
       max-count: 5
+
+# 开发态默认打印 SQL（与原 dev.yml 一致）；remote / prod 各自覆盖为 NoLogging
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+logging:
+  level:
+    com.manzhan: debug
 
 ## 说明
 ## - 接口路径前缀为 /api/**，健康检查为 /actuator/health（仅本机可达）

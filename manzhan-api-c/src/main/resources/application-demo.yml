@@ -16,23 +16,17 @@
 # 【本 profile 的三道安全闸】（DEMO-LOOP-DESIGN §4.3）
 #   闸 1 profile 强绑定：`provider: demo` 只写在本文件里，
 #        其余 profile（local/dev/remote/prod）一律不出现 demo 字样；
-#   闸 2 WxPayProviderDemo / WxAuthProviderDemo 构造器断言
-#        active profile 必须含 demo，否则拒绝启动；
+#   闸 2 WxPayProviderDemo 构造器断言 active profile 必须含 demo，否则拒绝启动；
 #   闸 3 POST /api/pay/demo-confirm 带 @Profile("demo")，
 #        非 demo profile 下该路径直接 404。
 #   ⇒ 运维无法在 prod 上误开演示档位（要误开必须同时改 SPRING_PROFILES_ACTIVE，
 #      那是明确的越权动作、会留痕）。
 #
-# 【⚠️ provider 的「一个值管两个接口」陷阱（2026-10-08 修复的 P0）】
-#   manzhan.wx.provider **同时**决定 WxAuthProvider（登录）与 WxPayProvider（支付）
-#   用哪个实现。此前只补了支付侧的 demo 档，登录侧没有对应实现 ⇒
-#   provider=demo 时三个登录实现类全部不匹配 ⇒ AuthController 注入失败
-#   ⇒ **服务启动即 NoSuchBeanDefinitionException**，演示第 0 步（登录）就断了。
-#   ⚠️ 最反直觉的一点：WxAuthProviderStub 的 matchIfMissing=true
-#     **只在属性「缺失」时生效**；属性「存在」但值≠havingValue 时**不匹配**。
-#   现两侧各有 demo 档实现（WxPayProviderDemo / WxAuthProviderDemo），
-#   并由 WxAuthProviderBeanGuard 在启动期校验「登录实现必须存在」，
-#   非法取值会 fail-fast 并打印合法取值（而不是让 Spring 抛难懂的 NoSuchBeanDefinition）。
+# 【⚠️ provider 的管辖范围（2026-10-10 更新）】
+#   登录侧已删除全部假实现（stub / demo 登录档，2026-10-10 裁决）：
+#   唯一实现 WxAuthProviderReal（位于 api-c）恒为真实 jscode2session，与 provider 无关
+#   ⇒ 原「provider=demo 时登录 bean 缺失」的 P0 与 WxAuthProviderBeanGuard 一并消失。
+#   provider 现在只决定 WxPayProvider（支付）实现；demo 档位仅指「支付模拟 + 回调不验签」。
 #
 # 【闸 4 · D-4 签名隔离（2026-10-08 补）】：本profile 用**独立二维码签名盐**
 #   （manzhan.crypto.demo-qr-sign-secret ← MANZHAN_DEMO_QR_SIGN_SECRET）。
@@ -103,34 +97,26 @@ jwt:
     secret: ${JWT_C_SECRET}
 
 manzhan:
-  # ===== 微信档位：demo（本profile 的唯一开关）=====
-  # ⚠️ 这一项**同时**决定两个接口用哪个实现：
-  #   WxAuthProvider（登录 code2session）与 WxPayProvider（支付）。
-  #   缺任何一侧都会导致启动失败（详见 WxAuthProviderDemo 类注释）。
+  # ===== 微信：登录恒为真实实现；provider=demo 只作用于【支付】=====
   wx:
-    # ⛔ 演示档位：跳过支付回调验签 + 登录返回固定 openid，禁止上生产。三道闸见文件头。
+    # ⛔ 演示档位（仅支付）：跳过支付回调验签，禁止上生产。三道闸见文件头。
+    #   登录侧无档位：唯一实现 WxAuthProviderReal 恒为真实 jscode2session（2026-10-10 删除假登录）。
     provider: demo
 
-    # 演示账号标识（**非敏感**：它不是任何真实用户的标识，只是一个明显的假值）。
-    # 【为什么必须固定它】桩的 openid 派生自 wx.login() 的 code，而 code **每次都不同**
-    #   ⇒ 每登录一次就是一个新用户 ⇒ 演示中途 token 过期（access TTL 2h）或清缓存后重新登录，
-    #     刚才展示的订单与票券会全部「消失」，且代码一行不报错。
-    #   ⇒ 演示档必须用**与 code 无关**的固定 openid（见 WxAuthProviderDemo）。
-    # 【多位演示者】各自注入不同值即可互不干扰。
-    # ⚠️ **刻意不给默认值**：缺失 ⇒ 启动直接失败（fail-fast）。
-    #   静默兜底会让「忘了配环境变量」永远不被发现，现场表现为
-    #   「不同演示场次的账号莫名串了」，比启动失败难查得多。
-    #   （与下方 demo-qr-sign-secret 的取舍完全同源）
-    demo-openid: ${MANZHAN_DEMO_OPENID}
+    # 登录凭据：真实 jscode2session 必需（所有 profile 必填，缺一启动即失败）。
+    # 演示同样要求真实微信登录 ⇒ 必须注入真实小程序的 appId / appSecret，
+    # 且前端须发真实 wx.login() code（绑定该 appId 的小程序）。
+    app-id: ${WX_APP_ID}
+    app-secret: ${WX_APP_SECRET}
     #
-    # ⚠️ **刻意不配置下列任何一项**（app-id / app-secret / mch-id / api-v3-key /
+    # ⚠️ **刻意不配置下列任何支付凭据**（mch-id / api-v3-key /
     #    private-key-path / api-v3-serial-no）：
-    #   · 演示档位的 WxPayProviderDemo **完全不需要任何凭据**，
-    #     这是隔离设计的一个额外收益 —— 敏感配置在 demo 环境下
+    #   · 演示档位的 WxPayProviderDemo **完全不需要任何支付凭据**，
+    #     这是隔离设计的一个额外收益 —— 资金级敏感配置在 demo 环境下
     #     **根本不出现在内存里**；
     #   · 更重要的是：即便写了占位符，也极可能被后来者「顺手填上真值」而入库，
     #     违反「敏感配置严禁入库」铁律。
-    #   真实凭据的注入位置是 application-prod.yml（同样只写 ${ENV_VAR}）。
+    #   真实支付凭据的注入位置是 application-prod.yml（同样只写 ${ENV_VAR}）。
 
   # ===== 敏感数据加解密（manzhan.crypto.*）=====
   # 演示态必须能「新增实名」，故三把密钥都要配。
@@ -160,7 +146,12 @@ manzhan:
 
   storage:
     type: local
-    dir: ${STORAGE_DIR:uploads-demo}
+    # ★ 2026-10-10：原先默认 uploads-demo，与管理端（继承 application.yml 的 uploads）
+    #   分属两个目录 → demo 环境 C 端上传的图片管理端永远读不到。
+    #   管理端**没有** demo profile，demo 态的现实组合就是「C 端 demo + 管理端 local」，
+    #   两者必须指向同一个目录。现统一到 local 的绝对路径；
+    #   确实需要隔离时用 STORAGE_DIR 显式指定，不要靠改默认值。
+    dir: ${STORAGE_DIR:F:/ticket/manzhan-ticket/uploads}
 
   # ===== 定时任务：演示态一律不跑 =====
   job:
@@ -196,16 +187,15 @@ logging:
 #      MANZHAN_DEMO_QR_SIGN_SECRET    （🔴 D-4 演示独立盐，**必填**，
 #                                        且值必须与上面那个不同；
 #                                        缺失 ⇒ 启动直接失败）
-#      MANZHAN_DEMO_OPENID（🔴 演示固定 openid，**必填**；非敏感，任意可读字符串即可，
-#                           例：MANZHAN_DEMO_OPENID=client-a
-#                           缺失 ⇒ 启动直接失败。刻意不给默认值，
-#                           否则「忘配」会静默跑成固定账号，多场演示数据互相串）
+#      WX_APP_ID / WX_APP_SECRET（🔴 真实小程序凭据，**必填**：
+#                           登录恒为真实 jscode2session，已无假实现可兜底；
+#                           缺失 ⇒ 启动直接失败。前端须发真实 wx.login() code）
 #      生成演示盐示例（仅本地演示用，勿用于生产）：
 #        head -c 32 /dev/urandom | base64
 #
 # 4) 启动 C 端：
 #      SPRING_PROFILES_ACTIVE=demo mvn -pl manzhan-api-c -am spring-boot:run
-#      ⇒ 日志出现「微信支付【演示档位】已启用」与「微信登录【演示档位】已启用」两条横幅
+#      ⇒ 日志出现「微信支付【演示档位】已启用」横幅（登录侧无档位，恒为真实实现）
 #
 #    ⚠️ **先验证后端再开前端**（否则启动失败要等到前端白屏才发现）：
 #      curl -s http://127.0.0.1:8080/actuator/health   → 必须是 {"status":"UP"}

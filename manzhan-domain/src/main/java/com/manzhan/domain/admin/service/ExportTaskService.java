@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
+import com.manzhan.common.storage.StorageProperties;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.mapper.ExportTaskMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -55,14 +56,16 @@ public class ExportTaskService {
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ExportTaskMapper exportTaskMapper;
+    private final StorageProperties storageProperties;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "export-task-worker");
         t.setDaemon(true);
         return t;
     });
 
-    public ExportTaskService(ExportTaskMapper exportTaskMapper) {
+    public ExportTaskService(ExportTaskMapper exportTaskMapper, StorageProperties storageProperties) {
         this.exportTaskMapper = exportTaskMapper;
+        this.storageProperties = storageProperties;
     }
 
     /**
@@ -173,7 +176,15 @@ public class ExportTaskService {
         try {
             List<List<String>> rows = rowsProvider.apply(task.getParams());
             String relative = "exports/" + task.getTaskId() + ".csv";
-            Path path = Paths.get("uploads", relative.split("/")[0], relative.split("/")[1]);
+            // ★ 2026-10-10：原先写死 Paths.get("uploads", …) —— **相对本进程工作目录**解析，
+            //   完全绕过了 manzhan.storage.dir。两个应用的工作目录不同，
+            //   于是「落盘」与「CommonController#download 下载」可能落在两个目录：
+            //   任务状态显示 SUCCESS、filePath 也有值，导出中心点下载却 404。
+            //   现统一走 StorageProperties，与上传/下载/公开图片端点同一根目录，
+            //   「写的」和「读的」不可能再分叉。
+            Path path = Paths.get(storageProperties.getDir())
+                    .toAbsolutePath().normalize()
+                    .resolve(relative);
             Files.createDirectories(path.getParent());
             try (BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
                 // BOM：Excel 打开 UTF-8 CSV 不乱码

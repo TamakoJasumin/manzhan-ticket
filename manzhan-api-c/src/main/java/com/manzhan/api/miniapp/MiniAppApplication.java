@@ -1,11 +1,8 @@
 package com.manzhan.api.miniapp;
 
-import com.manzhan.api.miniapp.config.WxAuthProviderBeanGuard;
 import org.mybatis.spring.annotation.MapperScan;
-import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 
@@ -70,21 +67,6 @@ import org.springframework.context.annotation.FilterType;
         "com.manzhan.domain.cms.mapper"
 })
 public class MiniAppApplication {
-
-    /**
-     * 注册「登录档位」启动守门：容器里没有任何 {@code WxAuthProvider} 实现时 fail-fast。
-     *
-     * <p><b>为什么必须是 {@code static} 方法</b>：非静态 {@code @Bean} 会迫使
-     * {@link BeanFactoryPostProcessor} 的配置类被提前实例化（此时 BeanPostProcessor 尚未注册），
-     * Spring 会打出 {@code is not eligible for getting processed by all BeanPostProcessors} 警告。
-     * 静态工厂方法不触发配置类提前实例化，是官方推荐写法。
-     *
-     * <p>详见 {@link WxAuthProviderBeanGuard} 的类注释（尤其是「为什么不能用 ApplicationRunner」）。
-     */
-    @Bean
-    static WxAuthProviderBeanGuard wxAuthProviderBeanGuard() {
-        return new WxAuthProviderBeanGuard();
-    }
 
     public static void main(String[] args) {
         SpringApplication.run(MiniAppApplication.class, args);

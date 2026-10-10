@@ -2,35 +2,30 @@
 # prod profile（管理端）：生产环境
 #
 # 管理端的安全收紧尤为关键（ARCHITECTURE.md §3、§11 风险 4）：
-#   1. 关闭接口文档 —— 管理端接口含订单/实名/退款审批，文档开放等于送出接口清单
-#   2. 关闭 SQL 日志
-#   3. 健康检查不暴露组件明细
-#   4. 迁移使用 validate-on-migrate（继承 application.yml），禁止 clean
+#   1. 数据库强制 SSL；连接池按生产压力调优（其余 hikari 参数继承 base）
+#   2. Redis 必须显式提供密码（REDIS_PASSWORD 无默认值，缺失即启动失败）
+#   3. 关闭接口文档 —— 管理端接口含订单/实名/退款审批，文档开放等于送出接口清单
+#   4. 关闭 SQL 日志；健康检查不暴露组件明细
+#   5. 迁移使用 validate-on-migrate（继承 base），禁止 clean
 # 纪律：只准出现 ${ENV_VAR} 占位符；敏感配置走环境变量或配置中心。
 # =====================================================================
 
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # ⚠️ DB_HOST 刻意不带默认值：环境变量缺失必须 fail-fast
     url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=true&requireSSL=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     hikari:
-      pool-name: manzhan-admin-pool
+      # 生产压力调优；connection-timeout / idle-timeout 等公共参数继承 base
       maximum-pool-size: 30
       minimum-idle: 8
-      connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      connection-init-sql: "SET time_zone = '+08:00'"
-
   data:
     redis:
       host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
+      # ⚠️ 无默认值：生产 Redis 必须显式配密码
       password: ${REDIS_PASSWORD}
-      database: 0
-      timeout: 3000ms
 
 mybatis-plus:
   configuration:
@@ -51,6 +46,15 @@ management:
   endpoint:
     health:
       show-details: never
+
+manzhan:
+  storage:
+    type: local
+    # ⚠️ 必须与 C 端注入**同一个** STORAGE_DIR（绝对路径）：两个应用各写各的时，
+    #    C 端写入的图片管理端读不到，表现为「传图成功、图全裂」且两端日志都干净。
+    #    刻意不给默认值 —— 生产漏配应当**启动失败**，
+    #    而不是静默落到各自 workdir 下的 uploads/，目录分叉且无任何报错。
+    dir: ${STORAGE_DIR}
 
 logging:
   level:

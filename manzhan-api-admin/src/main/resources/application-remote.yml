@@ -5,36 +5,37 @@
 #           与其实际职责（远程库环境）无关，故统一改名为 remote。
 #
 # 与 prod 的区别：remote 仍开放接口文档；prod 强制关闭文档与 SQL 日志。
+# 本文件只写「与 base（application.yml）的差异」：
+#   hikari / redis 的 database+timeout / SQL 打印继承 base；此处只覆盖连接目标。
 # 纪律：只准出现 ${ENV_VAR} 占位符，不准出现明文密码。
 # =====================================================================
 
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # ⚠️ DB_HOST 刻意不带默认值：环境变量缺失必须 fail-fast，
+    #   而不是继承 base 的 127.0.0.1 默认值、静默连到本机。
     url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
-    hikari:
-      pool-name: manzhan-admin-pool
-      maximum-pool-size: 20
-      minimum-idle: 5
-      connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      connection-init-sql: "SET time_zone = '+08:00'"
-
   data:
     redis:
+      # ⚠️ REDIS_HOST 同上：不带默认值，缺失即失败
       host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      database: 0
-      timeout: 3000ms
 
 mybatis-plus:
   configuration:
+    # 覆盖 base 的 SQL 打印
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 logging:
   level:
     com.manzhan: info
+
+manzhan:
+  storage:
+    type: local
+    # 与 C 端共用同一个 STORAGE_DIR（绝对路径）；不给默认值是刻意的，
+    # 理由同 application-prod.yml：漏配应启动失败，而非静默分叉到 workdir 下的 uploads/
+    dir: ${STORAGE_DIR}

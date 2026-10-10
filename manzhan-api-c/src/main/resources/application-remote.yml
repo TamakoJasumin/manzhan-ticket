@@ -5,44 +5,45 @@
 #           与它实际承担的「远程库环境」职责无关，容易长期误导，
 #           故统一改名为 remote（连接池已确定为 Spring Boot 默认的 HikariCP）。
 #
-# 与 prod 的区别：remote 仍开放接口文档、允许 SQL 日志开关；prod 强制关闭两者。
+# 与 prod 的区别：remote 仍开放接口文档；prod 强制关闭文档与 SQL 日志。
+# 本文件只写「与 base（application.yml）的差异」：
+#   hikari / redis 的 database+timeout / SQL 打印继承 base；此处只覆盖连接目标与安全项。
 # 纪律：只准出现 ${ENV_VAR} 占位符，不准出现明文密码。
 # =====================================================================
 
 spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
+    # ⚠️ DB_HOST 刻意不带默认值：环境变量缺失必须 fail-fast，
+    #   而不是继承 base 的 127.0.0.1 默认值、静默连到本机。
     url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME:manzhan_ticket}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&zeroDateTimeBehavior=convertToNull
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
-    hikari:
-      pool-name: manzhan-c-pool
-      maximum-pool-size: 20
-      minimum-idle: 5
-      connection-timeout: 30000
-      idle-timeout: 600000
-      max-lifetime: 1800000
-      connection-init-sql: "SET time_zone = '+08:00'"
-
   data:
     redis:
+      # ⚠️ REDIS_HOST 同上：不带默认值，缺失即失败
       host: ${REDIS_HOST}
-      port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      database: 0
-      timeout: 3000ms
 
 mybatis-plus:
   configuration:
-    # 远程联调默认关闭 SQL 日志，需要时临时改为 StdOutImpl
+    # 远程联调默认关闭 SQL 日志，需要时临时改为 StdOutImpl（覆盖 base 的 StdOut）
     log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
 
 # C 端 JWT：secret 由 application.yml 的 ${JWT_C_SECRET} 占位符承载（无默认值，启动期 fail-fast）。
 # 远程联调环境通过环境变量 JWT_C_SECRET 注入，【必须与 JWT_ADMIN_SECRET 不同】。
 manzhan:
   wx:
-    # 远程环境预置真实实现（资质到位后生效；资质未到位时本 profile 联调请临时改回 stub）
+    # provider 只管支付侧：远程联调直接走真实支付。
     provider: real
+    # 登录凭据（登录恒为真实 jscode2session，所有 profile 都必填）。
+    app-id: ${WX_APP_ID}
+    app-secret: ${WX_APP_SECRET}
+  storage:
+    type: local
+    # 与管理端共用同一个 STORAGE_DIR（绝对路径）；不给默认值是刻意的，
+    # 理由同 application-prod.yml：漏配应启动失败，而非静默分叉到 workdir 下的 uploads/
+    dir: ${STORAGE_DIR}
 
 logging:
   level:

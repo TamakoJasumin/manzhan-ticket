@@ -12,6 +12,7 @@ import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
+import com.manzhan.common.storage.ImageUrlResolver;
 import com.manzhan.domain.event.entity.Event;
 import com.manzhan.domain.event.entity.EventSession;
 import com.manzhan.domain.event.entity.TicketType;
@@ -58,13 +59,16 @@ public class EventController {
     private final EventService eventService;
     private final EventSessionMapper eventSessionMapper;
     private final TicketTypeMapper ticketTypeMapper;
+    private final ImageUrlResolver imageUrlResolver;
 
     public EventController(EventService eventService,
                            EventSessionMapper eventSessionMapper,
-                           TicketTypeMapper ticketTypeMapper) {
+                           TicketTypeMapper ticketTypeMapper,
+                           ImageUrlResolver imageUrlResolver) {
         this.eventService = eventService;
         this.eventSessionMapper = eventSessionMapper;
         this.ticketTypeMapper = ticketTypeMapper;
+        this.imageUrlResolver = imageUrlResolver;
     }
 
     /** EVT-01 活动列表（含场次/票种数量聚合）。 */
@@ -87,7 +91,11 @@ public class EventController {
             m.put("id", e.getId());
             m.put("title", e.getTitle());
             m.put("subtitle", e.getSubtitle());
-            m.put("coverUrl", e.getCoverUrl());
+            // ★ 出口统一转换（ImageUrlResolver）：库里 cover_url 可能存着
+            //   'demo://cover/summer'（V15 种子）或裸 objectKey，两种形状直接丢给
+            //   <img src> 都是浏览器侧的加载失败，服务端不留任何日志。
+            //   转换幂等，已是 '/xxx' 的值原样透传，故新写入的数据不受影响。
+            m.put("coverUrl", imageUrlResolver.resolve(e.getCoverUrl()));
             m.put("eventType", e.getEventType());
             m.put("startTime", e.getStartTime());
             m.put("endTime", e.getEndTime());
@@ -121,7 +129,7 @@ public class EventController {
         d.put("id", e.getId());
         d.put("title", e.getTitle());
         d.put("subtitle", e.getSubtitle());
-        d.put("coverUrl", e.getCoverUrl());
+        d.put("coverUrl", imageUrlResolver.resolve(e.getCoverUrl()));
         d.put("eventType", e.getEventType());
         d.put("startTime", e.getStartTime());
         d.put("endTime", e.getEndTime());
