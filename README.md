@@ -73,7 +73,7 @@
 | 4 | [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | 数据模型（**40 张表**字段级定义、54 组枚举、索引设计，**可直接建库**） |
 | 5 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 业务规则与状态机（7 个状态机、129 条规则、59 条校验规则；**参数权威登记册**） |
 | 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（63 条：P0 43 + P1/P2 20；87 个错误码） |
-| 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（144 条：P0 85 + 其余；113 个错误码、87 个权限标识） |
+| 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（149 条：P0 86 + P1 56 + P2 7；113 个错误码、87 个权限标识） |
 
 **现状与待办 4 份**（✅ 唯一可汇报完成度的来源，引用前须核对快照日期）：
 
@@ -199,28 +199,28 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 | 需求分析（PRD） | ✅ 100% | — | C 端 18 页 + 管理端 13 模块 |
 | 架构设计 | ✅ 100% | — | 双应用隔离、共享单库均成立 |
 | 数据模型设计 | ✅ 100% | 🟢 85~90% | 40 表与 `schema.sql` 零差异；V2~V13 版本空洞 + V1 曾半途失败 |
-| 业务规则与状态机 | ✅ 100% | 🔴 50~60% | **规则代码已实现，但流转不触发** |
-| 接口契约 | ✅ 100% | 🟢 85~98% | 管理端 142/144；C 端 P0 43/43 |
+| 业务规则与状态机 | ✅ 100% | 🟡 50~60% | **规则代码已实现**；`e4210f5` 后 4/14 任务落地并验证，其余流转仍不触发 |
+| 接口契约 | ✅ 100% | 🟢 85~98% | 管理端 147/149（`942bfe5` 补登记 5 条，144 → 149）；C 端 P0 43/43 + P1/P2 16 条已提交待验（`63d48f8`） |
 | 工程骨架 | ✅ 100% | ✅ 可编译 | 4 模块，Java 21 + Spring Boot 3.5.16 |
 | 管理端后端 | ✅ 100% | 🟡 95~98% | **152 个端点 / 22 Controller**；缺 3 条 P0（全归因支付未接入） |
-| **C 端后端** | ✅ 100% | 🟡 68~72% | **48 个端点 / 17 Controller**（已彻底脱离骨架状态）；P1/P2 缺 16 条 |
+| **C 端后端** | ✅ 100% | 🟡 68~72% | **64 个端点**（`63d48f8` 补 16 条 P1/P2，48 → 64；编译/启动未验证，不得计入可用完成度） |
 | 管理端前端 | ✅ 100% | 🟢 85~90% | 35/35 页真实接后端，**零 UI 壳子**；契约路径接入 109/128 |
-| 小程序前端 | ✅ 96% | 🔴 **62%** | 19 页四件套齐备；**79 处 mock 分支未回收、逐域回归从未跑过** |
+| 小程序前端 | ✅ 96% | 🔴 **62%** | 19 页四件套齐备；二维码已出（`3edcda4`）；**79 处 mock 分支未回收、逐域回归从未跑过** |
 | **支付与资金链路** | 🔴 0~10% | 🔴 **0** | **微信支付 SDK 在 pom 中 0 命中**；`WxPayProviderReal` 4 方法全抛异常 |
-| **定时任务** | 🔴 **0%** | 🔴 **0** | **`@Scheduled` 3 处命中全在 Javadoc 注释里**；两个 `SchedulingConfig` 为空类体 → **9 条状态流转生产永不触发** |
+| **定时任务** | 🔴 **4/14** | 🟢 **4/14** | `e4210f5` 落地 4 个并真机验证（order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳）；剩 10 个未实现（3 个非支付 admin 任务可排期） |
 | 测试 | 🔴 2~5% | 🔴 2~5% | 全项目 **11 个 `@Test`**；`domain`/`api-admin` **无 src/test 目录** |
 
-### 🔴 三个上线阻断项
+### 上线阻断项（2026-10-12 晚复核：3 个中 1 个仍硬阻断、1 个大部分解除、1 个已解除）
 
 | # | 阻断项 | 实测事实 |
 |---|---|---|
-| 1 | **支付默认值不安全** | `manzhan.wx.provider` 默认 `stub`，而 `WxPayProviderStub.verifyNotify` **恒返回 true** → 伪造回调即可 0 元出票。同时 `prod`/`remote` 指向的 `WxPayProviderReal` 4 方法全抛异常 |
-| 2 | **定时任务 0/14** | 超时关单/ 票券过期 / 退款重试 / `PAID→COMPLETED` 等 **9 条状态流转在生产永不触发** → 过期票仍可核销 = **直接资损** |
-| 3 | **管理端 42 项改动未入库** | 含 `scripts/verify-tag-color.mjs`，已被 `package.json:19` 的 `check:tag-color` 引用 → 一次误操作即让 CI 三道闸门全崩 |
+| 1 | **支付默认值不安全** 🔴 仍阻断 | `manzhan.wx.provider` 默认 `stub`，而 `WxPayProviderStub.verifyNotify` **恒返回 true** → 伪造回调即可 0 元出票。同时 `prod`/`remote` 指向的 `WxPayProviderReal` 4 方法全抛异常 |
+| 2 | **定时任务 0/14** 🟡 大部分解除 | `e4210f5` 落地 4/14 并真机验证：超时关单 / 票券过期 / 库存对账已激活，退款重试为调度壳（业务体待支付）。剩 10 个：api-c 5 个（order-pay-query / event-finish / signup-notify / transfer-expire / order-completed-batch）+ admin 5 个（refund-query / pay-reconcile / report-precompute / admin-log-archive / signup-item-close） |
+| 3 | **管理端 42 项改动未入库** ✅ 已解除 | `d33f935` 全部入库（含 `scripts/verify-tag-color.mjs`），`d3053bb` 回填 admin-web README 并记教训；当前工作区干净 |
 
 ### 综合完成度
 
-> **能演示约 85%｜能上线约 25%**
+> **能演示约 85%｜能上线约 25~30%**（支付未接入前不会更高；`e4210f5` / `d33f935` 后自 25% 小幅上调）
 
 📌 **禁止用以下三种口径汇报完成度**（三者都会高估）：任务勾选率、接口覆盖率、文件/方法计数
 （`StockService.reconcile()` 等**方法体已存在但无调用方**的「半落地」代码会被全额计入）。
@@ -229,9 +229,9 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 
 | 优先级 | 事项 |
 |---|---|
-| **P0** | 接微信支付 SDK + `provider` 默认值改启动期 fail-fast + 提交管理端 42 项 + 提交 api-c `SecurityConfig` 并对齐跨端白名单 |
-| **P1** | 落4 个高危定时任务：`order-timeout-close` / `ticket-expire` / `refund-retry` / `stock-reconcile`（后者方法体已存在，只需加 `@Scheduled` + 锁） |
-| **P2** | 小程序：跑完逐域真实回归 → 票券详情接二维码 → **才**回收 79 处 mock 分支（顺序不可反） |
+| **P0** | 接微信支付 SDK + `provider` 默认值改启动期 fail-fast（唯一剩余硬阻断；api-c `SecurityConfig` 已于 `60b3b4f` 提交，跨端图片白名单已核对逐条一致） |
+| **P1** | 4 个高危定时任务已落地（`e4210f5` ✅）；剩余：admin 侧 3 个非支付任务（`signup-item-close` / `admin-log-archive` / `report-precompute`）+ api-c 5 个 + 管理端前端 14 条契约 UI 入口 |
+| **P2** | 小程序：跑完逐域真实回归 → **才**回收 79 处 mock 分支（顺序不可反；二维码已由 `3edcda4` 落地，该前置已满足） |
 | **P3** | `domain` / `api-admin` 建 test 骨架，优先资金链路（支付验签 / 退款状态机 / 库存幂等） |
 
 📌 **参数现状**：`BUSINESS-RULES.md` §10.1（39 个参数）/ §10.2（16 个决策点）**已全量冻结**，是参数的权威登记册。

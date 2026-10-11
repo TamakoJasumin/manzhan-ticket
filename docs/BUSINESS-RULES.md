@@ -8,11 +8,11 @@
 >
 > | 项 | 本文 | 实测 |
 > |---|---|---|
-> | §2 状态机（7 个） | 完整定义 | 🟡 **代码已实现**（幂等、乐观锁、dedup_key 设计到位），但**流转不触发** |
-> | §9 定时任务（14 个） | api-c 8 + admin 6 | 🔴 **0/14 实现** → **§2 的 9 条状态流转在生产永不自动发生** |
-> | §9 分布式锁 | `biz:lock:job:{任务名}` | 🔴 实际使用 **0 次**（4 处命中全为注释/常量声明） |
-> | 状态流转（生产不触发） | — | 🔴 `PENDING_PAY→CLOSED`、`UNUSED→EXPIRED`、`TRANSFERRING→UNUSED`、票券/通行证过期、报名截止、`PAID→COMPLETED`、退款重试 |
-> | `StockService.reconcile()` | 库存对账 | 🟡 **方法体已存在但无任何调用方** —— 属"半落地"，按方法数统计会高估 |
+> | §2 状态机（7 个） | 完整定义 | 🟡 **代码已实现**（幂等、乐观锁、dedup_key 设计到位）；`e4210f5` 后 3 条高危流转已激活，其余仍不触发 |
+> | §9 定时任务（14 个） | api-c 8 + admin 6 | 🟡 **4/14 已落地**（`e4210f5`：order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳，真机验证）→ 9 条流转中 3 条高危已激活；剩 10 个未实现 |
+> | §9 分布式锁 | `biz:lock:job:{任务名}` | ✅ **已启用**（`JobLockGuard`，`e4210f5` 落地，锁 key 统一） |
+> | 状态流转（生产不触发） | — | 🟡 原 7 类全不触发 → 现 `PENDING_PAY→CLOSED`、`UNUSED→EXPIRED`（票券过期）、库存对账已激活；`TRANSFERRING→UNUSED`、通行证过期、报名截止、`PAID→COMPLETED`、退款重试仍不触发 |
+> | `StockService.reconcile()` | 库存对账 | ✅ **已被 `stock-reconcile` 任务调用**（`e4210f5`），不再是"半落地" |
 > | 未闭环 TODO | — | 🟡 3 处：`AdminRoleService:150`（权限缓存）、`EventService:131`（关联订单拒绝）、`SensitiveWordService:289` |
 >
 > ⚠️ **最严重的连带后果**：过期票券仍可被核销 = **直接资损**。

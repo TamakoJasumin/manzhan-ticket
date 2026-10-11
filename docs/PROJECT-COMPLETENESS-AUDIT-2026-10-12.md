@@ -23,22 +23,22 @@
 | 仓库 | 规模实测 | 文档声称 | 实测完成度 | 判定 |
 |---|---|---|---:|---|
 | **manzhan-admin-web** | 68 vue / 94 ts / 24562 行 | **未盘点**（看板 §2 说明「本次聚焦小程序」） | **85~90%** | 🟢 最高，但有未入库风险 |
-| **manzhan-api-c + api-admin** | 200 端点 / 438 java / 40 表 | **接口层"基本齐备"** | **55~65%** | 🟡 接口高、质量高、可运行性低 |
-| **manzhan-miniapp** | 170 文件 / 24923 行 / 19 页 | **98%（50/51 任务）** | **壳子 96% / 真实可用 62%** | 🔴 口径混淆最严重 |
+| **manzhan-api-c + api-admin** | 216 端点 / 438 java / 40 表 | **接口层"基本齐备"** | **55~65%** | 🟡 接口高、质量高、可运行性低 |
+| **manzhan-miniapp** | 171 文件 / 26156 行 / 19 页 | **98%（50/51 任务）** | **壳子 96% / 真实可用 62%** | 🔴 口径混淆最严重（二维码已由 `3edcda4` 落地，mock 回收与回归仍未做） |
 
 ### 1.1 分维度加权
 
 | 维度 | 完成度 | 实测依据 |
 |---|---:|---|
-| **管理端页面接线** | **85~90%** | 35/35 页面真实调 API；契约128 条路径接入 109 条（85.2%） |
-| **后端接口层（admin）** | **95~98%** | 契约 144 条 → 142 条有实现 |
-| **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 仅 4/20 |
+| **管理端页面接线** | **85~90%** | 35/35 页面真实调 API；契约 133 条唯一路径接入 114 条（85.7%，`942bfe5` 补登记 5 条均已接线）；真实功能缺口 14 条 |
+| **后端接口层（admin）** | **95~98%** | 契约 149 条 → 147 条有实现（`942bfe5` 后） |
+| **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 16 条已提交待验（`63d48f8`，未验证） |
 | **数据库 schema** | **85~90%** | 40 表 ≡ `schema.sql`，但迁移链脆弱 |
-| **业务规则落地** | **50~60%** | 定时任务 **0/14** → 9 条状态流转生产不触发 |
+| **业务规则落地** | **50~60%** | 定时任务 **4/14**（`e4210f5` 后）→ 9 条中 3 条高危已激活 |
 | **支付与资金链路** | **0~10%** | **微信支付 SDK 依赖数 = 0** |
-| **测试** | **2~5%** | 11 个 `@Test` / 200 端点 / 40 表 |
-| **运维能力** | **15~25%** | 无 xxl-job/quartz；`manzhan.job.enabled` 默认 false |
-| **文档完备性** | **90~95%** | 契约编号自洽，但代码有 5 条 admin 接口未登记 |
+| **测试** | **2~5%** | 11 个 `@Test` / 216 端点 / 40 表 |
+| **运维能力** | **15~25%** | 4/14 任务已落地（Spring `@Scheduled` + Redisson 锁，无 xxl-job/quartz）；`manzhan.job.enabled` 仅 prod/remote 开 |
+| **文档完备性** | **90~95%** | 契约编号自洽；5 条未登记接口已补登记（`942bfe5`） |
 
 ---
 
@@ -71,6 +71,14 @@
 ---
 
 ### 🔴 D2｜定时任务 0/14，状态机在生产永不流转
+
+> ✅ **2026-10-12 后续更新（`e4210f5`）**：本节「0/14」结论**已部分过期**。现已落地 **4/14**
+> （order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳）并真机验证，
+> 超时关单、票券过期、库存对账三条高危流转已激活；`SchedulingConfig` 也已加上
+> `@EnableScheduling` + `@ConditionalOnProperty` 分档开关。剩余 10 个未实现
+> （api-c 5：order-pay-query / event-finish / signup-notify / transfer-expire / order-completed-batch；
+> admin 5：refund-query / pay-reconcile / report-precompute / admin-log-archive / signup-item-close）。
+> 下文保留原始实测记录供追溯。
 
 **文档**：`BUSINESS-RULES.md` §9 定义 14 个任务；`ARCHITECTURE.md` §8 分配归属（api-c 8 / admin 6）。
 **实测**：`@Scheduled` 全项目 **3 处命中，全部在 Javadoc 注释里**；两个 `SchedulingConfig.java` 是**空类体**，注释自认：
@@ -123,6 +131,10 @@
 
 ### 🟠 D4｜管理端 42 项改动未入库，其中含 CI 门禁脚本
 
+> ✅ **2026-10-12 后续更新（`d33f935`）**：42 项已**全部入库**（含 `scripts/verify-tag-color.mjs`），
+> 依赖倒挂解除；`d3053bb` 回填 admin-web README 并记下「门禁全绿后才提交」≠「验证过再入库」的教训。
+> 下文保留原始实测记录供追溯。
+
 **实测**（`manzhan-admin-web`）：
 ```
 git status --short | wc -l          → 42   (38 改 + 4 未跟踪)
@@ -162,6 +174,8 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 | `API-RPT-04` | POST | `/report/reconcile/trigger` | 同上 |
 
 **api-c — 16 条 P1/P2 缺口，无 P0**：`API-C-102/103/104/105/106/107/108/109/110/111/112/116`（P1 12 条）、`API-C-117/118/119/120`（P2 4 条）。§6 的 20 条仅落地 4 条。
+> ✅ **2026-10-12 后续更新（`63d48f8`）**：16 条已全部提交（48 → 64 端点），**但编译/启动/回归均未验证**，
+> 按「验过才算完成」不得计入可用完成度。详见 `MINIAPP-LAUNCH-ROADMAP.md` 批次 0/1。
 
 **管理端未接入的 19 条**（扣除 5 条有合理替代的，如 `ORD-04`走通用导出、`SIG-08/09`材料内联）→ **真实功能缺口 14 条**，含 P0 级 2 条（`REF-05` 退款重试页面无入口、`RPT-04` 手动对账无 UI）。
 **注意区分**：前端**零个** UI 壳子页面 —— 这些是**入口连UI 都没有**，属需求未开工，不是做了假页面。
@@ -178,9 +192,9 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 | 4 | `DATA-MODEL.md` 表数 | 33 | **40**（`schema.sql` 与 `V1__baseline.sql` 均 40，表名集合完全一致） |
 | 5 | `V2~V13` 迁移版本 | — | **12 个版本号空洞**（`d896253` 把 V1–V14 压成单基线）；`reinit-db.ps1` 注释自述「Flyway V1 failed halfway」→ **基线曾半途失败** |
 | 6 | `reinit-db.ps1` | — | **未入库**（手工救火脚本应版本控制） |
-| 7 | 管理端 `POST /user/menu` | 契约无 | 前端 `src/api/user.ts` 已调→ 契约漏登记**或**后端未实现，需决策 |
-| 8 | `API-SYS-22` | `DELETE /dicts/{id}/items` | 代码实为 `DELETE /dicts/items/{id}` → **路径形状不一致** |
-| 9 | api-c `SecurityConfig` | — | 有未提交改动（新增图片免登录白名单），其注释要求「与管理端逐条一致」而管理端无对应改动 → **跨端口径漂移风险** |
+| 7 | 管理端 `POST /user/menu` | 契约无 | 前端 `src/api/user.ts` 已调→ 契约漏登记**或**后端未实现，需决策（`942bfe5` 未含此条，仍待判定） |
+| 8 | `API-SYS-22` | `DELETE /dicts/{id}/items` | ✅ **已订正（`942bfe5`）**：代码实为 `DELETE /dicts/items/{id}`，§4 与 §5 均已按代码统一 |
+| 9 | api-c `SecurityConfig` | — | ✅ **已提交（`60b3b4f`）且 2026-10-12 复核跨端图片白名单逐条一致**（DEMO 5 条 + public/file 1 条） |
 | 10 | 管理端构建脚本 | — | `build` **不含**类型检查，`build:typecheck` 需显式调用（CI 已单独跑，不漏，但易误用） |
 
 ---
@@ -207,28 +221,32 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 |---|---|---|---|
 | 1 | **接入微信支付 SDK**，`WxPayProviderReal` 真实可用 | pom 中 SDK 依赖 = 0；real档 4 方法全抛异常 | 沙箱完成一笔真实预支付 + 回调验签 + 查单 + 退款 |
 | 2 | **改掉不安全默认值**：`manzhan.wx.provider` 从 `stub` 改为**启动期 fail-fast 校验**（未显式设置即拒绝启动） | `WxPayProviderStub.verifyNotify` 恒 true | 不设环境变量启动 → **启动失败**而非静默落到 stub |
-| 3 | 提交管理端 42 项改动（**优先 `scripts/verify-tag-color.mjs`**） | `package.json:19` 已引用该脚本 | 干净工作区 + CI 全绿 |
-| 4 | 提交 api-c `SecurityConfig` 改动并对齐管理端图片白名单 | 未提交 + 跨端一致性要求 | 两端白名单逐条 diff 一致 |
+| 3 | ~~提交管理端 42 项改动（**优先 `scripts/verify-tag-color.mjs`**）~~ ✅ **已完成 `d33f935`** | `package.json:19` 已引用该脚本 | 干净工作区 + CI 全绿 |
+| 4 | ~~提交 api-c `SecurityConfig` 改动并对齐管理端图片白名单~~ ✅ **已完成 `60b3b4f`**（2026-10-12 复核：两端 `DEMO_IMAGE_WHITELIST` 5 条 + `PUBLIC_FILE_WHITELIST` 逐条一致） | 未提交 + 跨端一致性要求 | 两端白名单逐条 diff 一致 |
 
 ### P1｜让状态机活起来（定时任务）
 
-优先落地 **4 个资金/库存高危**任务，其余 10 个次批：
+> ✅ **2026-10-12 后续更新（`e4210f5`）**：4 个高危任务**已全部落地并真机验证**（refund-retry 为调度壳，
+> 业务体待支付接入）。剩余 10 个：api-c 5（order-pay-query / event-finish / signup-notify /
+> transfer-expire / order-completed-batch）+ admin 5（refund-query / pay-reconcile /
+> report-precompute / admin-log-archive / signup-item-close，其中 3 个非支付任务可立即排期）。
 
-| 任务 | 归属 | 为什么最急 |
-|---|---|---|
-| `order-timeout-close` | api-c | 超时订单不关 → 库存被占死 |
-| `ticket-expire` | api-c | 过期票可核销 = **直接资损** |
-| `refund-retry` | admin | 退款卡死，用户投诉 |
-| `stock-reconcile` | api-c | **方法体已存在**，只需加 `@Scheduled` + 锁，性价比最高 |
+| 任务 | 归属 | 为什么最急 | 状态 |
+|---|---|---|---|
+| `order-timeout-close` | api-c | 超时订单不关 → 库存被占死 | ✅ `e4210f5` |
+| `ticket-expire` | api-c | 过期票可核销 = **直接资损** | ✅ `e4210f5` |
+| `refund-retry` | admin | 退款卡死，用户投诉 | 🟡 调度壳（业务体待支付） |
+| `stock-reconcile` | api-c | **方法体已存在**，只需加 `@Scheduled` + 锁，性价比最高 | ✅ `e4210f5` |
 
 落地时一并解决：`manzhan.job.enabled` 默认值、所有任务加 `biz:lock:job:{任务名}` 分布式锁、补执行日志与失败告警。
+（✅ 已一并解决：`JobLockGuard` / `JobStats` 已落地，锁 key 统一 `biz:lock:job:{任务名}`。）
 
 ### P2｜回归债清零（把 62% 推到 90%）
 
 小程序**真实可用完成度**卡在 62%，唯一原因是"从没验过"。顺序不能反：
 
 1. **跑完 §8.3 四轮逐域真实后端回归**，留存证据（截图/日志/用例结果）
-2. **票券详情接入二维码图形渲染**（当前只有可复制字符串，PRD §7 明确要求该页关键元素是"二维码"；核销场景出示字符不成立）
+2. ~~**票券详情接入二维码图形渲染**~~ ✅ **已完成（`3edcda4`，自研零依赖 QR 生成器 + canvas 2d）**
 3. **回归通过后回收 79 处 mock 分支 + 1493 行 fixtures**
 4. 顺带补 `behaviors/need-login.js:12` 的过期注释（写"T06 落地后接通回跳重放"，但 T06 已落地仍未接通）
 
@@ -250,8 +268,8 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 |---|---|
 | 拆分两套完成度口径 | 「代码完成度」与「可用完成度」分开报，禁止用前者冒充后者 |
 | **建立"验过才算完成"的门禁** | 任务勾选前必须附真实环境验证证据，否则只能标 🟡部分 |
-| 回填小程序看板至 `7f6a31a` | 补 19 页 / 9 提交 / 170 文件 / 24923 行 / 二维码缺口 |
-| **订正文档路径为 `D:/Project/ticket`** | 全文替换 `D:/Project/ticket`，并删掉那段错误的"订正论证" |
+| 回填小程序看板至 `7f6a31a` | 🟡 **部分完成**：`a3eeb18` 已同步 C4 二维码与 C1 接口，但 HEAD 已到 `3edcda4`（11 提交），看板 §3 三仓表仍锚旧值——D0 批次修订中 |
+| **订正文档路径为 `D:/Project/ticket`** | ✅ **已完成**：看板 §3 三仓表现为正确路径 |
 | 补登 5 条未登记 admin 接口 | `PUT /auth/profile`、`GET /common/download/...`、`GET /common/file/{*objectKey}`、`POST /pass/scan`（**整组缺失**）、`GET /system/admins/{id}` |
 | 订正 `API-SYS-22` 路径形状 | 统一为 `/dicts/items/{id}` |
 | 决策 `POST /user/menu` | 后端实现 or 契约补登记 |

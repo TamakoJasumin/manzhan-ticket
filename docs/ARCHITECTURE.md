@@ -7,7 +7,7 @@
 > **本文与现状的已知差异（2026-10-12 实测）**：
 > | 项 | 本文设计 | 实测现状 |
 > |---|---|---|
-> | §8 定时任务 | api-c 8 个 + admin 6 个 = 14 | 🔴 **0/14 实现**，`@Scheduled` 3 处命中全在 Javadoc 注释里；两个 `SchedulingConfig` 为空类体；`manzhan.job.enabled` 默认 false → **9 条状态流转在生产永不触发** |
+> | §8 定时任务 | api-c 8 个 + admin 6 个 = 14 | 🟡 **4/14 已落地**（`e4210f5`：order-timeout-close / ticket-expire / stock-reconcile / refund-retry，已有真机日志；`manzhan.job.enabled` 仅 prod/remote 置 true，其余 10 个未实现） |
 > | 双应用隔离 | 双端口、双鉴权体系 | ✅ 成立（双密钥、主体表、过滤链均隔离） |
 > | 共享单库 | `manzhan_ticket` | ✅ 成立（40 表，`schema.sql` 与 `V1__baseline.sql` 完全一致） |
 > | 环境分档 | local/dev/demo/prod/remote | ✅ 成立且设计水准较高（`demo` 档有三重 profile 守门） |

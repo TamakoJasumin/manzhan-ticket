@@ -54,18 +54,19 @@
 
 ## 3. 三仓状态一览
 
-> 实测时点 **2026-10-12**。引用前请复测——本文数字已滞后过一次（v2.2 锚`5d5e552`，实际已到 `7f6a31a`）。
+> 实测时点 **2026-10-12 02:50 复测更新**。引用前请复测——本文数字已滞后过一次（v2.2 锚`5d5e552`，实际已到 `7f6a31a`）。
 
 | 仓库 | 绝对路径 | HEAD | 工作区 | 提交数 | 跟踪文件 | 代码行数 |
 |---|---|---|---|---:|---:|---:|
-| 小程序 `manzhan-miniapp` | `D:/Project/ticket/manzhan-miniapp` | **`7f6a31a`** | ✅ 干净 | **9** | **170** | **24923** |
-| 后端 `manzhan-ticket` | `D:/Project/ticket/manzhan-ticket` | **`ee186b5`** | ⚠️ 3 项未提交 | **25** | — | — |
-| 管理端 `manzhan-admin-web` | `D:/Project/ticket/manzhan-admin-web` | **`f796770`** | ⚠️ **42 项未提交** | **19** | **203** | **24562** |
+| 小程序 `manzhan-miniapp` | `D:/Project/ticket/manzhan-miniapp` | **`3edcda4`** | ✅ 干净 | **11** | **171** | **26156** |
+| 后端 `manzhan-ticket` | `D:/Project/ticket/manzhan-ticket` | **`a9cf5c0`** | ⚠️ 5 项未提交（3 改 + 2 未跟踪，均为文档收口在途） | **32** | — | — |
+| 管理端 `manzhan-admin-web` | `D:/Project/ticket/manzhan-admin-web` | **`d3053bb`** | ✅ 干净 | **22** | **203** | **24562** |
 
-**小程序 9 次提交**：`a6dad87`（T01~T03 建仓）→ `91d5937`（T04 登录+我的）→ `108b7ee`（活动详情+模拟支付）→ `5d5e552`（T05~T09 业务页面全量）→ `f3aea52`（演示闭环接真实后端）→ `f3b7cee`（登录门槛收敛+Banner 图）→ `8801d7f`（tabBar 图标）→ `e7e70e0`（品牌视觉）→ `7f6a31a`（实名提交页）。
+**小程序 11 次提交**：`a6dad87`（T01~T03 建仓）→ `91d5937`（T04 登录+我的）→ `108b7ee`（活动详情+模拟支付）→ `5d5e552`（T05~T09 业务页面全量）→ `f3aea52`（演示闭环接真实后端）→ `f3b7cee`（登录门槛收敛+Banner 图）→ `8801d7f`（tabBar 图标）→ `e7e70e0`（品牌视觉）→ `7f6a31a`（实名提交页）→ `2490220`（README 收口过期描述）→ `3edcda4`（票券详情出二维码）。
 
-> ⚠️ **管理端 42 项未提交是当前最紧急的工程风险**：`scripts/verify-tag-color.mjs` 已被 `package.json` 的
-> `check:tag-color` 引用，一次 `git checkout` 即让 CI 三道闸门全崩。详见完成度审计 §D4。
+> ✅ **管理端 42 项未提交风险已解除**：`d33f935` 全部入库（含 `scripts/verify-tag-color.mjs`），
+> `d3053bb` 回填 README 并记教训。另注：后端 `e4210f5` 落地 4 个定时任务、
+> `942bfe5` 补登记 5 条管理端契约（144 → 149）、`63d48f8` 补 16 条 C 端接口——看板其余章节数字以下次同步批更新。
 
 ---
 

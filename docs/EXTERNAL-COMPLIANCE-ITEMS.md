@@ -117,9 +117,9 @@
   - **报名审核结果**（SIG-003 / SIG-007，业务规则 BR-SIG）← 最需要
   - **支付成功**（可配置）
   - **退款 / 超时关单进度**（可配置）
-- ⚠️ **推送实现依赖定时任务 `signup-notify`**（每 5 分钟，`biz:lock:job:signup-notify`），
-  而**全项目 `@Scheduled` 有效方法数 = 0**（3 处命中**全在 Javadoc 注释里**，
-  非真实定时任务）。
+- ⚠️ **推送实现依赖定时任务 `signup-notify`**（每 5 分钟，`biz:lock:job:signup-notify`）。
+  项目 `@Scheduled` 有效方法数已从 0 → **4**（`e4210f5`：order-timeout-close / ticket-expire /
+  stock-reconcile / refund-retry），但 **`signup-notify` 本身仍未实现**（BUSINESS-RULES §9 剩余 10 个之一）。
 - ⚠️ 小程序端必须调 `wx.requestSubscribeMessage`，**实测全仓该 API 0 命中**（页面未实现）。
 
 **你要做什么**
