@@ -15,6 +15,7 @@ import com.manzhan.domain.user.service.UserAccountService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -112,5 +113,24 @@ public class TransferController {
                 view.newTicketId(), view.newTicketNo(), view.ticketTypeName(),
                 view.sessionName(), view.entryLimit(), view.usedCount(),
                 view.claimTime(), view.validUntil()));
+    }
+
+    /**
+     * API-C-111：取消转让（发起人主动取消，原票券回 {@code UNUSED}）。
+     *
+     * <p>与「超时失效」的区别：超时失效由定时任务 {@code transfer-expire} 触发，
+     * 本接口是发起人<b>主动</b>取消。两者的业务后果一致（原票回 UNUSED、二维码解冻），
+     * 故复用同一个领域方法 {@link TransferService#cancel}，不另写一套取消逻辑。
+     *
+     * <p><b>不要求实名</b>：取消是「收回自己发起的转让」，不涉及新的身份归属变更，
+     * 强制实名会让「已实名发起、后来实名过期」的用户卡住无法撤回。
+     */
+    @DeleteMapping("/{id}")
+    @Operation(summary = "取消转让",
+            description = "仅发起人可取消；PENDING 状态才可取消（已领取/已取消/已过期返回失败）；"
+                    + "取消后原票券回 UNUSED、二维码解冻")
+    public R<Boolean> cancel(@PathVariable String id) {
+        Long userId = CSecurityUtils.currentUserId();
+        return R.ok(transferService.cancel(userId, id));
     }
 }

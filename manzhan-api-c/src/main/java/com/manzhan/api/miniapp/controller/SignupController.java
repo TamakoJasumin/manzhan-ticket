@@ -2,8 +2,10 @@ package com.manzhan.api.miniapp.controller;
 
 import com.manzhan.api.miniapp.dto.PageVo;
 import com.manzhan.api.miniapp.dto.signup.MaterialDto;
+import com.manzhan.api.miniapp.dto.signup.SignupCheckinVo;
 import com.manzhan.api.miniapp.dto.signup.SignupItemVo;
 import com.manzhan.api.miniapp.dto.signup.SignupRecordVo;
+import com.manzhan.api.miniapp.dto.signup.SignupResubmitRequest;
 import com.manzhan.api.miniapp.dto.signup.SignupSubmitRequest;
 import com.manzhan.api.miniapp.dto.signup.SignupSummaryVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
@@ -20,6 +22,7 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -98,6 +101,37 @@ public class SignupController {
     public R<SignupRecordVo> detail(@PathVariable Long id) {
         return R.ok(toRecordVo(
                 signupSubmitService.detail(CSecurityUtils.currentUserId(), id)));
+    }
+
+    /**
+     * API-C-103：退回后重新提交（契约 §6）。
+     *
+     * <p>只有 {@code RETURNED} 能重提，且受 {@code signup.max_resubmit} 次数限制，
+     * 判定全在领域层（见 {@link SignupSubmitService#resubmit}），本类不做前置校验。
+     */
+    @PutMapping("/signup-records/{id}")
+    @Operation(summary = "重新提交报名",
+            description = "仅 RETURNED 可重提；超出次数上限返回 40703；非 RETURNED 返回 40702")
+    public R<SignupRecordVo> resubmit(@PathVariable Long id,
+                                      @Valid @RequestBody SignupResubmitRequest request) {
+        Long userId = CSecurityUtils.currentUserId();
+        return R.ok(toRecordVo(signupSubmitService.resubmit(userId, id, request.formData())));
+    }
+
+    /**
+     * API-C-104：现场自助签到（契约 §6）。
+     *
+     * <p>前置：{@code checked_in = 0} 且 {@code APPROVED}；重复签到返回 40701。
+     */
+    @PostMapping("/signup-records/{id}/checkin")
+    @Operation(summary = "自助签到",
+            description = "需登录；仅 APPROVED 可签到；重复签到返回 40701")
+    public R<SignupCheckinVo> checkin(@PathVariable Long id) {
+        Long userId = CSecurityUtils.currentUserId();
+        com.manzhan.domain.signup.model.SignupCheckinView v =
+                signupSubmitService.checkin(userId, id);
+        return R.ok(new SignupCheckinVo(v.signupRecordId(), v.checkedIn(),
+                v.checkinTime(), v.checkinType()));
     }
 
     // ==================== 转换 ====================

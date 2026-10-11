@@ -5,15 +5,19 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.common.core.PageQuery;
+import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.crypto.SensitiveCrypto;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.event.entity.Event;
 import com.manzhan.domain.event.mapper.EventMapper;
 import com.manzhan.domain.message.entity.Message;
+import com.manzhan.domain.message.entity.MessageReport;
 import com.manzhan.domain.message.entity.SensitiveWord;
 import com.manzhan.domain.message.error.CMessageErrorCode;
 import com.manzhan.domain.message.mapper.MessageMapper;
+import com.manzhan.domain.message.mapper.MessageReportMapper;
 import com.manzhan.domain.message.model.MessageListItem;
+import com.manzhan.domain.message.model.MessageReportView;
 import com.manzhan.domain.message.model.MessagePublishCommand;
 import com.manzhan.domain.message.model.MessagePublishView;
 import com.manzhan.domain.user.entity.User;
@@ -68,6 +72,7 @@ public class MessagePublishService {
     private static final long DUPLICATE_WINDOW_SECONDS = 3600L;
 
     private final MessageMapper messageMapper;
+    private final MessageReportMapper messageReportMapper;
     private final UserMapper userMapper;
     private final EventMapper eventMapper;
     private final SensitiveWordService sensitiveWordService;
@@ -76,6 +81,7 @@ public class MessagePublishService {
     private final StringRedisTemplate redisTemplate;
 
     public MessagePublishService(MessageMapper messageMapper,
+                                  MessageReportMapper messageReportMapper,
                                  UserMapper userMapper,
                                  EventMapper eventMapper,
                                  SensitiveWordService sensitiveWordService,
@@ -83,6 +89,7 @@ public class MessagePublishService {
                                  CommonProperties properties,
                                  StringRedisTemplate redisTemplate) {
         this.messageMapper = messageMapper;
+        this.messageReportMapper = messageReportMapper;
         this.userMapper = userMapper;
         this.eventMapper = eventMapper;
         this.sensitiveWordService = sensitiveWordService;
@@ -114,6 +121,65 @@ public class MessagePublishService {
                 page.getTotal());
         result.setRecords(toListItems(page.getRecords()));
         return result;
+    }
+
+    /**
+     * API-C-109：我的留言列表。
+     *
+     * <p><b>★ 与 {@link #pageMessages} 唯一的关键差异：不过滤 {@code status}</b>。
+     * 「我的留言」是给发布者自己看的，被隐藏（{@code HIDDEN}）或待审（{@code PENDING}）
+     * 的留言也必须能看到 —— 否则用户发完留言刷新页面发现「我发的呢？」，
+     * 只能猜测是被吞了还是没发成功，反过来会重复提交。
+     */
+    public Page<MessageListItem> pageMyMessages(Long userId, PageQuery query) {
+        Page<Message> page = messageMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()),
+                new LambdaQueryWrapper<Message>()
+                        .eq(Message::getUserId, userId)
+                        .ne(Message::getStatus, Message.STATUS_DELETED)
+                        .orderByDesc(Message::getCreatedAt)
+                        .orderByDesc(Message::getId));
+        Page<MessageListItem> result = new Page<>(page.getCurrent(), page.getSize(),
+                page.getTotal());
+        result.setRecords(toListItems(page.getRecords()));
+        return result;
+    }
+
+    /**
+     * API-C-108：举报留言（同一用户对同一留言仅一次）。
+     *
+     * <p><b>只登记、不自动处置</b>：举报写 {@code message_report} 待人工审核
+     * （管理端 MSG-07/08），同时给 {@code message.report_count} 累加供排序参考。
+     * 不做「举报数达 N 自动隐藏」—— 那会被恶意用户利用：批量小号举报即可
+     * 让正常留言消失，且被利用者无从申诉。
+     *
+     * @throws BizException 留言不存在时抛 41005
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public MessageReportView report(Long userId, Long messageId, String reason) {
+        Message message = messageMapper.selectById(messageId);
+        if (message == null) {
+            throw new BizException(CommonErrorCode.NOT_FOUND);
+        }
+        Long existed = messageReportMapper.selectCount(new LambdaQueryWrapper<MessageReport>()
+                .eq(MessageReport::getMessageId, messageId)
+                .eq(MessageReport::getReporterUserId, userId));
+        if (existed != null && existed > 0) {
+            // 幂等：重复举报不报错也不重复登记，避免刷举报数
+            return new MessageReportView(messageId, true);
+        }
+
+        MessageReport report = new MessageReport();
+        report.setMessageId(messageId);
+        report.setEventId(message.getEventId());
+        report.setReporterUserId(userId);
+        report.setReason(reason);
+        report.setStatus(MessageReport.STATUS_PENDING);
+        messageReportMapper.insert(report);
+
+        message.setReportCount((message.getReportCount() == null ? 0 : message.getReportCount()) + 1);
+        messageMapper.updateById(message);
+        return new MessageReportView(messageId, true);
     }
 
     // ==================== API-C-032 发布留言 ====================

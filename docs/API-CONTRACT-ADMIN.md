@@ -13,23 +13,37 @@
 > | `API-REF-05` | POST | `/refund/{id}/retry` | 🔴 **P0** | `RefundController` 仅 5 个映射（list/detail/first-review/final-review/fail-terminate）。`:31` 注释自认「REF-05 retry 待 wxpay 集成」 |
 > | `API-RPT-03` | GET | `/report/reconcile` | 🔴 **P0** | `ReportController` 仅 6 个映射，确无。⚠️ **不可与 `/order/reconcile`（`API-ORD-05`）混为一谈** |
 > | `API-RPT-04` | POST | `/report/reconcile/trigger` | 🔴 **P0** | 同上，确无（管理端亦无对应 UI） |
-> | `API-SYS-22` | DELETE | `/system/dicts/{id}/items` | 🟡 P1 | 代码实为 `DELETE /dicts/items/{id}` → **路径形状不一致**（功能已实现，非缺失） |
+> | `API-SYS-22` | DELETE | `/system/dicts/items/{id}` | ✅ **2026-10-12 已订正** | 原写 `/{id}/items`，代码实为 `/items/{id}`（`SystemDictController:129`）；§4 与 §5 均已按代码统一，功能本就正常 |
 >
 > 📌 **3 条 P0 缺口全部同源于微信支付未接入** —— 不是三个独立缺口，是一个根因的三个出口。
 >
-> **② 代码有、文档未登记（5 条真正未登记）**
-> | 方法 | 路径 | 说明 |
+> **② 代码有、文档未登记（5 条）—— ✅ 2026-10-12 全部补登记完成**
+> | 方法 | 路径 | 登记结果 |
 > |---|---|---|
-> | PUT | `/auth/profile` | §4.1 auth 组只登记到 password |
-> | GET | `/common/download/{month}/{name}` | §4.15 `/common/**` 未登记 |
-> | GET | `/common/file/{*objectKey}` | 本地存储签名 URL 消费端点，**完全未登记** |
-> | POST | `/pass/scan` | ⚠️ **§4 完全没有 `/pass/**` 分组** —— 整组缺失（`d896253` 新增） |
-> | GET | `/system/admins/{id}` | §4 只登记 list |
+> | PUT | `/auth/profile` | ✅ `API-AUTH-09`（§4.1） |
+> | GET | `/common/download/{month}/{name}` | ✅ `API-COM-04`（§4.15） |
+> | GET | `/common/file/{*objectKey}` | ✅ `API-COM-05`（§4.15） |
+> | POST | `/pass/scan` | ✅ `API-PASS-01`，并**新增 `/pass/**` 分组**（§4.16） |
+> | GET | `/system/admins/{id}` | ✅ `API-SYS-23`（§4.2） |
+>
+> 📌 本次**只改文档、未改代码** —— 这 5 条端点在源码里本就存在，属契约欠登记；
+> 若反过来「按契约补实现」会是重复开发。合计口径 144 → **149**，P1 51 → **56**。
 >
 > **③ 管理端前端未接入（19 条，扣除 5 条有合理替代 → 真实缺口 14 条）**
 > P0 级 2 条：`API-REF-05`（退款重试无入口）、`API-RPT-04`（手动对账无 UI）。
 > 注意：前端**零个 UI 壳子页面** —— 这些是**入口连 UI 都没有**，属需求未开工。
-> 另有 1 条前端已调但契约未登记：`POST /user/menu`（**待决策**：后端已实现？还是契约漏登记？）。
+>
+> **`POST /user/menu` 的判定（2026-10-12 实测结论）**：**后端未实现，且前端默认不会调用**
+> —— 故<b>不补契约、不删前端调用</b>，理由如下：
+> - 后端：`grep -rn "user/menu" manzhan-api-admin/src/main/java` **0 命中**，端点确实不存在；
+> - 前端：`manzhan-admin-web/src/api/user.ts:33` 的 `getMenuList()` 只被
+>   `store/modules/app/index.ts#fetchServerMenuConfig` 使用，而该函数仅在 Arco Design Pro
+>   自带的「**服务端菜单模式**」开关 `menuFromServer = true` 时才触发；本项目默认 `false`，
+>   菜单走本地路由（`menuFromServer=false`），因此运行时不会真的发这个请求；
+> - 处置：保留前端代码（它是模板的完整功能分支，删掉会破坏开关语义），
+>   在此登记为「**前端预留、后端未实现**」，避免后来者误以为可用。
+>   若将来要启用服务端菜单，需后端新增 `POST /api/admin/user/menu` 返回
+>   `RouteRecordNormalized[]`，属独立需求，不在本轮范围。
 >
 > **④ 统计口径**：`@PatchMapping` 全项目 **0 命中** —— 确认是否真不需要部分更新语义。
 >
@@ -464,6 +478,11 @@
 | API-AUTH-05 | PUT | `/auth/password` | 修改本人密码（强制改密场景） | ADM-A02 | — | P0 |
 | API-AUTH-06 | GET | `/auth/login-logs` | 本人登录记录（可选） | ADM-A06 | — | P1 |
 | API-AUTH-08 | POST | `/auth/refresh` | 刷新令牌（refreshToken 轮换换发新 access + refresh；放行白名单） | ADM-A01 | 放行 | P0 |
+| API-AUTH-09 | PUT | `/auth/profile` | 修改本人资料（昵称 / 头像）；至少传一个字段 | ADM-A02 | — | P1 |
+
+> **2026-10-12 补登记**：`API-AUTH-09`（`PUT /auth/profile`）此前**第 4 章与第 5 章均未登记**，
+> 但源码 `AuthController.java` 的 `@PutMapping("/profile")` **已实现**（个人中心改造时新增）。
+> 编号 07 空号沿用既有约定不复用，从 08 之后顺延。依据：`P0-P2-EXECUTION-INSTRUCTIONS.md` §3 C2。
 
 > **2026-10-01 补登记**：`API-AUTH-08` 此前仅在第 5 章（`:796`）有完整契约、第 4 章清单漏登记，导致沿用已久的「143」口径实际应为 **144**。源码 `AuthController.java:92` `@PostMapping("/refresh")` **已实现**。编号沿用第 5 章既有编号（`API-AUTH-07` 空号不复用），与 `API-AUTH-02` 响应字段说明（`:736`「用于静默续期，见 API-AUTH-08」）互相引用。依据：`IMPLEMENTATION-GAP-AUDIT.md` §5.2 / §3.3。
 
@@ -492,7 +511,15 @@
 | API-SYS-19 | GET | `/system/login-logs` | 登录日志列表 | ADM-A06 | `adm:system:log:view` | P1 |
 | API-SYS-20 | GET | `/system/dicts` | 字典类型列表 | ADM-A07 | `adm:system:dict:view` | P1 |
 | API-SYS-21 | GET | `/system/dicts/{dictCode}/items` | 字典项列表 | ADM-A07 | `adm:system:dict:view` | P1 |
-| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/{id}/items`… | 字典维护（类型/项 CRUD） | ADM-A07 | `adm:system:dict:edit` | P1 |
+| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/items/{id}`… | 字典维护（类型/项 CRUD；**字典项删除走 `/system/dicts/items/{id}`，非 `/{id}/items`**） | ADM-A07 | `adm:system:dict:edit` | P1 |
+| API-SYS-23 | GET | `/system/admins/{id}` | 管理员详情（编辑弹窗回显用；此前只有列表无详情） | ADM-A02 | `adm:system:admin:list` | P1 |
+
+> **2026-10-12 订正**：`API-SYS-22` 原写 `/system/dicts/{id}/items`，
+> 而代码实为 `@DeleteMapping("/items/{id}")`（`SystemDictController:129`），
+> 即**字典项删除是 `/system/dicts/items/{id}`**（把 id 放在末段而非中段）。
+> 功能一直正常，**仅路径写法不一致**；此处按**代码的真实形状**订正，
+> 避免前端照文档拼出 `/dicts/{id}/items` 得到 404。
+> 同批补登记 `API-SYS-23`（源码 `SystemAdminController` 的 `GET /{id}` 已实现，此前漏登记）。
 
 ### 4.3 `/event/**` 活动管理（ADM-C01 ~ C05）
 
@@ -671,13 +698,39 @@
 | API-COM-01 | POST | `/common/upload` | 通用文件上传（走 OSS，返回 URL） | ADM-C03/L01/H04 | — | P0 |
 | API-COM-02 | GET | `/common/messages` | 站内消息/待办角标 | ADM 顶部栏 | — | P1 |
 | API-COM-03 | GET | `/common/export-tasks` | 导出任务中心列表 | ADM-M06 | — | P1 |
+| API-COM-04 | GET | `/common/download/{month}/{name}` | 本地上传文件的匿名下载（**免鉴权**：`<img src>` 不携带 Authorization 头） | ADM-C03 | 放行 | P1 |
+| API-COM-05 | GET | `/common/file/{*objectKey}` | 签名 URL 下载（**免鉴权**：凭证即 URL 本身，HMAC-SHA256 签名 + ≤30 分钟 TTL） | ADM-C03/L01 | 放行 | P1 |
 
-### 4.16 分组接口数汇总
+> **2026-10-12 补登记**：`API-COM-04` / `API-COM-05` 代码**早已实现**
+> （`CommonController` 的 `@GetMapping("/download/{month}/{name}")` 与
+> `@GetMapping("/file/{*objectKey}")`，且两条都已进
+> `SecurityConfig#PUBLIC_IMAGE_WHITELIST` / `SIGNED_FILE_WHITELIST` 白名单），
+> 但第 4 章**漏登记** —— 契约里查不到，管理端却在用，属契约缺项而非代码缺失。
+> 两条都是**刻意免鉴权**的，理由分别见 `SecurityConfig` 中对应白名单的注释：
+> 一条靠「文件名由服务端生成的 uuid 构成、不可枚举、且不含 html/svg」，
+> 一条靠「必须持有服务端 HMAC 签名且 TTL ≤ 30 分钟」。
+
+### 4.16 `/pass/**` 通行证管理（ADM-N，**2026-10-12 补登记**）
+
+| 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
+|---|---|---|---|---|---|---|
+| API-PASS-01 | POST | `/pass/scan` | 通行证扫码核验（只认身份，**不改 status**，BR-PASS-008） | ADM-N | `adm:pass:scan` | P1 |
+
+> **2026-10-12 补登记**：`/pass/**` 分组此前在契约里**整组不存在**（§4 十三个业务分组 + 三个补充分组里都没有它），
+> 但源码 `PassAdminController` 的 `POST /scan` **已实现并被管理端核销页调用**。
+> 依据：`P0-P2-EXECUTION-INSTRUCTIONS.md` §3 C2。
+>
+> ⚠️ **别把 `/pass/scan` 与 `/verify/scan` 混为一条**：两者扫码对象不同 ——
+> `/verify/scan` 扫**票券**、会推进票券状态（USED）；`/pass/scan` 扫**通行证**、
+> **只返回身份不改状态**（BR-PASS-008 明确：通行证核验是「只认身份不改状态」，
+> `pass.status` 因此只有 `UNUSED` / `EXPIRED` / `VOIDED` **三值**，无 `USED`）。
+
+### 4.17 分组接口数汇总
 
 | 分组 | 接口总数 | 其中 P0（第 5 章展开） | P1 | P2 |
 |---|---:|---:|---:|---:|
-| `/auth/**` | 7 | 6 | 1 | 0 |
-| `/system/**` | 22 | 18 | 4 | 0 |
+| `/auth/**` | 8 | 6 | 2 | 0 |
+| `/system/**` | 23 | 18 | 5 | 0 |
 | `/event/**` | 14 | 11 | 2 | 1 |
 | `/ticket-type/**` | 11 | 8 | 2 | 1 |
 | `/order/**` | 6 | 3 | 2 | 1 |
@@ -690,9 +743,20 @@
 | `/report/**` | 8 | 6 | 2 | 0 |
 | `/cms/**` | 12 | 2 | 9 | 1 |
 | `/dashboard/**`（补充） | 6 | 2 | 4 | 0 |
-| `/common/**`（补充） | 3 | 1 | 2 | 0 |
+| `/common/**`（补充） | 5 | 1 | 4 | 0 |
 | `/ticket/**`（补充，见 §9.1） | 5 | 4 | 1 | 0 |
-| **合计** | **144** | **86** | **51** | **7** |
+| `/pass/**`（补充，见 §4.16） | 1 | 0 | 1 | 0 |
+| **合计** | **149** | **86** | **56** | **7** |
+
+> **2026-10-12 口径修订（本轮）**：补登记 5 条**代码已实现**但契约漏登记的接口 ——
+> `API-AUTH-09`（`PUT /auth/profile`）、`API-SYS-23`（`GET /system/admins/{id}`）、
+> `API-COM-04` / `API-COM-05`（匿名下载与签名 URL）、`API-PASS-01`（`POST /pass/scan`，**新增分组**）。
+> 故 `/auth/**` 7 → 8、`/system/**` 22 → 23、`/common/**` 3 → 5、新增 `/pass/**` = 1，
+> **合计 144 → 149**，其中 **P1 51 → 56**（5 条全是 P1，P0 / P2 不变）。
+> 自洽校验：86 + 56 + 7 = 149 ✅。依据：`P0-P2-EXECUTION-INSTRUCTIONS.md` §3 C2。
+>
+> ⚠️ **本轮只补文档、不改代码** —— 这 5 条端点在源码里本来就存在，属契约欠登记；
+> 若反过来「按契约补实现」会是重复开发。
 
 > 说明：第 5 章按「**P0 逐个展开**」共展开 **82 个接口**（含 `/auth/password` 与 `/user/{id}/realnames` 两个 P0 支撑接口、`/auth/refresh`（`API-AUTH-08`，2026-10-01 补登记入清单），以及 `/common/upload`）；`/ticket/**` 的 **4 个 P0 接口**因原始分组未含该模块，在 **§9.1 以表格形式补充**（未并入第 5 章主体），P0 接口**合计覆盖 86 个**。PRD-admin 的 **43 条 P0 需求全部被覆盖**（覆盖清单见第 9 章）。
 >
@@ -3825,7 +3889,7 @@
 | API-SYS-19 | GET | `/system/login-logs` | 登录日志列表（成功/失败、IP、UA、失败原因、异常标记） | ADM-A06 | P1 | 40021 |
 | API-SYS-20 | GET | `/system/dicts` | 字典类型列表 | ADM-A07 | P1 | 40021 |
 | API-SYS-21 | GET | `/system/dicts/{dictCode}/items` | 字典项列表 | ADM-A07 | P1 | 40021 |
-| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/{id}/items` | 字典类型/项 CRUD（内置不可删） | ADM-A07 | P1 | 40068、40069 |
+| API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/items/{id}` | 字典类型/项 CRUD（内置不可删；**字典项删除为 `/system/dicts/items/{id}`**，2026-10-12 按代码订正） | ADM-A07 | P1 | 40068、40069 |
 | API-EVT-12 | POST | `/event/{id}/submit-review` | 提交活动内部审核 | ADM-C07 | P1 | 41024、41011 |
 | API-EVT-13 | POST | `/event/{id}/review` | 活动审核（通过→上架 / 驳回→草稿） | ADM-C07 | P1 | 41025、41020 |
 | API-TT-09 | PUT | `/ticket-type/{id}/sort` | 票种排序调整 | ADM-D06 | P1 | 40050 |

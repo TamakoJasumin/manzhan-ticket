@@ -311,6 +311,43 @@ public class PassService {
         return pass;
     }
 
+    /**
+     * API-C-110：通行证申请退回后重新提交（{@code RETURNED → PENDING}）。
+     *
+     * <p>与报名重提（API-C-103）同一套约束：只有 {@code RETURNED} 能重提、
+     * 受 {@code pass.max_resubmit} 次数限制。区别在于状态码字段是
+     * {@code audit_status} 而非 {@code status}（通行证申请用审核状态语义）。
+     *
+     * <p>重提后<b>清空上一次的审核结论</b>，避免前端同时展示
+     * 「已退回：作品不清晰」与「审核中」两种互相矛盾的状态。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public PassApplyListItem resubmit(Long userId, Long applyId, String formData) {
+        PassApply apply = passApplyMapper.selectById(applyId);
+        if (apply == null || !userId.equals(apply.getUserId())) {
+            throw new BizException(CTicketErrorCode.PASS_NOT_FOUND);
+        }
+        if (!PassApply.AUDIT_RETURNED.equals(apply.getAuditStatus())) {
+            throw new BizException(CTicketErrorCode.PASS_RESUBMIT_NOT_ALLOWED);
+        }
+        int max = maxResubmit();
+        int used = apply.getReturnCount() == null ? 0 : apply.getReturnCount();
+        if (used >= max) {
+            throw new BizException(CTicketErrorCode.PASS_RESUBMIT_LIMIT_EXCEEDED, max);
+        }
+        if (formData == null || formData.isBlank()) {
+            throw new BizException(CTicketErrorCode.PASS_COSER_MATERIAL_MISSING);
+        }
+
+        apply.setFormData(formData);
+        apply.setAuditStatus(PassApply.AUDIT_PENDING);
+        apply.setReturnCount(used + 1);
+        apply.setAuditOpinion(null);
+        apply.setAuditTime(null);
+        passApplyMapper.updateById(apply);
+        return toApplyListItem(apply);
+    }
+
     private PassListItem toListItem(Pass pass) {
         Event event = eventMapper.selectById(pass.getEventId());
         // qrAvailable：有效期内 + UNUSED。EXPIRED（有效期自然届满）与 VOIDED（被吊销）

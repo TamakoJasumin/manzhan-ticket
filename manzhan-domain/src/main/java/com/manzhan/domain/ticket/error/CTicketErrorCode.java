@@ -81,7 +81,20 @@ public enum CTicketErrorCode implements ErrorCode {
     PASS_STATUS_VOIDED(40910, "该通行证已作废，请联系主办方"),
 
     /** 通行证不在有效期内（{@code valid_start} / {@code valid_end} 之外） */
-    PASS_VALIDITY_OUT_OF_RANGE(40911, "该通行证不在有效期内");
+    PASS_VALIDITY_OUT_OF_RANGE(40911, "该通行证不在有效期内"),
+
+    // ==================== 通行证申请重新提交（API-C-110）====================
+
+    /**
+     * 申请未处于「退回」状态（API-C-110 仅 {@code RETURNED} 可重提）。
+     *
+     * <p>与报名共用同一条语义：{@code REJECTED} 是「本次申请被否决」，
+     * 允许重提等于让被拒的人无限次刷申请，审核队列会被同一批人占满。
+     */
+    PASS_RESUBMIT_NOT_ALLOWED(40912, "该申请未处于退回状态，无法重新提交"),
+
+    /** 重提次数已达 {@code pass.max_resubmit} 上限。 */
+    PASS_RESUBMIT_LIMIT_EXCEEDED(40913, "已超过重新提交次数上限（{0} 次），请联系主办方");
 
     private final int code;
     private final String message;

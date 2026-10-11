@@ -348,6 +348,31 @@ manzhan-domain/src/main/java/.../domain/
 
 **强制要求**：所有定时任务方法必须带分布式锁（`@SchedulerLock` 或 Redisson `tryLock`），锁 key 用 `biz:lock:job:{任务名}`。同时提供配置开关 `manzhan.job.enabled`，便于本地调试时按需关闭。
 
+> ### 现状速查 —— 定时任务落地情况（2026-10-12 实测）
+>
+> 权威的任务清单是 `BUSINESS-RULES.md §9`（**14 项**，本表上方只列了其中 6 项）。
+> 下列数字来自**真机启动后的日志**，不是代码存在性统计。
+>
+> | 项 | 实测值 |
+> |---|---:|
+> | §9 定义任务总数 | **14** |
+> | 已可被调度触发 | **4 / 14** |
+> | 其中业务体完整 | **3**（`order-timeout-close`、`ticket-expire`、`stock-reconcile`） |
+> | 🟡 仅调度壳（不执行实际动作） | **1**（`refund-retry` —— 只扫描并分类计数，不调退款、不置 `FAILED`，因微信支付未接入） |
+> | 未落地 | **10**（`order-pay-query`、`event-finish`、`signup-notify`、`transfer-expire`、`refund-query`、`pay-reconcile`、`report-precompute`、`admin-log-archive`、`signup-item-close`、`order-completed-batch`） |
+> | 锁实现 | `com.manzhan.common.redis.JobLockGuard`：Redisson `tryLock(waitTime=0, lease)`，key = `biz:lock:job:{任务名}`，`finally` 仅释放自己持有的锁 |
+> | 开关 | `manzhan.job.enabled`：`application-shared.yml` 默认 `false`；**仅在 `prod` / `remote` 分档置 `true`**（分档配置，非改默认值） |
+>
+> **验证证据**（本机 MariaDB 11.8 + Redis 5.0.14，`SERVER_PORT=8080` 手工启动）：
+> ```
+> 01:33:50 定时任务完成：job=order-timeout-close, 处理=3, 失败=0, 耗时=567ms   ← 真实关掉 3 个超时订单
+> 01:33:51 定时任务完成：job=stock-reconcile,     处理=10, 失败=0, 耗时=61ms
+> 01:35:20 定时任务完成：job=ticket-expire,       处理=1, 失败=0, 耗时=25ms    ← 真实置过期 1 张票
+> 01:40:15 refund-retry 扫描：可重试 1 条、重试已耗尽 0 条（支付未接入，不执行）
+> 01:38:09 定时任务跳过本轮：未获取到锁 —— job=order-timeout-close          ← 人为占锁后生效
+> 关闭开关启动 80s：定时任务日志命中 0 条                                    ← 默认关闭有效
+> ```
+
 ---
 
 ## 9. 环境与配置

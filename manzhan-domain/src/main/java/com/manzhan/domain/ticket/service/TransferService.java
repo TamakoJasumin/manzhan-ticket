@@ -1,6 +1,7 @@
 package com.manzhan.domain.ticket.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.domain.crypto.SensitiveCrypto;
@@ -15,7 +16,9 @@ import com.manzhan.domain.ticket.error.CTicketErrorCode;
 import com.manzhan.domain.ticket.mapper.TicketMapper;
 import com.manzhan.domain.ticket.mapper.TransferRecordMapper;
 import com.manzhan.domain.ticket.model.TransferClaimView;
+import com.manzhan.common.core.PageQuery;
 import com.manzhan.domain.ticket.model.TransferDetailView;
+import com.manzhan.domain.ticket.model.TransferListItem;
 import com.manzhan.domain.ticket.model.TransferView;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.entity.User;
@@ -342,6 +345,45 @@ public class TransferService {
             log.info("转让超时失效 {} 单", count);
         }
         return count;
+    }
+
+    /**
+     * API-C-112：我发起 / 我领取的转让记录列表。
+     *
+     * <p><b>为什么必须用 {@code OR} 而不是查两次再合并</b>：
+     * 一次 SQL 拿分页结果，数据库按 {@code initiate_time DESC} 排序后取第 N 页；
+     * 查两次再在 Java 里合并会打乱全局顺序、且无法正确分页
+     * （届时「第 2 页」可能是两次查询各自第 2 页的拼接，中间漏掉一整段）。
+     *
+     * <p>{@code direction} 标明这条记录相对当前用户是「发起」还是「领取」，
+     * 前端据此决定展示「取消」还是「去领取」按钮。
+     */
+    public Page<TransferListItem> myTransfers(Long userId, PageQuery query) {
+        Page<TransferRecord> page = transferRecordMapper.selectPage(
+                new Page<>(query.normalizedPageNum(), query.normalizedPageSize()),
+                new LambdaQueryWrapper<TransferRecord>()
+                        .and(w -> w.eq(TransferRecord::getFromUserId, userId)
+                                .or()
+                                .eq(TransferRecord::getToUserId, userId))
+                        .orderByDesc(TransferRecord::getInitiateTime));
+
+        Page<TransferListItem> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        result.setRecords(page.getRecords().stream()
+                .map(r -> new TransferListItem(
+                        r.getId(),
+                        r.getTransferNo(),
+                        r.getTicketId(),
+                        r.getTicketNo(),
+                        r.getEventId(),
+                        r.getStatus(),
+                        statusText(r.getStatus()),
+                        // 已领取时 toUserId 才有值；未领取的「我发起的」方向为发起
+                        userId.equals(r.getFromUserId()) ? "OUT" : "IN",
+                        r.getExpireTime(),
+                        r.getInitiateTime(),
+                        r.getClaimTime()))
+                .toList());
+        return result;
     }
 
     // ==================== 对外文案 ====================

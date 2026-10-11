@@ -3,6 +3,7 @@ package com.manzhan.api.miniapp.controller;
 import com.manzhan.api.miniapp.dto.PageVo;
 import com.manzhan.api.miniapp.dto.pass.PassApplyRequest;
 import com.manzhan.api.miniapp.dto.pass.PassApplyVo;
+import com.manzhan.api.miniapp.dto.pass.PassResubmitRequest;
 import com.manzhan.api.miniapp.dto.pass.PassDetailVo;
 import com.manzhan.api.miniapp.dto.pass.PassVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
@@ -131,6 +132,21 @@ public class PassController {
         return new PassVo(p.passId(), p.passNo(), p.passType(), p.passTypeName(),
                 p.eventId(), p.eventTitle(), p.eventCoverUrl(), p.orgName(), p.realnameMask(),
                 p.validStart(), p.validEnd(), p.status(), p.statusText(), p.actions());
+    }
+
+    /**
+     * API-C-110：通行证申请退回后重新提交（契约 §6）。
+     *
+     * <p>只有 {@code RETURNED} 能重提，且受 {@code pass.max_resubmit} 次数限制；
+     * 判定全在领域层 {@link PassService#resubmit}，本类不做前置校验。
+     */
+    @PostMapping("/pass-applies/{id}/resubmit")
+    @Operation(summary = "重新提交通行证申请",
+            description = "仅 RETURNED 可重提；超次数上限返回 40913；非 RETURNED 返回 40912")
+    public R<PassApplyVo> resubmit(@PathVariable Long id,
+                                   @Valid @RequestBody PassResubmitRequest request) {
+        Long userId = CSecurityUtils.currentUserId();
+        return R.ok(toApplyVo(passService.resubmit(userId, id, request.formData())));
     }
 
     private static PassApplyVo toApplyVo(PassApplyListItem a) {

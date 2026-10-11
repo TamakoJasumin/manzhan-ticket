@@ -118,6 +118,19 @@ public class WxProperties {
      */
     private String apiV3SerialNo;
 
+    /**
+     * 订阅消息模板 ID（场景 → 模板 ID），供 API-C-119 下发。
+     *
+     * <p><b>为什么是 Map 而不是逐个字段</b>：订阅消息模板由运营在微信后台申请，
+     * 每个场景一个模板 ID，且会随业务新增而增加。写成固定字段则每加一个场景都要改代码，
+     * 写成 Map 则只需在配置里加一行。
+     *
+     * <p><b>默认为空 Map 是刻意的</b>：模板 ID 还没申请下来时下发空列表，
+     * 前端自然不会去调 {@code wx.requestSubscribeMessage}，
+     * 比下发一个不存在的模板 ID（微信会直接报错）更诚实。
+     */
+    private java.util.Map<String, String> subscribeTemplates = new java.util.HashMap<>();
+
     // ==================== 档位常量 ====================
 
     /** 本地桩档位（缺省兜底，{@code matchIfMissing = true}） */
