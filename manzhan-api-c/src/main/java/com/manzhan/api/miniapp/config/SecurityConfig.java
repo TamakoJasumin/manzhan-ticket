@@ -123,6 +123,38 @@ public class SecurityConfig {
             "/api/pay/notify"
     };
 
+    /**
+     * 免登录白名单：<b>图片资源（与管理端同口径，2026-10-10 补齐 C 端）</b>。
+     *
+     * <p><b>为什么必须放行</b>：小程序 {@code <image src>} 发起的请求
+     * <b>不携带 Authorization 头</b>，一旦要求登录态必然 401 → 首页 / 详情页一片裂图。
+     * V16 迁移把图片列统一成了两类站内路径，两类的鉴权口径分述如下：
+     *
+     * <ul>
+     *   <li>{@code /demo/{family}/{key}.svg}（V14/V15 演示种子经服务端翻译的形态）：
+     *       物理文件在 {@code manzhan-common} 的 {@code static/demo/**}，两端同 jar
+     *       同路径都能出。<b>只放行图片扩展名、不整段放行 {@code /**}</b>：
+     *       {@code classpath:/static} 将来会放进 swagger 资源、模板、图标，
+     *       整段放行等于把「谁往 jar 里塞了什么」变成安全边界。</li>
+     *   <li>{@code /api/public/file/**}（管理端 / C 端上传的公开图，头像 / 封面 / banner）：
+     *       由 {@code com.manzhan.common.storage.PublicFileController} 提供，
+     *       <b>注册在两个应用里</b>。整段放行是安全的：bizType 白名单
+     *       （avatar/cover/banner）与扩展名白名单已在控制器内<b>方法级</b>判定并统一 404，
+     *       身份证件类（signup/pass_apply）根本不走这个入口。</li>
+     * </ul>
+     *
+     * <p>⚠️ 与管理端 {@code SecurityConfig#DEMO_IMAGE_WHITELIST + PUBLIC_FILE_WHITELIST}
+     * 必须<b>逐条保持一致</b>，否则又会出现「管理端有图、小程序裂图」这类跨端口偏差。
+     */
+    private static final String[] PUBLIC_IMAGE_PATHS = {
+            "/demo/*/*.svg",
+            "/demo/*/*.png",
+            "/demo/*/*.jpg",
+            "/demo/*/*.jpeg",
+            "/demo/*/*.webp",
+            "/api/public/file/**"
+    };
+
     /** 探活与接口文档（文档路径在 prod profile 下由配置关闭，此处放行不影响安全性） */
     private static final String[] INFRA_WHITELIST = {
             "/actuator/health",
@@ -159,6 +191,8 @@ public class SecurityConfig {
                         // ★ 免登录放行：必须带 HttpMethod，理由见 PUBLIC_GET_PATHS 注释
                         .requestMatchers(HttpMethod.GET, PUBLIC_GET_PATHS).permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_POST_PATHS).permitAll()
+                        // ★ 图片资源免登录（<image src> 不携带 JWT），理由见 PUBLIC_IMAGE_PATHS
+                        .requestMatchers(PUBLIC_IMAGE_PATHS).permitAll()
                         .requestMatchers(INFRA_WHITELIST).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling

@@ -75,17 +75,14 @@
 | 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（63 条：P0 43 + P1/P2 20；87 个错误码） |
 | 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（144 条：P0 85 + 其余；113 个错误码、87 个权限标识） |
 
-**现状快照 3 份**（✅ 唯一可汇报完成度的来源，引用前须核对快照日期）：
+**现状与待办 4 份**（✅ 唯一可汇报完成度的来源，引用前须核对快照日期）：
 
 | 文档 | 内容 |
 |---|---|
 | [`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) | 🆕 **三仓完成度实测审计**（最新、最权威） |
 | [`docs/MINIAPP-PROGRESS-STATUS.md`](docs/MINIAPP-PROGRESS-STATUS.md) | 小程序进度看板 v3.0（唯一活文档，每次提交必更） |
+| [`docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md`](docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md) | 微信支付方案与资质查证（**结论：必须接入普通支付**） |
 | [`docs/EXTERNAL-COMPLIANCE-ITEMS.md`](docs/EXTERNAL-COMPLIANCE-ITEMS.md) | 外部依赖与资质材料清单 |
-
-**专项**：[`docs/DEMO-LOOP-DESIGN.md`](docs/DEMO-LOOP-DESIGN.md)（演示闭环）、
-[`docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md`](docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md)（支付方案查证）、
-[`docs/ARCHITECTURE-C-EXPANSION.md`](docs/ARCHITECTURE-C-EXPANSION.md)（C 端增量架构设计；附 [类图](docs/class-diagram-c.mermaid) / [时序图](docs/sequence-diagram-c.mermaid)）。
 
 **历史归档**：[`docs/archive/`](docs/archive/) 10 份 —— 已被后续实测推翻的快照，**仅供追溯决策依据，不可作为现状引用**。
 
