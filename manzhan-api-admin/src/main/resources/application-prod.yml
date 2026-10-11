@@ -48,6 +48,12 @@ management:
       show-details: never
 
 manzhan:
+  job:
+    # 定时任务总开关：只在 prod / remote 打开，local / dev 沿用 shared 的 false。
+    # ★ 分档配置而非改默认值 —— 默认值 false 是有意的安全网（BUSINESS-RULES §9「任务开关」）。
+    # 管理端侧负责：refund-retry（本次只落调度壳）、pay-reconcile、report-precompute、
+    # admin-log-archive、signup-item-close（详见 docs/BUSINESS-RULES.md §9）。
+    enabled: true
   storage:
     type: local
     # ⚠️ 必须与 C 端注入**同一个** STORAGE_DIR（绝对路径）：两个应用各写各的时，

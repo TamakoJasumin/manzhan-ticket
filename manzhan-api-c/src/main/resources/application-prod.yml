@@ -54,6 +54,11 @@ management:
 # C 端 JWT：secret 由 application.yml 的 ${JWT_C_SECRET} 占位符承载（无默认值，启动期 fail-fast）。
 # 生产环境【必须】通过环境变量或配置中心注入，且【必须与 JWT_ADMIN_SECRET 不同】（ARCHITECTURE.md §4）。
 manzhan:
+  job:
+    # 定时任务总开关：只在 prod / remote 打开，local / dev 沿用 shared 的 false。
+    # ★ 这是**分档配置**而不是改默认值 —— 默认值 false 是有意的安全网，
+    #   本地调试不会被误触发（BUSINESS-RULES §9「任务开关」）。
+    enabled: true
   wx:
     # 生产环境支付走真实实现（资质到位后生效）
     provider: real

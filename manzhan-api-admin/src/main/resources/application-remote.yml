@@ -34,6 +34,9 @@ logging:
     com.manzhan: info
 
 manzhan:
+  job:
+    # 定时任务总开关：prod / remote 打开，local / dev 沿用 shared 的 false（分档配置，不改默认值）。
+    enabled: true
   storage:
     type: local
     # 与 C 端共用同一个 STORAGE_DIR（绝对路径）；不给默认值是刻意的，

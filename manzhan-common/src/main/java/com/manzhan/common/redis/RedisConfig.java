@@ -1,5 +1,6 @@
 package com.manzhan.common.redis;
 
+import org.redisson.api.RedissonClient;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -43,5 +44,26 @@ public class RedisConfig {
         template.setHashValueSerializer(valueSerializer);
         template.afterPropertiesSet();
         return template;
+    }
+
+    /**
+     * 定时任务分布式锁守卫（BUSINESS-RULES §9：所有定时任务必须带 {@code biz:lock:job:*} 锁）。
+     *
+     * <p>放在这里而不是某个业务包：C 端与 admin 是两个独立应用、各自的
+     * {@code @ComponentScan} 范围不同（C 端还要排除 {@code domain.admin..*}），
+     * 而锁守卫两端都要用 —— 经自动装配提供可绕开扫描范围差异。
+     *
+     * <p><b>为什么只按 {@code @ConditionalOnClass} 而不加 {@code @ConditionalOnBean(RedissonClient)}</b>
+     * （2026-10-12 实测踩坑）：本类声明了 {@code before = RedisAutoConfiguration}，
+     * 而 RedissonClient 由 redisson starter 装配、注册时机晚于此处，
+     * {@code @ConditionalOnBean} 在本自动配置求值时该 Bean 定义<b>尚未注册</b> → 条件恒假 →
+     * 启动时报 {@code required a bean of type JobLockGuard that could not be found}。
+     * 只按类存在判定即可：RedissonClient 的实际注入由容器在依赖解析阶段完成。
+     */
+    @Bean
+    @ConditionalOnClass(RedissonClient.class)
+    @ConditionalOnMissingBean(JobLockGuard.class)
+    public JobLockGuard jobLockGuard(RedissonClient redissonClient) {
+        return new JobLockGuard(redissonClient);
     }
 }
