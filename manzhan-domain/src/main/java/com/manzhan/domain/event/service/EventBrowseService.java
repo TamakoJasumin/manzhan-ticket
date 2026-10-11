@@ -15,6 +15,7 @@ import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.event.model.EventDetailView;
 import com.manzhan.domain.event.model.EventListItem;
 import com.manzhan.domain.event.model.EventSessionView;
+import com.manzhan.domain.event.model.EventVenueMapView;
 import com.manzhan.domain.event.model.TicketTypeView;
 import com.manzhan.domain.signup.entity.SignupItem;
 import com.manzhan.domain.signup.mapper.SignupItemMapper;
@@ -155,6 +156,33 @@ public class EventBrowseService {
         return new EventDetailView(base, event.getAddress(), event.getArea(),
                 event.getDetailRich(), event.getRuleTips(), event.getAnnouncement(),
                 soldOut, byDay, signupItemCount, enabledSessions);
+    }
+
+    /**
+     * API-C-102：活动级公告。
+     *
+     * <p><b>为什么单独出接口而不复用详情里的 {@code announcement}</b>：公告属高频变更内容，
+     * 详情接口带缓存（{@link #detailCacheTtl()}），改一次公告要等缓存过期才生效；
+     * 独立接口让「运营改完公告 → 用户立刻看到」不依赖详情缓存策略。
+     *
+     * @return 公告正文；活动未设置公告时为 {@code null}（前端据此不展示公告栏）
+     */
+    public String announcement(Long eventId) {
+        return requireEvent(eventId).getAnnouncement();
+    }
+
+    /**
+     * API-C-120：场馆地图 / 导航（经纬度）。
+     *
+     * <p><b>为什么经纬度可能为 null</b>：{@code event.longitude / latitude} 在建活动时
+     * 允许留空（运营只填了场馆名与地址）。此时返回 {@code located=false}，
+     * 前端据此只展示文字地址、不渲染地图 —— 比抛错或返回 0,0 更诚实
+     * （0,0 是几内亚湾，会把用户导航到海里）。
+     */
+    public EventVenueMapView venueMap(Long eventId) {
+        Event event = requireEvent(eventId);
+        return new EventVenueMapView(event.getVenue(), event.getAddress(),
+                event.getLongitude(), event.getLatitude());
     }
 
     /** 活动的报名项目数（不含 DRAFT 草稿）。 */

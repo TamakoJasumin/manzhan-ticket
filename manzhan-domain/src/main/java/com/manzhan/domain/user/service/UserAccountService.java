@@ -1,7 +1,9 @@
 package com.manzhan.domain.user.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.common.error.BizException;
+import com.manzhan.domain.crypto.SensitiveCrypto;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.error.CUserErrorCode;
@@ -11,6 +13,7 @@ import com.manzhan.domain.user.model.LoginResult;
 import com.manzhan.domain.user.model.UserProfileView;
 import com.manzhan.domain.user.model.UserViewMapper;
 import com.manzhan.domain.user.model.WxLoginCommand;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,12 +43,25 @@ public class UserAccountService {
     /** 用户展示 ID 长度（{@code user_no VARCHAR(20)}，留足余量） */
     private static final int USER_NO_LENGTH = 11;
 
+    /** 手机号摘要的域标识（同一明文在不同业务域下摘要不同，避免跨库碰撞比对） */
+    private static final String PHONE_HASH_DOMAIN = "phone";
+
+    /** 报名提醒设置的 Redis TTL（与「订阅授权一次性」语义匹配，不设永久） */
+    private static final java.time.Duration REMIND_TTL = java.time.Duration.ofDays(180);
+
     private final UserMapper userMapper;
     private final RealnameMapper realnameMapper;
+    private final SensitiveCrypto sensitiveCrypto;
+    private final StringRedisTemplate redisTemplate;
 
-    public UserAccountService(UserMapper userMapper, RealnameMapper realnameMapper) {
+    public UserAccountService(UserMapper userMapper,
+                              RealnameMapper realnameMapper,
+                              SensitiveCrypto sensitiveCrypto,
+                              StringRedisTemplate redisTemplate) {
         this.userMapper = userMapper;
         this.realnameMapper = realnameMapper;
+        this.sensitiveCrypto = sensitiveCrypto;
+        this.redisTemplate = redisTemplate;
     }
 
     // ==================== 登录（依赖微信，桩可跑通） ====================
@@ -195,6 +211,90 @@ public class UserAccountService {
     }
 
     /** 用户是否存在；不存在抛 40001（对外不暴露「用户不存在」，避免账号枚举）。 */
+    /**
+     * API-C-117：绑定手机号（密文存储）。
+     *
+     * <p><b>为什么存三份</b>：
+     * <ul>
+     *   <li>{@code phoneCipher} —— AES 密文，唯一可还原的来源（客服联系用户时用）；</li>
+     *   <li>{@code phoneHash} —— 加盐摘要，用于「查这个号是否已注册」而不必解密；</li>
+     *   <li>{@code phoneMask} —— 脱敏串，页面上直接展示。</li>
+     * </ul>
+     * 只存明文是合规事故，只存哈希则客服联系不上用户 —— 三者缺一不可。
+     *
+     * <p><b>本方法不调用微信</b>：明文手机号由调用方（api-c 侧）经
+     * {@code WxAuthProvider#getPhoneNumber} 取得后传入 ——
+     * 微信能力只在 C 端有实现，共享层注入会让 api-admin 启动失败。
+     *
+     * @param plainPhone 明文手机号
+     * @return 脱敏后的手机号
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public String bindPhone(Long userId, String plainPhone) {
+        if (plainPhone == null || plainPhone.isBlank()) {
+            throw new BizException(CUserErrorCode.PROFILE_INVALID);
+        }
+        String phone = plainPhone.trim();
+        User user = requireUser(userId);
+        user.setPhoneCipher(sensitiveCrypto.encrypt(phone));
+        user.setPhoneHash(sensitiveCrypto.hash(phone, PHONE_HASH_DOMAIN));
+        user.setPhoneMask(maskPhone(phone));
+        userMapper.updateById(user);
+        return user.getPhoneMask();
+    }
+
+    /**
+     * API-C-118：账号注销（合规预留）。
+     *
+     * <p><b>只置 {@code CANCELLED}、不删数据</b>：订单、票券、退款记录承载财务与举证义务，
+     * 物理删除会让「已退款却查不到单」这类争议无从追溯。注销的语义是
+     * 「停止使用该账号」，不是「让这个人的历史凭空消失」。
+     *
+     * <p>幂等：已注销时直接返回，不报错（前端可能重复提交）。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelAccount(Long userId) {
+        User user = requireUser(userId);
+        if (User.STATUS_CANCELLED.equals(user.getStatus())) {
+            return;
+        }
+        user.setStatus(User.STATUS_CANCELLED);
+        userMapper.updateById(user);
+    }
+
+    /**
+     * API-C-105：报名进度提醒设置（订阅消息授权状态记录）。
+     *
+     * <p><b>为什么存 Redis 而不是给 user 表加列</b>：这是「订阅消息授权状态」，
+     * 而微信的订阅授权本身是<b>一次性、易失</b>的（一次授权只覆盖一次推送）。
+     * 固化为表的一列会让人误以为「设置一次永久有效」，与微信真实语义不符。
+     * 用 Redis 并带 TTL，语义诚实，也免去一次数据库迁移。
+     *
+     * <p>Redis 不可用时<b>抛错而非静默成功</b>：设置类操作静默失败会让用户
+     * 「以为开了提醒、其实没开」，比明确报错更糟。
+     */
+    public boolean setSignupRemind(Long userId, boolean enabled) {
+        redisTemplate.opsForValue().set(signupRemindKey(userId), enabled ? "1" : "0", REMIND_TTL);
+        return enabled;
+    }
+
+    /** 报名进度提醒是否已开启（未设置过视为未开启）。 */
+    public boolean signupRemind(Long userId) {
+        return "1".equals(redisTemplate.opsForValue().get(signupRemindKey(userId)));
+    }
+
+    private String signupRemindKey(Long userId) {
+        return RedisPrefix.c("user:" + userId + ":signup-remind");
+    }
+
+    /** 手机号脱敏：138****8000（长度不足时整体打码）。 */
+    private static String maskPhone(String phone) {
+        if (phone.length() < 7) {
+            return "***";
+        }
+        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+    }
+
     public User requireUser(Long userId) {
         User user = userId == null ? null : userMapper.selectById(userId);
         if (user == null) {

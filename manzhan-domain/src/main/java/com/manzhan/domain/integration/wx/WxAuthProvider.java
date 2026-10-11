@@ -33,4 +33,19 @@ public interface WxAuthProvider {
      * @return openid / unionid；调用失败由实现方抛 {@code BizException(40011)}（微信登录失败）
      */
     WxSession code2Session(String code);
+    /**
+     * 微信手机号快捷验证：用前端 {@code <button open-type="getPhoneNumber">} 拿到的
+     * 临时 code 换取真实手机号（API-C-117）。
+     *
+     * <p><b>★ 本方法是 C 端专属能力</b>：唯一实现 {@code WxAuthProviderReal} 位于
+     * {@code manzhan-api-c}，管理端<b>没有</b>实现类。因此
+     * <b>任何共享（domain）层的服务都不得直接注入本接口</b> ——
+     * 否则 api-admin 启动时会因缺少该 Bean 而失败。
+     * 需要它的地方请在 api-c 侧另建服务再注入。
+     *
+     * @param code 微信手机号一次性 code（5 分钟有效）
+     * @return 明文手机号（如 {@code 13800138000}）；失败抛 BizException
+     */
+    String getPhoneNumber(String code);
+
 }

@@ -61,6 +61,14 @@ public class WxAuthProviderReal implements WxAuthProvider {
     private static final String JSCODE2SESSION_URL =
             "https://api.weixin.qq.com/sns/jscode2session";
 
+    /** 稳定版 access_token（小程序全局凭证，2 小时有效）。 */
+    private static final String ACCESS_TOKEN_URL =
+            "https://api.weixin.qq.com/cgi-bin/token";
+
+    /** 手机号快速验证（需「非个人」主体小程序，个人主体调用会被拒）。 */
+    private static final String GET_PHONE_URL =
+            "https://api.weixin.qq.com/wxa/business/getuserphonenumber";
+
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(5);
 
@@ -148,6 +156,108 @@ public class WxAuthProviderReal implements WxAuthProvider {
     // ==================== 零依赖 JSON 取值（响应结构固定） ====================
 
     /** URL 编码（code / appId / secret 都走一遍，避免特殊字符破坏查询串）。 */
+
+    /**
+     * 手机号快捷验证真实调用（API-C-117）。
+     *
+     * <p>两步：<b>①</b> 用 appid/secret 换 {@code access_token}；
+     * <b>②</b> 带 token POST {@code getuserphonenumber} 取 {@code phone_info.purePhoneNumber}。
+     *
+     * <p><b>为什么不做 token 缓存</b>：绑定手机号是<b>低频</b>操作（用户一生可能就用一两次），
+     * 为它引入一个带过期时间的缓存组件（还要考虑多实例一致性）得不偿失。
+     * 多一次 HTTP 的代价远低于缓存带来的失效与并发复杂度。
+     * 若将来出现「批量导入需高频换号」的场景，再按 Redis 缓存 token 的方式补。
+     *
+     * <p><b>主体限制</b>：该接口只对<b>非个人主体</b>小程序开放。本项目是个人主体
+     * （见资质清单），真机调用会返回 errcode 非 0 —— 该失败会被转成业务异常上报，
+     * <b>不会</b>静默写入一个假手机号。
+     */
+    @Override
+    public String getPhoneNumber(String code) {
+        if (code == null || code.isBlank()) {
+            throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+        }
+        String token = fetchAccessToken();
+        String body = postJson(GET_PHONE_URL + "?access_token=" + enc(token),
+                "{\"code\":\"" + code.trim().replace("\\", "").replace("\"", "") + "\"}");
+        Integer errcode = extractInt(body, "errcode");
+        if (errcode != null && errcode != 0) {
+            log.error("微信 getuserphonenumber 业务失败：errcode={}, errmsg={}",
+                    errcode, extractString(body, "errmsg"));
+            throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+        }
+        // phone_info 是嵌套对象：{ "phone_info": { "purePhoneNumber": "138..." } }
+        String phone = extractString(body, "purePhoneNumber");
+        if (phone == null || phone.isBlank()) {
+            log.error("微信 getuserphonenumber 未返回手机号：{}", body);
+            throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+        }
+        return phone.trim();
+    }
+
+    /** 换取小程序全局 access_token（client_credential）。 */
+    private String fetchAccessToken() {
+        String url = ACCESS_TOKEN_URL
+                + "?grant_type=client_credential"
+                + "&appid=" + enc(properties.getAppId())
+                + "&secret=" + enc(properties.getAppSecret());
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(READ_TIMEOUT)
+                    .GET()
+                    .build();
+            HttpResponse<String> response =
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                log.error("微信 access_token HTTP 失败：status={}", response.statusCode());
+                throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+            }
+            String body = response.body();
+            Integer errcode = extractInt(body, "errcode");
+            if (errcode != null && errcode != 0) {
+                log.error("微信 access_token 业务失败：errcode={}, errmsg={}",
+                        errcode, extractString(body, "errmsg"));
+                throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+            }
+            String token = extractString(body, "access_token");
+            if (isBlank(token)) {
+                log.error("微信 access_token 响应缺 access_token");
+                throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+            }
+            return token;
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("微信 access_token 调用异常", ex);
+            throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+        }
+    }
+
+    /** POST JSON 并返回响应体。 */
+    private String postJson(String url, String jsonBody) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(READ_TIMEOUT)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+            HttpResponse<String> response =
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                log.error("微信 POST 失败：url={}, status={}", url, response.statusCode());
+                throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+            }
+            return response.body();
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("微信 POST 调用异常", ex);
+            throw new BizException(CUserErrorCode.WX_LOGIN_FAILED);
+        }
+    }
+
     private static String enc(String v) {
         return URLEncoder.encode(v == null ? "" : v, StandardCharsets.UTF_8);
     }

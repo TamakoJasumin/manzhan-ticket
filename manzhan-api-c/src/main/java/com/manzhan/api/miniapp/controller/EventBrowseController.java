@@ -1,10 +1,12 @@
 package com.manzhan.api.miniapp.controller;
 
 import com.manzhan.api.miniapp.dto.PageVo;
+import com.manzhan.api.miniapp.dto.event.EventAnnouncementVo;
 import com.manzhan.api.miniapp.dto.event.EventDetailVo;
 import com.manzhan.api.miniapp.dto.event.EventListItem;
 import com.manzhan.api.miniapp.dto.event.SessionVo;
 import com.manzhan.api.miniapp.dto.event.TicketTypeListVo;
+import com.manzhan.api.miniapp.dto.event.EventVenueMapVo;
 import com.manzhan.api.miniapp.dto.event.TicketTypeVo;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.R;
@@ -96,6 +98,37 @@ public class EventBrowseController {
                 .map(EventBrowseController::toTicketType)
                 .toList();
         return R.ok(TicketTypeListVo.of(list));
+    }
+
+    /**
+     * API-C-102：活动级公告（契约 §6，免登录）。
+     *
+     * <p>返回 {@code null} 表示<b>该活动没有公告</b>，前端据此不渲染公告栏 ——
+     * 与「公告是空字符串」区分开，避免页面上出现一条空的公告栏。
+     */
+    @GetMapping("/{id}/announcement")
+    @Operation(summary = "活动公告",
+            description = "免登录；高频变更内容，独立接口以免受详情缓存 TTL 影响；无公告时 data 为 null")
+    public R<EventAnnouncementVo> announcement(@PathVariable Long id) {
+        String text = eventBrowseService.announcement(id);
+        if (text == null || text.isBlank()) {
+            return R.ok(null);
+        }
+        return R.ok(new EventAnnouncementVo(id, text));
+    }
+
+    /**
+     * API-C-120：场馆地图 / 导航（契约 §6 P2，免登录）。
+     *
+     * <p>{@code located=false} 表示经纬度缺失（运营只填了文字地址），
+     * 前端应只展示地址文本、不渲染地图。
+     */
+    @GetMapping("/{id}/venue-map")
+    @Operation(summary = "场馆地图",
+            description = "免登录；located=false 时经纬度为 null，前端只展示文字地址")
+    public R<EventVenueMapVo> venueMap(@PathVariable Long id) {
+        com.manzhan.domain.event.model.EventVenueMapView v = eventBrowseService.venueMap(id);
+        return R.ok(new EventVenueMapVo(v.venue(), v.address(), v.longitude(), v.latitude(), v.located()));
     }
 
     // ==================== 转换 ====================

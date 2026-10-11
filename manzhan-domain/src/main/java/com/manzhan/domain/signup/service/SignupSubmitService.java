@@ -8,13 +8,16 @@ import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.event.entity.Event;
 import com.manzhan.domain.event.mapper.EventMapper;
+import com.manzhan.domain.signup.entity.SignupCheckin;
 import com.manzhan.domain.signup.entity.SignupItem;
 import com.manzhan.domain.signup.entity.SignupMaterial;
 import com.manzhan.domain.signup.entity.SignupRecord;
 import com.manzhan.domain.signup.error.CSignupErrorCode;
+import com.manzhan.domain.signup.mapper.SignupCheckinMapper;
 import com.manzhan.domain.signup.mapper.SignupItemMapper;
 import com.manzhan.domain.signup.mapper.SignupMaterialMapper;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
+import com.manzhan.domain.signup.model.SignupCheckinView;
 import com.manzhan.domain.signup.model.SignupItemView;
 import com.manzhan.domain.signup.model.SignupRecordView;
 import com.manzhan.domain.signup.model.SignupSubmitCommand;
@@ -57,6 +60,7 @@ public class SignupSubmitService {
     private final SignupItemMapper signupItemMapper;
     private final SignupRecordMapper signupRecordMapper;
     private final SignupMaterialMapper signupMaterialMapper;
+    private final SignupCheckinMapper signupCheckinMapper;
     private final EventMapper eventMapper;
     private final RealnameUserService realnameUserService;
     private final CommonProperties properties;
@@ -64,12 +68,14 @@ public class SignupSubmitService {
     public SignupSubmitService(SignupItemMapper signupItemMapper,
                                SignupRecordMapper signupRecordMapper,
                                SignupMaterialMapper signupMaterialMapper,
+                               SignupCheckinMapper signupCheckinMapper,
                                EventMapper eventMapper,
                                RealnameUserService realnameUserService,
                                CommonProperties properties) {
         this.signupItemMapper = signupItemMapper;
         this.signupRecordMapper = signupRecordMapper;
         this.signupMaterialMapper = signupMaterialMapper;
+        this.signupCheckinMapper = signupCheckinMapper;
         this.eventMapper = eventMapper;
         this.realnameUserService = realnameUserService;
         this.properties = properties;
@@ -253,6 +259,90 @@ public class SignupSubmitService {
             throw new BizException(CSignupErrorCode.RECORD_NOT_FOUND);
         }
         return toRecordView(record, true);
+    }
+
+    /**
+     * API-C-103：退回后重新提交（{@code RETURNED → PENDING}）。
+     *
+     * <p>为什么只允许 {@code RETURNED} 重提、{@code REJECTED} 不行：
+     * 「退回」是<b>材料有问题请修改</b>，「未通过」是<b>本次申请被否决</b> ——
+     * 后者再提交等于让被拒的人无限次刷申请，审核队列会被同一批人占满。
+     *
+     * @param formData 更新后的表单值（JSON 字符串）
+     */
+    @Transactional
+    public SignupRecordView resubmit(Long userId, Long signupRecordId, String formData) {
+        SignupRecord record = signupRecordMapper.selectById(signupRecordId);
+        if (record == null || !userId.equals(record.getUserId())) {
+            throw new BizException(CSignupErrorCode.RECORD_NOT_FOUND);
+        }
+        if (!SignupRecord.STATUS_RETURNED.equals(record.getStatus())) {
+            throw new BizException(CSignupErrorCode.RESUBMIT_AFTER_REJECTED);
+        }
+        int max = maxResubmit();
+        int used = record.getReturnCount() == null ? 0 : record.getReturnCount();
+        if (used >= max) {
+            throw new BizException(CSignupErrorCode.RESUBMIT_LIMIT_EXCEEDED, max);
+        }
+        if (formData == null || formData.isBlank()) {
+            throw new BizException(CSignupErrorCode.FORM_INCOMPLETE);
+        }
+
+        record.setFormData(formData);
+        record.setStatus(SignupRecord.STATUS_PENDING);
+        record.setReturnCount(used + 1);
+        // 重提后回到「待审核」：清掉上一次的审核结论，避免前端同时展示
+        // 「已退回：照片不清晰」和「审核中」两种互相矛盾的状态
+        record.setAuditOpinion(null);
+        record.setAuditTime(null);
+        signupRecordMapper.updateById(record);
+        return toRecordView(record, true);
+    }
+
+    /**
+     * API-C-104：现场自助签到。
+     *
+     * <p>前置条件（契约）：{@code checked_in = 0} 且 {@code status = APPROVED}。
+     * 只更新报名记录上的签到字段，并<b>额外写一条 {@code signup_checkin} 流水</b> ——
+     * 流水是现场对账与「谁在何时以何种方式入场」的依据，
+     * 只改主表字段会让签到记录无从追溯。
+     *
+     * <p>{@code checkinType = SELF} 与管理端代签到（{@code ADMIN}）区分，
+     * 便于事后统计「自助入场占比」。
+     */
+    @Transactional
+    public SignupCheckinView checkin(Long userId, Long signupRecordId) {
+        SignupRecord record = signupRecordMapper.selectById(signupRecordId);
+        if (record == null || !userId.equals(record.getUserId())) {
+            throw new BizException(CSignupErrorCode.RECORD_NOT_FOUND);
+        }
+        if (Boolean.TRUE.equals(record.getCheckedIn())) {
+            throw new BizException(CSignupErrorCode.CHECKIN_DUPLICATED);
+        }
+        if (!SignupRecord.STATUS_APPROVED.equals(record.getStatus())) {
+            // 非通过状态不可签到：未审核 / 已退回 / 未通过的人没有入场资格
+            throw new BizException(CSignupErrorCode.RECORD_NOT_FOUND);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        record.setCheckedIn(true);
+        record.setCheckinTime(now);
+        record.setCheckinType(SignupCheckin.TYPE_SELF);
+        signupRecordMapper.updateById(record);
+
+        SignupCheckin checkin = new SignupCheckin();
+        checkin.setSignupRecordId(record.getId());
+        checkin.setSignupItemId(record.getSignupItemId());
+        checkin.setEventId(record.getEventId());
+        checkin.setSessionId(null);
+        checkin.setUserId(userId);
+        checkin.setCheckinType(SignupCheckin.TYPE_SELF);
+        checkin.setCheckinTime(now);
+        checkin.setCheckinAdminId(null);
+        checkin.setStatus(SignupCheckin.STATUS_CHECKED_IN);
+        signupCheckinMapper.insert(checkin);
+
+        return new SignupCheckinView(record.getId(), true, now, SignupCheckin.TYPE_SELF);
     }
 
     // ==================== 对外文案 ====================
