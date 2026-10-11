@@ -13,6 +13,7 @@ import com.manzhan.domain.event.mapper.EventMapper;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.event.model.EventCopyResult;
+import java.util.ArrayDeque;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -479,8 +480,48 @@ public class EventService {
         }
     }
 
+    /**
+     * event.remark 列长上限（V1__baseline.sql：{@code VARCHAR(255)}，基线不可改）。
+     * 留痕追加必须遵守，否则第三笔起必然 1406 Data too long。
+     */
+    private static final int REMARK_MAX_LEN = 255;
+
+    /**
+     * 追加留痕（下架原因 / 审核流转）到 {@code event.remark}。
+     *
+     * <p><b>为什么要截断</b>：remark 是 VARCHAR(255)，而「提交审核 → 驳回 →
+     * 再提交 → 通过」一轮就会写 4 笔，每笔含时间戳 + 19 位雪花 operatorId，
+     * 三笔起必然溢出（实测 1406 Data too long，审核通过路径直接 500）。
+     * 完整审计链在 {@code admin_operation_log}（含 request_params），
+     * remark 只是人读便利，故超长时<b>从最旧条目起丢弃、保留最新</b>。
+     */
     private String appendReason(String remark, String entry) {
-        return remark == null || remark.isBlank() ? entry : remark + "\n" + entry;
+        if (entry == null || entry.isBlank()) {
+            return remark;
+        }
+        if (entry.length() > REMARK_MAX_LEN) {
+            return entry.substring(0, REMARK_MAX_LEN);
+        }
+        if (remark == null || remark.isBlank()) {
+            return entry;
+        }
+        String merged = remark + "\n" + entry;
+        if (merged.length() <= REMARK_MAX_LEN) {
+            return merged;
+        }
+        // 从最旧条目开始丢，直到放得下；保证最新一条始终完整
+        String[] lines = merged.split("\n", -1);
+        ArrayDeque<String> kept = new ArrayDeque<>();
+        int total = 0;
+        for (int i = lines.length - 1; i >= 0; i--) {
+            int cost = lines[i].length() + (kept.isEmpty() ? 0 : 1);
+            if (total + cost > REMARK_MAX_LEN) {
+                break;
+            }
+            kept.addFirst(lines[i]);
+            total += cost;
+        }
+        return String.join("\n", kept);
     }
 
     /**
