@@ -188,7 +188,7 @@
 
 ## 2. 文件列表（相对路径，按块 A / 块 B 分组，标注 新增 / 修改 / 删除）
 
-### 块 A —— 后端（仓库：`F:/ticket/manzhan-ticket`）
+### 块 A —— 后端（仓库：`D:/Project/ticket/manzhan-ticket`）
 
 #### A-1 领域层 manzhan-domain
 | 文件 | 动作 | 说明 |
@@ -219,7 +219,7 @@
 #### A-3 迁移（**不改**）
 - **无新增 / 无修改**。V1~V11 一律不动；**不需要 V12**（见 §3.5 核对结论）。
 
-### 块 A —— 前端（仓库：`F:/ticket/manzhan-admin-web`）
+### 块 A —— 前端（仓库：`D:/Project/ticket/manzhan-admin-web`）
 
 | 文件 | 动作 | 说明 |
 |---|---|---|
@@ -235,7 +235,7 @@
 | `src/views/user/list/index.vue` | 修改 | 顶部加「导出用户」按钮 → `exportUsers` → 提示任务已创建（可跳导出中心） |
 | `src/api/event.ts`/`cms.ts`/`order.ts`/`signup.ts` 类型补充 | 修改 | 见 §3.1 DTO |
 
-### 块 B —— 前端清尾（仓库：`F:/ticket/manzhan-admin-web`）
+### 块 B —— 前端清尾（仓库：`D:/Project/ticket/manzhan-admin-web`）
 
 | 文件 | 动作 | 说明 |
 |---|---|---|

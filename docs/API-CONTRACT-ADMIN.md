@@ -1,5 +1,40 @@
 # 漫展票务项目 管理端接口契约文档（API-CONTRACT-ADMIN）
 
+> 🔴 **本文是「契约基线」，不是现状报告。** 字段名一律取自 `DATA-MODEL.md`，校验口径引用 `BUSINESS-RULES.md`。
+> **现状（2026-10-12 实测）**：契约 144 条中 **142 条有实现（98.6%）**，P0 硬缺口 **3 条**。
+> → 实测数据见 [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)
+>
+> **本文与现状的已知差异（2026-10-12 实测）**：
+>
+> **① 文档有、代码无（4 条）**
+>
+> | 编号 | 方法 | 路径（省略 `/api/admin`） | 优先级 | 源码核实 |
+> |---|---|---|---|---|
+> | `API-REF-05` | POST | `/refund/{id}/retry` | 🔴 **P0** | `RefundController` 仅 5 个映射（list/detail/first-review/final-review/fail-terminate）。`:31` 注释自认「REF-05 retry 待 wxpay 集成」 |
+> | `API-RPT-03` | GET | `/report/reconcile` | 🔴 **P0** | `ReportController` 仅 6 个映射，确无。⚠️ **不可与 `/order/reconcile`（`API-ORD-05`）混为一谈** |
+> | `API-RPT-04` | POST | `/report/reconcile/trigger` | 🔴 **P0** | 同上，确无（管理端亦无对应 UI） |
+> | `API-SYS-22` | DELETE | `/system/dicts/{id}/items` | 🟡 P1 | 代码实为 `DELETE /dicts/items/{id}` → **路径形状不一致**（功能已实现，非缺失） |
+>
+> 📌 **3 条 P0 缺口全部同源于微信支付未接入** —— 不是三个独立缺口，是一个根因的三个出口。
+>
+> **② 代码有、文档未登记（5 条真正未登记）**
+> | 方法 | 路径 | 说明 |
+> |---|---|---|
+> | PUT | `/auth/profile` | §4.1 auth 组只登记到 password |
+> | GET | `/common/download/{month}/{name}` | §4.15 `/common/**` 未登记 |
+> | GET | `/common/file/{*objectKey}` | 本地存储签名 URL 消费端点，**完全未登记** |
+> | POST | `/pass/scan` | ⚠️ **§4 完全没有 `/pass/**` 分组** —— 整组缺失（`d896253` 新增） |
+> | GET | `/system/admins/{id}` | §4 只登记 list |
+>
+> **③ 管理端前端未接入（19 条，扣除 5 条有合理替代 → 真实缺口 14 条）**
+> P0 级 2 条：`API-REF-05`（退款重试无入口）、`API-RPT-04`（手动对账无 UI）。
+> 注意：前端**零个 UI 壳子页面** —— 这些是**入口连 UI 都没有**，属需求未开工。
+> 另有 1 条前端已调但契约未登记：`POST /user/menu`（**待决策**：后端已实现？还是契约漏登记？）。
+>
+> **④ 统计口径**：`@PatchMapping` 全项目 **0 命中** —— 确认是否真不需要部分更新语义。
+>
+> ---
+>
 > 版本：v1.0 ｜ 撰写日期：2026-09-28 ｜ 项目代号：`manzhan_ticket`
 > 对应服务：`manzhan-api-admin`（端口 **8081**）｜ 接口前缀 **`/api/admin/**`** ｜ 部署入口 `https://admin.<域名>/api/admin/**`
 > 文档定位：管理端**字段级、可直接编码**的接口契约。字段名一律取自 `DATA-MODEL.md`，校验口径引用 `BUSINESS-RULES.md` 规则编号。

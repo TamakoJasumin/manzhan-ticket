@@ -1,5 +1,23 @@
 # 漫展票务项目 架构设计文档
 
+> 🔴 **本文是「设计基线」，不是现状报告。**
+> **现状（2026-10-12 实测）**：后端 55~65%｜管理端 85~90%｜小程序可用 62%｜**能上线约 25%**
+> → 逐项实测数据见 [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)
+>
+> **本文与现状的已知差异（2026-10-12 实测）**：
+> | 项 | 本文设计 | 实测现状 |
+> |---|---|---|
+> | §8 定时任务 | api-c 8 个 + admin 6 个 = 14 | 🔴 **0/14 实现**，`@Scheduled` 3 处命中全在 Javadoc 注释里；两个 `SchedulingConfig` 为空类体；`manzhan.job.enabled` 默认 false → **9 条状态流转在生产永不触发** |
+> | 双应用隔离 | 双端口、双鉴权体系 | ✅ 成立（双密钥、主体表、过滤链均隔离） |
+> | 共享单库 | `manzhan_ticket` | ✅ 成立（40 表，`schema.sql` 与 `V1__baseline.sql` 完全一致） |
+> | 环境分档 | local/dev/demo/prod/remote | ✅ 成立且设计水准较高（`demo` 档有三重 profile 守门） |
+>
+> ⚠️ **§8 的14 个任务不是"待办"而是"生产阻断项"** —— 过期票仍可核销 = 直接资损。
+> ⚠️ 支付相关设计（`prod`/`remote` 用 `provider: real`）**尚未可运行**：微信支付 SDK 在 pom 中 **0 命中**，
+> `WxPayProviderReal` 4 个方法全抛 `WxPayNotImplementedException`。
+>
+> ---
+>
 > 版本：v1.1 ｜ 日期：2026-09-28 ｜ 关联文档：`docs/PRD.md`（C 端小程序 v1.2）、`docs/PRD-admin.md`（管理端 v1.1）
 >
 > **修订记录**：2026-09-28 v1.1 —— 移除积分模块相关设计；`refund_apply` 写入方口径澄清。

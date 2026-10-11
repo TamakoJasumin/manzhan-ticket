@@ -69,7 +69,7 @@
 > |---|---|---|---|---|
 > | **A** | **api-c 接口层从零到有** | 「零 mapping / 零 Controller」（2026-09-30 实测 5 个 java） | 实测 **14 Controller / 43 个方法级接口**（另有 14 条类级 `@RequestMapping` 前缀，宽口径 57）。⚠️ C 端 P1/P2 **实测 0 条实现**；契约 P0 43 与代码 43 方法级为**数值巧合，未逐条对账**。**X-1 风险（api-c 方法级 mapping = 0）解除**，前端 mock 可逐步退役 | 🟢 **已解除** |
 > | **B** | **C 端 `/api/cms/**` 未实现** | 未识别 | `find . -name "*Cms*.java"` → **仅 `manzhan-api-admin` 有 `CmsController`，`manzhan-api-c` 下 0 个** | 🔴 **仍成立（新发现）** —— **卡小程序 T09-04**「联系客服与协议」，需后端补 |
-> | **C** | **小程序前端已拆为独立仓** | 「`manzhan-miniapp/` 未建」🔴 已过期（2026-10-01：已建） | 🔴 **再更新** —— 已于 2026-10-08 拆为**独立仓 `F:/ticket/manzhan-miniapp`**（微信原生、无构建步骤，commit `65c8fd3` + `a6dad87`）。**三仓均为私有 main**：后端 `manzhan-ticket`、管理端 `manzhan-admin-web`、小程序 `manzhan-miniapp` | 🔴 **已过期**（口径再次变更） |
+> | **C** | **小程序前端已拆为独立仓** | 「`manzhan-miniapp/` 未建」🔴 已过期（2026-10-01：已建） | 🔴 **再更新** —— 已于 2026-10-08 拆为**独立仓 `D:/Project/ticket/manzhan-miniapp`**（微信原生、无构建步骤，commit `65c8fd3` + `a6dad87`）。**三仓均为私有 main**：后端 `manzhan-ticket`、管理端 `manzhan-admin-web`、小程序 `manzhan-miniapp` | 🔴 **已过期**（口径再次变更） |
 > | **D** | **正式 AppID 回填** | 🔴 「`project.config.json` = `touristappid`，阻塞真机 `wx.login` / `requestPayment` / `requestSubscribeMessage`」（列为头号阻塞 BE-4） | 🟢 **已解除** —— `project.config.json:6` = **`wx2c887a8af0ef0996`**，2026-10-08 08:52 回填。**R-1 / R-17 关闭**，T04 全部任务（含真机段）解锁 | 🟢 **已解除** ⚠️ **但尚未 commit**（`git status` 显示 ` M project.config.json`），且**建议先确认该 AppID 是否为团队正式账号**（非他人测试号），确认前不建议直接跑支付/发布 |
 >
 > ### 2026-10-08 后的整体状态

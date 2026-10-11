@@ -1,0 +1,325 @@
+# 项目完成度实测审计（文档 ↔ 代码）
+
+> 版本 **v1.0** ｜ 日期 **2026-10-12** ｜ 性质：**实测审计**（全部结论由grep /脚本 / 直读源码得出，附可复现命令）
+> 审计范围：三仓全部代码 + `docs/` 全部 25 份文档
+> 审计方式：三路并行静态实测（后端 / 小程序 / 管理端），关键结论由主审独立复核
+> ⚠️ **本报告是一次"文档可信度"审计**：结论重点不在"做了多少"，而在**文档说的和代码做的差多少**。
+
+---
+
+## 0. 一句话结论
+
+> **代码质量真实且不低，但"完成度"被系统性高估。**
+>
+> 分层看：**"能演示"约 85%，"能上线"约 25%**。
+>
+> 最刺眼的一处偏差：小程序看板自称 **50/51 = 98%**，实测**页面壳子 96%、真实可用约 62%**。
+> 差的36 个百分点不在代码质量，而在**"写完"到"验过"这一步从未走完**。
+
+---
+
+## 1. 总完成度（三仓实测）
+
+| 仓库 | 规模实测 | 文档声称 | 实测完成度 | 判定 |
+|---|---|---|---:|---|
+| **manzhan-admin-web** | 68 vue / 94 ts / 24562 行 | **未盘点**（看板 §2 说明「本次聚焦小程序」） | **85~90%** | 🟢 最高，但有未入库风险 |
+| **manzhan-api-c + api-admin** | 200 端点 / 438 java / 40 表 | **接口层"基本齐备"** | **55~65%** | 🟡 接口高、质量高、可运行性低 |
+| **manzhan-miniapp** | 170 文件 / 24923 行 / 19 页 | **98%（50/51 任务）** | **壳子 96% / 真实可用 62%** | 🔴 口径混淆最严重 |
+
+### 1.1 分维度加权
+
+| 维度 | 完成度 | 实测依据 |
+|---|---:|---|
+| **管理端页面接线** | **85~90%** | 35/35 页面真实调 API；契约128 条路径接入 109 条（85.2%） |
+| **后端接口层（admin）** | **95~98%** | 契约 144 条 → 142 条有实现 |
+| **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 仅 4/20 |
+| **数据库 schema** | **85~90%** | 40 表 ≡ `schema.sql`，但迁移链脆弱 |
+| **业务规则落地** | **50~60%** | 定时任务 **0/14** → 9 条状态流转生产不触发 |
+| **支付与资金链路** | **0~10%** | **微信支付 SDK 依赖数 = 0** |
+| **测试** | **2~5%** | 11 个 `@Test` / 200 端点 / 40 表 |
+| **运维能力** | **15~25%** | 无 xxl-job/quartz；`manzhan.job.enabled` 默认 false |
+| **文档完备性** | **90~95%** | 契约编号自洽，但代码有 5 条 admin 接口未登记 |
+
+---
+
+## 2. 与文档的偏差清单（按严重度）
+
+### 🔴 D1｜支付 provider 默认值是**不安全默认值**
+
+**文档**：未在任何显眼位置提示此风险。
+**实测**（`manzhan-api-c/src/main/resources/`）：
+
+| profile | provider |
+|---|---|
+| `application.yml`（默认） | `${MANZHAN_WX_PROVIDER:**stub**}` |
+| `application-local.yml` | `stub` |
+| `application-demo.yml` | `demo` |
+| `application-prod.yml` | **`real`** |
+| `application-remote.yml` | **`real`** |
+
+`WxPayProviderStub.verifyNotify` **恒返回 `true`**（第 100-103 行），类注释自己写明：
+
+> 「生产实现必须真实验签（否则任何人都能伪造支付成功通知，直接造成「0 元出票」）」
+
+**双重风险**：
+1. **未设`MANZHAN_WX_PROVIDER` 时默认落到 stub** → 任何人都能构造支付成功回调 → 订单置 PAID → 免费出票。
+2. **`prod`/`remote` 指向 `WxPayProviderReal`，而该类 4 个方法全部抛 `WxPayNotImplementedException`** → 生产点支付必然失败（吵闹但安全）。
+3. `grep -rniE "wechatpay|wxpay" --include=pom.xml .` → **0 命中**，支付 SDK 根本没进依赖。
+
+> 📌 **团队是知情的**（注释有完整论证），但知情≠解决。**这是全项目最重的一笔安全债。**
+
+---
+
+### 🔴 D2｜定时任务 0/14，状态机在生产永不流转
+
+**文档**：`BUSINESS-RULES.md` §9 定义 14 个任务；`ARCHITECTURE.md` §8 分配归属（api-c 8 / admin 6）。
+**实测**：`@Scheduled` 全项目 **3 处命中，全部在 Javadoc 注释里**；两个 `SchedulingConfig.java` 是**空类体**，注释自认：
+
+> `manzhan-api-admin/config/SchedulingConfig.java:10`：*「本检查点无任何 `@Scheduled` 方法。」*
+
+无 xxl-job / quartz 依赖（pom 0 命中）；`biz:lock:job:` 锁 key 实际使用 0 次（4 处命中全为注释）。
+且 `manzhan.job.enabled: false` 是默认开关。
+
+**连带后果**——这 9 条状态流转在生产**永远不会自动发生**，只能靠改库或人工干预：
+
+| 未触发的流转 | 后果 |
+|---|---|
+| PENDING_PAY → CLOSED | 超时未付订单永远挂着，占用库存 |
+| UNUSED → EXPIRED | 过期票券仍显示有效，可被核销 |
+| TRANSFERRING → UNUSED | 转让中断卡死，用户资产悬空 |
+| 票券过期 / 通行证过期 / 报名截止 | 过期票仍可核销 = **资损** |
+| PAID → COMPLETED | 订单永不完成，对账基数错 |
+| 退款失败重试 | 用户退款卡死 |
+
+> ⚠️ 已存在的"半落地"：`StockService.reconcile()` 方法体已写好，但**无任何调用方**，注释自认「待落地 `@Scheduled`」。按文件数统计会严重高估。
+
+---
+
+### 🔴 D3｜小程序"98%"是**口径混淆**，真实可用约 62%
+
+**文档**：`MINIAPP-PROGRESS-STATUS.md` v2.2 → **任务完成度 50/51 = 98%**。
+**实测拆解**：
+
+| 事实 | 实测值 | 对 98% 的影响 |
+|---|---|---|
+| 页面四件套齐备 | **19/19 = 100%** | ✅ 加分 |
+| app.json 注册 ↔ 磁盘 | 19 ↔ 19，**零差异** | ✅ 加分 |
+| 事件绑定有定义 | **165/165，零缺失** | ✅ 加分 |
+| `wx.request(` 在页面层 | **0 命中**（红线守住） | ✅ 加分 |
+| **mock 分支未回收** | **79 处 / 全15 个 service / 1493 行 fixtures** | ❌ 未计入扣分 |
+| **逐域真实后端回归** | **未跑过**（看板 §8.3 标注"待执行"） | ❌ 未计入扣分 |
+| **真实扣款能力** | **0**（`simulatePay` 跳过 `wx.requestPayment`） | ❌ 未计入扣分 |
+| **票券详情不出示二维码** | 全仓 0 个 QR 库 | ❌ 文档 TD 表未登记 |
+
+**差距的五个来源**：
+
+1. **口径错位（最主要）** — "50/51" 计的是**任务勾选率**，判定依据是"代码存在 + 纪律自检通过"，**不是"功能在真实环境可用"**。用勾选率冒充产品完成度。
+2. **已标注"待验证"的项被计入分子** — TD-9 明写「机制已落地，**待逐域验证**」，但 T09-06 的 5/6 仍全额进 50。
+3. **快照过期 5 个提交** — 文档锚 `5d5e552`，实际 HEAD `7f6a31a`。这 5 个提交（含新增第 19 页、tabBar 图标、demo 图片桥）**无任何文档回填**，尽管文档自称"每次批次交付后必须更新本文"。
+4. **未登记的缺口** — `ticket/detail` 二维码未渲染，TD 表里没有这一条。**已知问题清单本身不完整。**
+5. **结构性降级未扣分** — 支付跳过 `wx.requestPayment`，核心交易闭环最后一跳从未真正跑通。
+
+---
+
+### 🟠 D4｜管理端 42 项改动未入库，其中含 CI 门禁脚本
+
+**实测**（`manzhan-admin-web`）：
+```
+git status --short | wc -l          → 42   (38 改 + 4 未跟踪)
+git rev-list --count origin/main..HEAD → 0  (main 是绿的)
+```
+未跟踪的 4 个文件：
+```
+?? scripts/verify-tag-color.mjs    ← 危险
+?? src/assets/style/tokens.less
+?? src/utils/chart-theme.ts
+?? src/utils/status-map.ts
+```
+`package.json:19` → `"check:tag-color": "node scripts/verify-tag-color.mjs"`，且被 `gate:local` 与 `verify` 引用。
+
+> **一次 `git checkout` 或误操作即让 CI 崩**（脚本丢失 → node 报module not found → 三道闸门全红）。远端 main 目前是绿的，掩盖了这个依赖倒挂。
+
+---
+
+### 🟠 D5｜文档路径口径全错
+
+`MINIAPP-PROGRESS-STATUS.md` v2.1/v2.2 通篇声称工作区是 **`D:/Project/ticket`**，并专门写了一段「路径口径订正」论证这一点。
+
+**实测**：实际是 **`D:/Project/ticket`**（Git Bash 下 `/d/Project/ticket`）。
+
+文档还记录了 v2.0 曾把路径订正为 `D:/Project/ticket`（**当时是对的**），v2.1 又订正回 `D:/Project/ticket`（**改错了**）。文档自述教训「订正本身也会过期」——结果它自己又制造了一次新的错。这是一份**主动加了免责声明却仍然错的**文档。
+
+---
+
+### 🟡 D6｜契约缺口清单（文档有、代码无）
+
+**api-admin — 3 条 P0 硬缺口，全部同源于支付未接入**：
+
+| 编号 | 方法 | 路径 | 源码核实 |
+|---|---|---|---|
+| `API-REF-05` | POST | `/refund/{id}/retry` | `RefundController:31` 注释自认「REF-05 retry 待 wxpay 集成」 |
+| `API-RPT-03` | GET | `/report/reconcile` | `ReportController` 6 个映射中确无（⚠️ **不要与 `/order/reconcile`（API-ORD-05）混为一谈**） |
+| `API-RPT-04` | POST | `/report/reconcile/trigger` | 同上 |
+
+**api-c — 16 条 P1/P2 缺口，无 P0**：`API-C-102/103/104/105/106/107/108/109/110/111/112/116`（P1 12 条）、`API-C-117/118/119/120`（P2 4 条）。§6 的 20 条仅落地 4 条。
+
+**管理端未接入的 19 条**（扣除 5 条有合理替代的，如 `ORD-04`走通用导出、`SIG-08/09`材料内联）→ **真实功能缺口 14 条**，含 P0 级 2 条（`REF-05` 退款重试页面无入口、`RPT-04` 手动对账无 UI）。
+**注意区分**：前端**零个** UI 壳子页面 —— 这些是**入口连UI 都没有**，属需求未开工，不是做了假页面。
+
+---
+
+### 🟡 D7｜其他口径与治理问题
+
+| # | 项 | 文档 | 实测 |
+|---|---|---|---|
+| 1 | 小程序页面数 | 18| **19**（`pages/realname/add`，PRD §7 未列，属合理范围扩张） |
+| 2 | 小程序提交数 | 5 | **9** |
+| 3 | 小程序文件数 / 行数 | 153 / 23343 | **170 / 24923** |
+| 4 | `DATA-MODEL.md` 表数 | 33 | **40**（`schema.sql` 与 `V1__baseline.sql` 均 40，表名集合完全一致） |
+| 5 | `V2~V13` 迁移版本 | — | **12 个版本号空洞**（`d896253` 把 V1–V14 压成单基线）；`reinit-db.ps1` 注释自述「Flyway V1 failed halfway」→ **基线曾半途失败** |
+| 6 | `reinit-db.ps1` | — | **未入库**（手工救火脚本应版本控制） |
+| 7 | 管理端 `POST /user/menu` | 契约无 | 前端 `src/api/user.ts` 已调→ 契约漏登记**或**后端未实现，需决策 |
+| 8 | `API-SYS-22` | `DELETE /dicts/{id}/items` | 代码实为 `DELETE /dicts/items/{id}` → **路径形状不一致** |
+| 9 | api-c `SecurityConfig` | — | 有未提交改动（新增图片免登录白名单），其注释要求「与管理端逐条一致」而管理端无对应改动 → **跨端口径漂移风险** |
+| 10 | 管理端构建脚本 | — | `build` **不含**类型检查，`build:typecheck` 需显式调用（CI 已单独跑，不漏，但易误用） |
+
+---
+
+## 3. 假绿风险：为什么"看起来完成"却有这么多缺口
+
+三种统计口径都会高估，必须显式区分：
+
+| 口径 | 数字 | 为什么骗人 |
+|---|---|---|
+| 任务勾选率 | 98% | 勾的是"代码写完"，不是"功能可用" |
+| 接口覆盖率 | admin 98.6% | 缺的 3 条恰好是**资金与对账**的核心，不是边角 |
+| 文件/方法计数 | 高 | `StockService.reconcile()` 等**方法体已写、无调用方**的"半落地"代码被全额计入 |
+
+> **结论**：不宜按接口数或文件数线性折算完成度。项目的真实状态是**"结构完整、纪律到位，但最后一段路没走"**。
+
+---
+
+## 4. 完善方向（按 ROI 排序）
+
+### P0｜安全与资损（不做不能上线）
+
+| # | 事项 | 依据 | 验收标准 |
+|---|---|---|---|
+| 1 | **接入微信支付 SDK**，`WxPayProviderReal` 真实可用 | pom 中 SDK 依赖 = 0；real档 4 方法全抛异常 | 沙箱完成一笔真实预支付 + 回调验签 + 查单 + 退款 |
+| 2 | **改掉不安全默认值**：`manzhan.wx.provider` 从 `stub` 改为**启动期 fail-fast 校验**（未显式设置即拒绝启动） | `WxPayProviderStub.verifyNotify` 恒 true | 不设环境变量启动 → **启动失败**而非静默落到 stub |
+| 3 | 提交管理端 42 项改动（**优先 `scripts/verify-tag-color.mjs`**） | `package.json:19` 已引用该脚本 | 干净工作区 + CI 全绿 |
+| 4 | 提交 api-c `SecurityConfig` 改动并对齐管理端图片白名单 | 未提交 + 跨端一致性要求 | 两端白名单逐条 diff 一致 |
+
+### P1｜让状态机活起来（定时任务）
+
+优先落地 **4 个资金/库存高危**任务，其余 10 个次批：
+
+| 任务 | 归属 | 为什么最急 |
+|---|---|---|
+| `order-timeout-close` | api-c | 超时订单不关 → 库存被占死 |
+| `ticket-expire` | api-c | 过期票可核销 = **直接资损** |
+| `refund-retry` | admin | 退款卡死，用户投诉 |
+| `stock-reconcile` | api-c | **方法体已存在**，只需加 `@Scheduled` + 锁，性价比最高 |
+
+落地时一并解决：`manzhan.job.enabled` 默认值、所有任务加 `biz:lock:job:{任务名}` 分布式锁、补执行日志与失败告警。
+
+### P2｜回归债清零（把 62% 推到 90%）
+
+小程序**真实可用完成度**卡在 62%，唯一原因是"从没验过"。顺序不能反：
+
+1. **跑完 §8.3 四轮逐域真实后端回归**，留存证据（截图/日志/用例结果）
+2. **票券详情接入二维码图形渲染**（当前只有可复制字符串，PRD §7 明确要求该页关键元素是"二维码"；核销场景出示字符不成立）
+3. **回归通过后回收 79 处 mock 分支 + 1493 行 fixtures**
+4. 顺带补 `behaviors/need-login.js:12` 的过期注释（写"T06 落地后接通回跳重放"，但 T06 已落地仍未接通）
+
+> ⚠️ 前两步不做，第3 步回收 mock 等于**把未验证的代码切到生产路径**，风险剧增。
+
+### P3｜测试骨架（防回归）
+
+`domain`（246 文件）与 `api-admin`（94 文件）**连 `src/test` 目录都没有**。
+
+建议按资金风险排序建首批用例：
+1. 支付回调验签（伪造回调必须被拒）
+2. 退款状态机（初审/复核/重试/终止 的合法迁移）
+3. 库存扣减与 `stock-reconcile` 幂等
+4. 订单超时关单与库存回滚的并发场景
+
+### P4｜契约与文档治理（防止再次高估）
+
+| 事项 | 说明 |
+|---|---|
+| 拆分两套完成度口径 | 「代码完成度」与「可用完成度」分开报，禁止用前者冒充后者 |
+| **建立"验过才算完成"的门禁** | 任务勾选前必须附真实环境验证证据，否则只能标 🟡部分 |
+| 回填小程序看板至 `7f6a31a` | 补 19 页 / 9 提交 / 170 文件 / 24923 行 / 二维码缺口 |
+| **订正文档路径为 `D:/Project/ticket`** | 全文替换 `D:/Project/ticket`，并删掉那段错误的"订正论证" |
+| 补登 5 条未登记 admin 接口 | `PUT /auth/profile`、`GET /common/download/...`、`GET /common/file/{*objectKey}`、`POST /pass/scan`（**整组缺失**）、`GET /system/admins/{id}` |
+| 订正 `API-SYS-22` 路径形状 | 统一为 `/dicts/items/{id}` |
+| 决策 `POST /user/menu` | 后端实现 or 契约补登记 |
+| `DATA-MODEL.md` 表数 33 → 40 | 补齐 7 张 |
+| 把 `manzhan.job.enabled` 与 provider 默认值写进 README 部署须知 | 避免"默认值即事故" |
+
+### P5｜工程基建（有余力再做）
+
+- **迁移链加固**：V2–V13 空洞 + V1 曾半途失败 → 在干净库上复跑一次 V1 基线验证可重复性；纳入 `reinit-db.ps1`
+- **执行可观测**：定时任务补执行日志、失败告警、耗时统计（当前0）
+- **C 端接口风格统一**：`PassController`/`RefundController`/`SignupController` 三个类共用 `/api` 裸前缀，与其余 14 个带域前缀的风格不一致
+- **`@PatchMapping` 0 条**：确认是否真的不需要部分更新语义
+
+---
+
+## 5. 值得肯定的部分（避免被上面的负面数字误导）
+
+审计不是为了否定。这个项目的工程质量在多个维度**真实高于一般水平**：
+
+- **架构纪律真的守住了**：C 端页面层 `wx.request(` **0 命中**，165 个事件绑定**零缺失**，网络访问 100% 收敛到 services → utils/request
+- **文档治理有意识**：主动识别了"自指涉假命中"陷阱并在 §6.1 换用过滤口径；主动区分 stub/demo/real 三档并在注释里论证取舍 —— **这是知道自己在做什么的团队**
+- **技术债逐条登记且零虚报**：TD-8/TD-9/TD-10 三项在代码中**逐条核实为现状**，79 处 mock 分支数与文档 N10 记录**完全一致**（说明文档是实测写的，不是估的）
+- **管理端工程门禁完备**：lint + vue-tsc + build + husky + commitlint + CI 五道闸门，还记录了「曾因 eslint 漏 `--ext` 假绿」的踩坑并修复
+- **Flyway baseline + 环境分档 + fail-fast 自检**设计水准明显高于一般项目（`CryptoProperties` 静态块自检、`DemoPayConfirm` 三重 profile 守门）
+- **零 UI 壳子**：管理端 35/35 页面真实接后端，与 2026-10-01 审计记录的"大量壳子"已完全反转
+
+---
+
+## 6. 复现命令（Git Bash）
+
+```bash
+# 三仓 git 状态
+for r in manzhan-ticket manzhan-miniapp manzhan-admin-web; do
+  echo "== $r"; git -C "D:/Project/ticket/$r" log --oneline -3
+  git -C "D:/Project/ticket/$r" status --short | wc -l
+  git -C "D:/Project/ticket/$r" rev-list --count origin/main..HEAD
+done
+
+# 端点计数（两种口径交叉验证）
+grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" D:/Project/ticket/manzhan-ticket/manzhan-api-admin/src/main/java | wc -l   # 152
+grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" D:/Project/ticket/manzhan-ticket/manzhan-api-c/src/main/java     | wc -l   # 48
+
+# 定时任务实况（应只见注释）
+grep -rn "@Scheduled" --include=*.java D:/Project/ticket/manzhan-ticket/
+
+# 支付依赖（应 0 命中）
+grep -rniE "wechatpay|wxpay|weixinpay" --include=pom.xml D:/Project/ticket/manzhan-ticket/
+
+# 小程序四件套 + 页面红线
+cd D:/Project/ticket/manzhan-miniapp
+for e in js wxml wxss json; do echo "$e: $(find pages -name "*.$e" | wc -l)"; done   # 各 19
+grep -rn "wx\.request(" pages/ components/ | wc -l                                      # 0
+
+# 表数三方比对
+grep -ci "CREATE TABLE" D:/Project/ticket/manzhan-ticket/docs/schema.sql                # 40
+grep -ci "CREATE TABLE" D:/Project/ticket/manzhan-ticket/manzhan-common/src/main/resources/db/migration/V1__baseline.sql  # 40
+```
+
+---
+
+## 7. 审计局限（如实声明）
+
+1. **纯静态审计，未启动任何服务** —— Knife4j 可达性、Flyway 实际执行、Bean 装配冲突、支付沙箱均**未做运行时验证**
+2. 契约比对基于 `(HTTP方法, 路径)` 集合，**无法判断方法体内部逻辑**是否符合契约（已单列 3 处 TODO）
+3. 文档中的**合并单元格行**（`API-SYS-22`、`API-CMS-12`）需拆为多条比对，部分"缺口"是解析假阳性，已逐条标注
+4. 小程序"真实可用 62%"是**在无运行时证据下的保守估计**，实际值可能略高（若有未记录的联调记录）；但**在无证据前不应上调**
+5. 完成度百分比均为**区间估计**，非精确度量；依据已逐项列出，读者可自行重算
+
+---
+
+> **→ 现状结论以本报告实测为准。`MINIAPP-PROGRESS-STATUS.md` 的 98%、`IMPLEMENTATION-GAP-AUDIT.md` 的"接口零实现"均已过期，不得再作为现状引用。**

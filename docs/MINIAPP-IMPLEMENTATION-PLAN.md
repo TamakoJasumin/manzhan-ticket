@@ -15,7 +15,7 @@
 > ### ⚠ 2026-10-08 批注说明（必读）
 >
 > 上面的「实测起点」为 **2026-10-07 计划编制时的快照，已彻底过期，不可再作为现状引用**。
-> **2026-10-08 实测现状**：小程序已拆为独立仓 `F:/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**，
+> **2026-10-08 实测现状**：小程序已拆为独立仓 `D:/Project/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**，
 > **T01~T03 已完成**（3 份 QA 复验在档）、**T04~T09 未开工**、业务页面 **0 / 18**、
 > 正式 AppID 已回填 `wx2c887a8af0ef0996`（⚠️ 待 commit）。
 > **唯一真阻塞 = C 端 `/api/cms/**` 未实现（卡 T09-04）**；另有一处前端漏项 `behaviors/summary-tabs.js`（T03-04 要求，卡 T04-04）。
@@ -729,12 +729,12 @@ xychart-beta
 >
 > **本附录原为单仓（后端仓根 `D:/Project/ticket/manzhan-ticket`）语境，2026-10-08 起已失效**，原因有二：
 > ① 仓库根已拆为**三仓**（后端 `manzhan-ticket/`、管理端 `manzhan-admin-web/`、小程序 `manzhan-miniapp/`）；
-> ② Windows 盘符已由 `D:/Project/ticket/` 迁至 **`F:/ticket/`**。
+> ② Windows 盘符已由 `D:/Project/ticket/` 迁至 **`D:/Project/ticket/`**。
 >
 > **新口径（Git Bash）**：
 > - **前端命令**（第 4/5/6 条）在 **`/f/ticket/manzhan-miniapp`** 下执行；
 > - **后端命令**（第 1/2/3 条）在 **`/f/ticket/manzhan-ticket`** 下执行；
-> - Windows 写法分别为 `F:/ticket/manzhan-miniapp`、`F:/ticket/manzhan-ticket`。
+> - Windows 写法分别为 `D:/Project/ticket/manzhan-miniapp`、`D:/Project/ticket/manzhan-ticket`。
 >
 > **📌 关于下文仍存的 `manzhan-miniapp/` 路径前缀**：本文为 2026-10-07 编制时按单仓语境书写，
 > 全文共 **20 处**该前缀。**为避免逐行改造成 20 行 diff 噪音，此处统一声明**：

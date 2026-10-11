@@ -60,21 +60,36 @@
 
 ## 四、文档导航
 
-需求与设计已全部完成，另附开工评估，共 9 份：
+📌 **唯一入口：[`docs/README.md`](docs/README.md)** —— 文档按「设计基线 / 现状快照 / 历史归档 / 专项」四层组织，
+并标注每份能否作为现状引用。**请从那里进入，不要直接翻本节。**
+
+需求与设计基线 7 份（🔴 是需求/契约的权威来源，**不代表代码现状**）：
 
 | # | 文档 | 内容 |
 |---|---|---|
 | 1 | [`docs/PRD.md`](docs/PRD.md) | C 端小程序产品需求（v1.2，Q1–Q18 决策已全部关闭，P0 29 条） |
 | 2 | [`docs/PRD-admin.md`](docs/PRD-admin.md) | 管理端产品需求（v1.1，13 个功能模块，P0 44 条） |
 | 3 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 架构设计（v1.1，部署拓扑、数据写入归属、演进路径） |
-| 4 | [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | 数据模型（33 张表字段级定义、54 组枚举、索引设计，**可直接建库**） |
-| 5 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 业务规则与状态机（7 个状态机、129 条规则、59 条校验规则） |
-| 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（43 个接口全展开、87 个错误码） |
-| 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（85 个 P0 接口、113 个错误码、87 个权限标识） |
-| 8 | [`docs/ARCHITECTURE-C-EXPANSION.md`](docs/ARCHITECTURE-C-EXPANSION.md) | C 端增量建设 + 管理端缺口补全架构设计（v1.0，5 任务制、微信 Provider 桩、存储抽象；附 [类图](docs/class-diagram-c.mermaid) / [时序图](docs/sequence-diagram-c.mermaid)） |
-| 9 | [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) | **开工评估**（v1.0，C 端就绪度实测、管理端 92% 量化、11 项缺口清单、批次建议、待拍板事项） |
+| 4 | [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | 数据模型（**40 张表**字段级定义、54 组枚举、索引设计，**可直接建库**） |
+| 5 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 业务规则与状态机（7 个状态机、129 条规则、59 条校验规则；**参数权威登记册**） |
+| 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（63 条：P0 43 + P1/P2 20；87 个错误码） |
+| 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（144 条：P0 85 + 其余；113 个错误码、87 个权限标识） |
 
-原始竞品界面截图存于 [`docs/screenshots/`](docs/screenshots/)，作为需求反推的依据留档。
+**现状快照 3 份**（✅ 唯一可汇报完成度的来源，引用前须核对快照日期）：
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) | 🆕 **三仓完成度实测审计**（最新、最权威） |
+| [`docs/MINIAPP-PROGRESS-STATUS.md`](docs/MINIAPP-PROGRESS-STATUS.md) | 小程序进度看板 v3.0（唯一活文档，每次提交必更） |
+| [`docs/EXTERNAL-COMPLIANCE-ITEMS.md`](docs/EXTERNAL-COMPLIANCE-ITEMS.md) | 外部依赖与资质材料清单 |
+
+**专项**：[`docs/DEMO-LOOP-DESIGN.md`](docs/DEMO-LOOP-DESIGN.md)（演示闭环）、
+[`docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md`](docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md)（支付方案查证）、
+[`docs/ARCHITECTURE-C-EXPANSION.md`](docs/ARCHITECTURE-C-EXPANSION.md)（C 端增量架构设计；附 [类图](docs/class-diagram-c.mermaid) / [时序图](docs/sequence-diagram-c.mermaid)）。
+
+**历史归档**：[`docs/archive/`](docs/archive/) 10 份 —— 已被后续实测推翻的快照，**仅供追溯决策依据，不可作为现状引用**。
+
+原始竞品界面截图存于 [`docs/screenshots/`](docs/screenshots/)，作为需求反推的依据留档（**第三方素材，不得对外传播**）。
 
 ---
 
@@ -179,20 +194,48 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 
 ## 八、状态
 
-| 阶段 | 状态 |
+> 📌 **快照日期 2026-10-12**，依据[`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) 实测。
+> ⚠️ **两套完成度口径必须分开报**：「代码完成度」= 存在性；「可用完成度」= 真实环境验证过。**严禁混用。**
+
+| 阶段 | 代码完成度 | 可用完成度 | 实测依据 |
+|---|---|---|---|
+| 需求分析（PRD） | ✅ 100% | — | C 端 18 页 + 管理端 13 模块 |
+| 架构设计 | ✅ 100% | — | 双应用隔离、共享单库均成立 |
+| 数据模型设计 | ✅ 100% | 🟢 85~90% | 40 表与 `schema.sql` 零差异；V2~V13 版本空洞 + V1 曾半途失败 |
+| 业务规则与状态机 | ✅ 100% | 🔴 50~60% | **规则代码已实现，但流转不触发** |
+| 接口契约 | ✅ 100% | 🟢 85~98% | 管理端 142/144；C 端 P0 43/43 |
+| 工程骨架 | ✅ 100% | ✅ 可编译 | 4 模块，Java 21 + Spring Boot 3.5.16 |
+| 管理端后端 | ✅ 100% | 🟡 95~98% | **152 个端点 / 22 Controller**；缺 3 条 P0（全归因支付未接入） |
+| **C 端后端** | ✅ 100% | 🟡 68~72% | **48 个端点 / 17 Controller**（已彻底脱离骨架状态）；P1/P2 缺 16 条 |
+| 管理端前端 | ✅ 100% | 🟢 85~90% | 35/35 页真实接后端，**零 UI 壳子**；契约路径接入 109/128 |
+| 小程序前端 | ✅ 96% | 🔴 **62%** | 19 页四件套齐备；**79 处 mock 分支未回收、逐域回归从未跑过** |
+| **支付与资金链路** | 🔴 0~10% | 🔴 **0** | **微信支付 SDK 在 pom 中 0 命中**；`WxPayProviderReal` 4 方法全抛异常 |
+| **定时任务** | 🔴 **0%** | 🔴 **0** | **`@Scheduled` 3 处命中全在 Javadoc 注释里**；两个 `SchedulingConfig` 为空类体 → **9 条状态流转生产永不触发** |
+| 测试 | 🔴 2~5% | 🔴 2~5% | 全项目 **11 个 `@Test`**；`domain`/`api-admin` **无 src/test 目录** |
+
+### 🔴 三个上线阻断项
+
+| # | 阻断项 | 实测事实 |
+|---|---|---|
+| 1 | **支付默认值不安全** | `manzhan.wx.provider` 默认 `stub`，而 `WxPayProviderStub.verifyNotify` **恒返回 true** → 伪造回调即可 0 元出票。同时 `prod`/`remote` 指向的 `WxPayProviderReal` 4 方法全抛异常 |
+| 2 | **定时任务 0/14** | 超时关单/ 票券过期 / 退款重试 / `PAID→COMPLETED` 等 **9 条状态流转在生产永不触发** → 过期票仍可核销 = **直接资损** |
+| 3 | **管理端 42 项改动未入库** | 含 `scripts/verify-tag-color.mjs`，已被 `package.json:19` 的 `check:tag-color` 引用 → 一次误操作即让 CI 三道闸门全崩 |
+
+### 综合完成度
+
+> **能演示约 85%｜能上线约 25%**
+
+📌 **禁止用以下三种口径汇报完成度**（三者都会高估）：任务勾选率、接口覆盖率、文件/方法计数
+（`StockService.reconcile()` 等**方法体已存在但无调用方**的「半落地」代码会被全额计入）。
+
+### 待办优先级
+
+| 优先级 | 事项 |
 |---|---|
-| 需求分析（PRD） | ✅ 完成 |
-| 架构设计 | ✅ 完成 |
-| 数据模型设计 | ✅ 完成 |
-| 业务规则与状态机 | ✅ 完成 |
-| 接口契约 | ✅ 完成 |
-| 工程骨架（检查点 1） | ✅ 完成 —— 4 模块可编译打包（Java 21 + Spring Boot 3.5.16）；MySQL 与 Redis 连通；Flyway 已建出 33 张表 + 6 角色 + 84 权限点 + 超管账号 |
-| 管理端后端（检查点 2） | ✅ **≈92%** —— 139 个 mapping / 20 个控制器（契约 143 条）；domain 层 132 文件 / 11450 行 |
-| 管理端前端 | ✅ 完成 —— 36 个业务菜单页全部真实化，无占位页；`npm run build` 通过 |
-| C 端后端（检查点 3） | ⬜ 未开工 —— 仅 215 行骨架（启动类 + 4 个 config）；⚠️ **当前无法启动**（`@ComponentScan` 扫描冲突，见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §1.2） |
-| 小程序前端 | 🔄 进行中 —— 已拆为独立仓库 [`manzhan-miniapp`](https://github.com/TamakoJasumin/manzhan-miniapp)；T01 地基 / T02 网络底座 / T03 公共组件与 behaviors 已完成，页面主链路未开工 |
-| 定时任务 | ⬜ 未实现 —— `@Scheduled` 方法数 = 0，BUSINESS-RULES §10.3 全部待办 |
+| **P0** | 接微信支付 SDK + `provider` 默认值改启动期 fail-fast + 提交管理端 42 项 + 提交 api-c `SecurityConfig` 并对齐跨端白名单 |
+| **P1** | 落4 个高危定时任务：`order-timeout-close` / `ticket-expire` / `refund-retry` / `stock-reconcile`（后者方法体已存在，只需加 `@Scheduled` + 锁） |
+| **P2** | 小程序：跑完逐域真实回归 → 票券详情接二维码 → **才**回收 79 处 mock 分支（顺序不可反） |
+| **P3** | `domain` / `api-admin` 建 test 骨架，优先资金链路（支付验签 / 退款状态机 / 库存幂等） |
 
-**待办汇总**：管理端 11 项契约缺口（3 项 P0 + 8 项 P2）+ 4 项既存缺陷 + C 端 43 个接口，批次编排与开工前置见 [`docs/KICKOFF-ASSESSMENT.md`](docs/KICKOFF-ASSESSMENT.md) §4。
-
-> 业务参数现状：`BUSINESS-RULES.md` §10.1（39 个参数）/ §10.2（16 个决策点）**已全量冻结**，是参数的权威登记册。仅剩两项待拍板 —— C 端 token 有效期（H-1）与 C 端 `40002` 的 HTTP 语义（H-2），见 `KICKOFF-ASSESSMENT.md` §5。此外契约 §9 的 Q6~Q15 实际已在 §10.1 冻结，但契约文档未回填「已裁决」，需统一回补（H-3）。
+📌 **参数现状**：`BUSINESS-RULES.md` §10.1（39 个参数）/ §10.2（16 个决策点）**已全量冻结**，是参数的权威登记册。
+业务参数冲突时以该文档为准。

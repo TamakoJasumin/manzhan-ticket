@@ -12,7 +12,7 @@
 > **原文一律保留**，**仅追加本标注**，不删改。
 >
 > **① 评审对象文件数已变（🔴 已过期）**：`:4` 的「`manzhan-miniapp/`（**16 个文件**）、`manzhan-api-c/`（21 个 java 文件）」为 2026-10-06 实测值。
-> 2026-10-08 实测：小程序已拆为独立仓 `F:/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**；
+> 2026-10-08 实测：小程序已拆为独立仓 `D:/Project/ticket/manzhan-miniapp`，共 **88 个跟踪文件 / 7712 行**；
 > `manzhan-api-c` 已由 21 个 java 增至 **88 个 java / 14 Controller / 43 个方法级接口**（另有 14 条类级 `@RequestMapping` 路径前缀，宽口径 57）。
 > ⚠️ **口径说明**：43 为**方法级**（`^\s+@(Get|Post|Put|Delete|Patch)Mapping`）真实接口数；类级前缀不计入接口数，**勿再引用「57 mapping」作为接口数**。
 >

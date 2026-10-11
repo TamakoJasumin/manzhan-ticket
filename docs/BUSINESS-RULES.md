@@ -1,5 +1,27 @@
 # 漫展票务项目 业务规则与状态机文档（BUSINESS-RULES）
 
+> 🔴 **本文是「设计基线」，不是现状报告。** 本文 §10.1/§10.2 是参数的**权威登记册**（已全量冻结），引用时优先级最高。
+> **现状（2026-10-12 实测）**：规则落地完成度 50~60%｜后端整体 55~65%
+> → 实测数据见 [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)
+>
+> **本文与现状的已知差异（2026-10-12 实测）**：
+>
+> | 项 | 本文 | 实测 |
+> |---|---|---|
+> | §2 状态机（7 个） | 完整定义 | 🟡 **代码已实现**（幂等、乐观锁、dedup_key 设计到位），但**流转不触发** |
+> | §9 定时任务（14 个） | api-c 8 + admin 6 | 🔴 **0/14 实现** → **§2 的 9 条状态流转在生产永不自动发生** |
+> | §9 分布式锁 | `biz:lock:job:{任务名}` | 🔴 实际使用 **0 次**（4 处命中全为注释/常量声明） |
+> | 状态流转（生产不触发） | — | 🔴 `PENDING_PAY→CLOSED`、`UNUSED→EXPIRED`、`TRANSFERRING→UNUSED`、票券/通行证过期、报名截止、`PAID→COMPLETED`、退款重试 |
+> | `StockService.reconcile()` | 库存对账 | 🟡 **方法体已存在但无任何调用方** —— 属"半落地"，按方法数统计会高估 |
+> | 未闭环 TODO | — | 🟡 3 处：`AdminRoleService:150`（权限缓存）、`EventService:131`（关联订单拒绝）、`SensitiveWordService:289` |
+>
+> ⚠️ **最严重的连带后果**：过期票券仍可被核销 = **直接资损**。
+> ⚠️ **参数口径陷阱**：`pass.type` **7 值**（COSER_FREE/OFFICIAL_PHOTOGRAPHER/STAFF/EXHIBITOR/PARTNER/GUEST/PRESS），
+> 但 `pass_apply.pass_type` **只2 值**（其余 5 类主办方直接发放、不产生申请记录）；`pass.status` **3 值无 USED**
+> （核验只认身份不改状态，BR-PASS-008），**不可复用 ticket 的六值**。
+>
+> ---
+>
 > 版本：v1.0 ｜ 日期：2026-09-28 ｜ 项目代号：`manzhan_ticket`
 > 上游文档：`docs/PRD.md`（C 端小程序 PRD，v1.1）、`docs/PRD-admin.md`（管理端 PRD，v1.0）、`docs/ARCHITECTURE.md`（架构设计，v1.0）
 > 文档定位：把 PRD 的功能需求**下沉为可直接编码的规则细则**（状态机、判定条件、提示文案、错误码、口径公式、边界处理）

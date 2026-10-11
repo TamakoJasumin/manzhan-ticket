@@ -282,7 +282,7 @@ D(CMS) ──→ T09-04（可最后做，不挡主线）
 | [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) | 现状看板（唯一活文档）：批次进度、阻塞项 B1~B8 登记 |
 | [`API-CONTRACT-MINIAPP.md`](API-CONTRACT-MINIAPP.md) | 接口契约：§5 P0 接口、§6 P1/P2 清单（C-114/115/116/119） |
 | [`MINIAPP-IMPLEMENTATION-PLAN.md`](MINIAPP-IMPLEMENTATION-PLAN.md) | 批次计划：T01~T09 任务分解与验收标准 |
-| `manzhan-miniapp/README.md`（**另一仓**：`F:/ticket/manzhan-miniapp/README.md`） | 小程序工程说明：behaviors/services 约定、遗留事项 |
+| `manzhan-miniapp/README.md`（**另一仓**：`D:/Project/ticket/manzhan-miniapp/README.md`） | 小程序工程说明：behaviors/services 约定、遗留事项 |
 
 > 📌本文只登记「**需要外部提供什么**」。批次进度、阻塞项状态等**动态口径一律以
 > [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) 为准**，本文不重复推导。

@@ -34,7 +34,7 @@
 > |---|---|---|---|
 > | `:242`（§5.7 第 6 条） | api-c「现 **17 个 java**」 | **88 个 java** | 🔴 **已过期**（17 → 88） |
 > | `:245`（§5.7 第 9 条） | domain 四实体缺失「✅ **仍然成立**」 | `Cart` / `CartItem` / `Pass` / `PassApply` **四实体 + Mapper + Service 全部落地** | 🟢 **已解除**（证据见该行批注） |
-> | `:293`（附录 §7） | 命令在 `D:/Project/ticket/manzhan-ticket` 执行 | 盘符已迁至 **`F:/ticket/manzhan-ticket`**；且小程序相关命令**已移至独立仓** `F:/ticket/manzhan-miniapp` | 🔴 **已过期** |
+> | `:293`（附录 §7） | 命令在 `D:/Project/ticket/manzhan-ticket` 执行 | 盘符已迁至 **`D:/Project/ticket/manzhan-ticket`**；且小程序相关命令**已移至独立仓** `D:/Project/ticket/manzhan-miniapp` | 🔴 **已过期** |
 > | `:93`（§6 `API-C-101`~`120` 共 20 条「全部缺失」） | 20 条 P1/P2 全部缺失 | **未逐条对账，本轮不改** —— 须由 QA 按契约 §6 逐条复核后再更新 | 🟡 **挂起**（**请勿先改数字**） |
 >
 > ### 连带影响提示
@@ -374,7 +374,7 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 > 全部命令在仓库根目录 `D:/Project/ticket/manzhan-ticket` 下执行。审计脚本位于 `docs/_audit_scan.py`、`docs/_audit_schema.py`，中间产物输出到 `docs/_audit_out/`。
 >
 > 🔴 **2026-10-08 批注**：上句盘符与仓库范围**均已失效**。
-> ① **盘符已迁移**：`D:/Project/ticket/manzhan-ticket` → **`F:/ticket/manzhan-ticket`**（Git Bash 路径：`/f/ticket/manzhan-ticket`）；
+> ① **盘符已迁移**：`D:/Project/ticket/manzhan-ticket` → **`D:/Project/ticket/manzhan-ticket`**（Git Bash 路径：`/f/ticket/manzhan-ticket`）；
 > ② **仓库已拆分**：小程序前端已于 2026-10-08 拆为**独立仓 `manzhan-miniapp`**，故本文附录中**涉及小程序前端目录的命令**（如扫描 `manzhan-miniapp/pages`、`manzhan-miniapp/utils`）**须改到 `/f/ticket/manzhan-miniapp` 下执行**；
 > ③ **仅涉及后端模块的命令**（`manzhan-api-c/`、`manzhan-domain/`、`manzhan-api-admin/`、`db/migration`）仍在本仓执行，路径前缀保持不变。
 > 当前有效的复核命令清单见 [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) §6。

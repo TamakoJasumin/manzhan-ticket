@@ -1,7 +1,7 @@
 # 管理端清尾批次 · 独立回归验证报告（T01~T04）
 
 > 验证人：严过关（QA）｜ 日期：2026-10-08 ｜ 性质：**独立回归 / 交付前最后关卡**
-> 被验证对象：后端 `F:/ticket/manzhan-ticket` + 前端 `F:/ticket/manzhan-admin-web`（**均未 commit，改动在工作区**）
+> 被验证对象：后端 `D:/Project/ticket/manzhan-ticket` + 前端 `D:/Project/ticket/manzhan-admin-web`（**均未 commit，改动在工作区**）
 > 规格权威：`docs/ADMIN-RESIDUAL-DESIGN.md`（施工图）｜ 契约权威：`docs/API-CONTRACT-ADMIN.md`
 > 原则：**用怀疑的眼光、可复现证据说话；未验证项如实标注，绝不假定通过。**
 
@@ -28,7 +28,7 @@
 
 | # | 验证项 | 结论 | 命令 | 原始输出 / 证据 |
 |---|---|---|---|---|
-| A1 | `manzhan-api-admin` 编译 | ✅ | `cd F:/ticket/manzhan-ticket && mvn -pl manzhan-api-admin -am compile -q; echo EXIT=$?` | `EXIT=0`（无 error）。另执行 `mvn -pl manzhan-api-admin -am package -DskipTests -q` → `PKG_EXIT=0`，新 jar `manzhan-api-admin-1.0.0-SNAPSHOT.jar`（10:30 重建）；7 个新类均在 `target/classes`：`TicketTypeStatsVo/EventCopyResult/AuditRulesVo/EventCopyRequest/OrderRemarkRequest/AuditRulesRequest/UserExportRequest.class` |
+| A1 | `manzhan-api-admin` 编译 | ✅ | `cd D:/Project/ticket/manzhan-ticket && mvn -pl manzhan-api-admin -am compile -q; echo EXIT=$?` | `EXIT=0`（无 error）。另执行 `mvn -pl manzhan-api-admin -am package -DskipTests -q` → `PKG_EXIT=0`，新 jar `manzhan-api-admin-1.0.0-SNAPSHOT.jar`（10:30 重建）；7 个新类均在 `target/classes`：`TicketTypeStatsVo/EventCopyResult/AuditRulesVo/EventCopyRequest/OrderRemarkRequest/AuditRulesRequest/UserExportRequest.class` |
 | A2 | **Flyway 未被改动** | ✅ | `git diff --stat -- '*db/migration*'`；`git status --short -- '*db/migration*'`；`find . -path '*db/migration*' -name 'V12*'` | 三条命令**输出全空**；目录内最新为 `V11__p1_marketing_cms_tables_and_perms.sql`（`manzhan-common/src/main/resources/db/migration/`）。**运行期启动后复检仍为空**（Flyway 仅 validate，无新迁移） |
 | A3 | 5 条 mapping + `@PreAuthorize` 逐字符对照契约 | ✅ | 代码 vs `API-CONTRACT-ADMIN.md` | 见下表（全部 `@admAuth.has('...')` 字符串字面量形式，与全仓既有约定一致） |
 | A4 | 4 个写接口均挂 `@OperationLog` 且模块名为中文 | ✅ | `grep -n "@OperationLog" <controller>` | 复制活动→`活动管理/复制活动/event`（`EventController.java:191`）；追加订单备注→`订单管理/追加订单备注/order`（`OrderController.java:167`）；保存审核规则→`内容管理/保存审核规则/cms_config`（`CmsController.java:211`）；导出用户→`用户管理/导出用户/user`（`UserAdminController.java:167`）。**运行期已确认 4 条均落 `admin_operation_log`**（见 D17） |

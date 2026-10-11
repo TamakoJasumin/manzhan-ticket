@@ -118,7 +118,7 @@ PLAN §3.5 T05-01/02 的「修改文件」列**没有一行包含 `pages/dev/boa
 
 | 行号 | 现文 | 过时原因 | 建议改法 |
 |---|---|---|---|
-| `:706` | `## 附录 A：批次执行可复核命令（仓库根 D:/Project/ticket/manzhan-ticket 下执行）` | ① 仓库根已拆为三仓，小程序在 **`F:/ticket/manzhan-miniapp`**（独立仓）；② Windows 盘符已变 | 改为分仓双根表述：前端命令在 `manzhan-miniapp/` 下执行、后端命令在 `manzhan-ticket/` 下执行；盘符改 `F:/ticket/…`，Git Bash 风格 `/f/ticket/…` |
+| `:706` | `## 附录 A：批次执行可复核命令（仓库根 D:/Project/ticket/manzhan-ticket 下执行）` | ① 仓库根已拆为三仓，小程序在 **`D:/Project/ticket/manzhan-miniapp`**（独立仓）；② Windows 盘符已变 | 改为分仓双根表述：前端命令在 `manzhan-miniapp/` 下执行、后端命令在 `manzhan-ticket/` 下执行；盘符改 `D:/Project/ticket/…`，Git Bash 风格 `/f/ticket/…` |
 | `:722` | `git ls-files manzhan-miniapp \| wc -l   # T01 前应为 0，T01 后 > 0` | 命令在独立仓执行会恒为 **0**（路径前缀不存在），且已被实际完成 | 改为 `git ls-files \| wc -l`（当前 88）；备注「拆仓后 T01 已完成，现 88」 |
 | `:725-727` | `grep -rn "utils/request" manzhan-miniapp/pages` | 同上，路径前缀失效，恒0 命中 = **假通过**（纪律检查形同虚设） | 去掉 `manzhan-miniapp/` 前缀，否则复核会误判为通过 |
 | `:730-731` | `ls manzhan-miniapp/pages` ＋「期望与 PRD §7 的 18 页目录一致」 | 同上失效；且「期望一致」在 T04~T09 未开工时**必然不成立**，会制造假告警 | 改为 `ls pages` ＋ 期望口径改为「T09 后与 18 页一致；当前 3 占位 + 1 临时页属预期」 |

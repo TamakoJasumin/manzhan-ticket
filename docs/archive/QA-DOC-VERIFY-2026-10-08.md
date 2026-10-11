@@ -1,7 +1,7 @@
 # QA 复核报告：小程序文档更新正确性
 
 > 复核者：严过关（Yan）· QA Engineer ｜ 复核日期 2026-10-08 ｜ 轮次 **Round 1**
-> 范围：`F:/ticket/manzhan-ticket/docs/*.md` 口径残留 + 数字复现 + 架构纪律 7 条
+> 范围：`D:/Project/ticket/manzhan-ticket/docs/*.md` 口径残留 + 数字复现 + 架构纪律 7 条
 > **路由判定：🔴 Engineer** —— 源码未被动过（✅ 验证通过），但**文档存在 15 处 Bug**
 
 ---
