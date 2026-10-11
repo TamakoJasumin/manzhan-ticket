@@ -67,6 +67,53 @@
 随后启动报 `Config data resource [application-shared.yml] does not exist`。
 要么不 clean，要么跑**完整多模块** `compile`（只跑单模块 `resources:resources` 补不回来）。
 
+### 2.1 改了 common / domain 后，单模块启动必刷 m2 jar（✅ 2026-10-12 实测）
+
+`mvn -o -pl manzhan-api-admin spring-boot:run` 是**单模块**构建，`manzhan-common` /
+`manzhan-domain` 不走 reactor，而是从**本地 m2 仓库**解析 jar。改了这两个模块的代码后，
+如果 m2 里的 jar 是旧的，会直接编译失败（症状：`找不到符号 类 JobLockGuard` 等新增类）。
+`-am` 也不行——聚合根没有 mainClass，`spring-boot:run` 在根模块就抛
+`Unable to find a suitable main class`。
+
+**正确做法**（三步，实测 21~33s）：
+
+```bash
+# ① 编译 + 打 jar（compile 阶段含 process-resources，资源会进 jar）
+mvn -o -pl manzhan-common,manzhan-domain compile jar:jar
+
+# ② 拷进 m2 覆盖旧 jar
+cp manzhan-common/target/manzhan-common-1.0.0-SNAPSHOT.jar \
+   ~/.m2/repository/com/manzhan/manzhan-common/1.0.0-SNAPSHOT/
+cp manzhan-domain/target/manzhan-domain-1.0.0-SNAPSHOT.jar \
+   ~/.m2/repository/com/manzhan/manzhan-domain/1.0.0-SNAPSHOT/
+
+# ③ 再单模块启动（管理端）
+SERVER_PORT=8081 SPRING_PROFILES_ACTIVE=local mvn -o -pl manzhan-api-admin spring-boot:run
+```
+
+**验收取 token 的账号问题**（✅ 2026-10-12 实测）：`admin` 账号密码已被改过（不明文），
+演示账号（operator01 等）的种子口令也无记录。做法是**建临时超管账号**，验毕删除：
+
+```bash
+# ① 生成 BCrypt 哈希（venv 的 python 在 Scripts/ 下，不在 bin/）
+~/.workbuddy/binaries/python/envs/default/Scripts/python.exe -c \
+  "import bcrypt; print(bcrypt.hashpw(b'QaTest@2026', bcrypt.gensalt()).decode())"
+
+# ② 插入 is_super=1 的临时账号（perms 天然 ["*"]）
+mysql -h 127.0.0.1 -u root -proot manzhan_ticket -e \
+  "INSERT INTO admin_user (id, username, password, nickname, status, is_super, need_change_pwd, remark) \
+   VALUES (9029000000000000999, 'qatest_temp', '<哈希>', '临时验收账号', 'ENABLED', 1, 0, '验收用，测完删除');"
+
+# ③ 验毕删除（admin_operation_log 按审计完整性保留，不删）
+mysql -h 127.0.0.1 -u root -proot manzhan_ticket -e "DELETE FROM admin_user WHERE username='qatest_temp';"
+```
+
+**本机 curl 走代理**：访问 `127.0.0.1` 必须加 `--noproxy "*"`，否则报
+`upstream connect failed`（端口没监听时该错误同样出现，别误判为服务没起——先看启动日志）。
+
+**演示数据保护**：验收用自建临时行跑链路，验毕按外键子表精确删除
+（票种无删除端点，走 DB；`stock_adjust_log` 等子表先查再删）。
+
 ---
 
 ## 3. 启动
