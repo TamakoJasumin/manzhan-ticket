@@ -1,0 +1,137 @@
+package com.manzhan.domain.volunteer.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.manzhan.domain.event.entity.Event;
+import com.manzhan.domain.event.mapper.EventMapper;
+import com.manzhan.domain.signup.entity.SignupItem;
+import com.manzhan.domain.signup.entity.SignupRecord;
+import com.manzhan.domain.signup.mapper.SignupItemMapper;
+import com.manzhan.domain.signup.mapper.SignupRecordMapper;
+import com.manzhan.domain.ticket.entity.Pass;
+import com.manzhan.domain.ticket.entity.PassApply;
+import com.manzhan.domain.ticket.mapper.PassApplyMapper;
+import com.manzhan.domain.ticket.mapper.PassMapper;
+import com.manzhan.domain.ticket.service.PassService;
+import com.manzhan.domain.volunteer.entity.VolunteerProfile;
+import com.manzhan.domain.volunteer.model.VolunteerPassEvent;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * C 端志愿者档案页装配服务（V2 新增）。
+ *
+ * <p>「可申证活动」= {@code signup_item.category = VOLUNTEER} 的报名项目 ⊕ 所属活动
+ * ⊕ 本人报名状态 ⊕ 本人 VOLUNTEER 申证状态（BR-VOL-006 逐届申证）。
+ * 申证提交本身复用 {@link PassService#submitApply}（守卫在领域层），本类不重复校验。
+ */
+@Service
+public class VolunteerConsoleService {
+
+    private final SignupItemMapper signupItemMapper;
+    private final SignupRecordMapper signupRecordMapper;
+    private final EventMapper eventMapper;
+    private final PassApplyMapper passApplyMapper;
+    private final PassMapper passMapper;
+    private final VolunteerProfileService volunteerProfileService;
+
+    public VolunteerConsoleService(SignupItemMapper signupItemMapper,
+                                   SignupRecordMapper signupRecordMapper,
+                                   EventMapper eventMapper,
+                                   PassApplyMapper passApplyMapper,
+                                   PassMapper passMapper,
+                                   VolunteerProfileService volunteerProfileService) {
+        this.signupItemMapper = signupItemMapper;
+        this.signupRecordMapper = signupRecordMapper;
+        this.eventMapper = eventMapper;
+        this.passApplyMapper = passApplyMapper;
+        this.passMapper = passMapper;
+        this.volunteerProfileService = volunteerProfileService;
+    }
+
+    /**
+     * 可申证活动列表（活动开始时间倒序）。
+     *
+     * @param userId 当前用户（档案不存在时照常返回列表，canApply 按 41303 语义为 false）
+     */
+    public List<VolunteerPassEvent> passEvents(Long userId) {
+        List<SignupItem> items = signupItemMapper.selectList(
+                new LambdaQueryWrapper<SignupItem>()
+                        .eq(SignupItem::getCategory, SignupItem.CATEGORY_VOLUNTEER)
+                        .ne(SignupItem::getStatus, SignupItem.STATUS_DRAFT)
+                        .orderByAsc(SignupItem::getSort));
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Event> events = eventMapper.selectBatchIds(
+                        items.stream().map(SignupItem::getEventId).distinct().toList())
+                .stream().collect(Collectors.toMap(Event::getId, e -> e));
+
+        // 本人报名状态（按项目取最近一条）
+        Map<Long, SignupRecord> mySignups = signupRecordMapper.selectList(
+                        new LambdaQueryWrapper<SignupRecord>()
+                                .eq(SignupRecord::getUserId, userId)
+                                .in(SignupRecord::getSignupItemId,
+                                        items.stream().map(SignupItem::getId).toList()))
+                .stream()
+                .collect(Collectors.toMap(SignupRecord::getSignupItemId, r -> r, (a, b) -> a));
+
+        // 本人 VOLUNTEER 申证（按活动取最近一条；RETURNED 属非终态，阻断重复申证）
+        List<PassApply> myApplies = passApplyMapper.selectList(
+                new LambdaQueryWrapper<PassApply>()
+                        .eq(PassApply::getUserId, userId)
+                        .eq(PassApply::getPassType, PassApply.PASS_TYPE_VOLUNTEER)
+                        .orderByDesc(PassApply::getCreatedAt));
+        Map<Long, PassApply> latestApplyByEvent = myApplies.stream()
+                .collect(Collectors.toMap(PassApply::getEventId, a -> a, (a, b) -> a));
+
+        // 已持有的有效 VOLUNTEER 证（BR-PASS-002：持有即禁重复申证）
+        Map<Long, Pass> heldPasses = passMapper.selectList(
+                        new LambdaQueryWrapper<Pass>()
+                                .eq(Pass::getUserId, userId)
+                                .eq(Pass::getType, Pass.TYPE_VOLUNTEER)
+                                .ne(Pass::getStatus, Pass.STATUS_VOIDED))
+                .stream()
+                .collect(Collectors.toMap(Pass::getEventId, p -> p, (a, b) -> a));
+
+        VolunteerProfile profile = volunteerProfileService.findByUserId(userId);
+        boolean profileOk = VolunteerProfile.isActive(profile);
+        LocalDateTime now = LocalDateTime.now();
+
+        return items.stream()
+                .map(item -> {
+                    Event event = events.get(item.getEventId());
+                    if (event == null) {
+                        return null;
+                    }
+                    SignupRecord mySignup = mySignups.get(item.getId());
+                    PassApply myApply = latestApplyByEvent.get(item.getEventId());
+                    boolean eventEnded = event.getEndTime() != null
+                            && event.getEndTime().isBefore(now);
+                    boolean nonFinalApply = myApply != null
+                            && PassApply.NON_FINAL_AUDIT_STATUSES.contains(myApply.getAuditStatus());
+                    boolean held = heldPasses.containsKey(item.getEventId());
+                    boolean canApply = profileOk && !eventEnded && !nonFinalApply && !held;
+                    return new VolunteerPassEvent(
+                            event.getId(), event.getTitle(), event.getCoverUrl(),
+                            event.getStartTime(), event.getEndTime(), event.getVenue(),
+                            item.getId(), item.getName(), item.getStatus(),
+                            SignupItem.STATUS_SIGNING.equals(item.getStatus()),
+                            mySignup == null ? null : mySignup.getStatus(),
+                            myApply == null ? null : myApply.getId(),
+                            myApply == null ? null : myApply.getAuditStatus(),
+                            myApply == null ? null
+                                    : PassService.auditStatusText(myApply.getAuditStatus()),
+                            myApply == null ? null : myApply.getPassId(),
+                            canApply);
+                })
+                .filter(vo -> vo != null)
+                .sorted(Comparator.comparing(VolunteerPassEvent::eventStartTime,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+    }
+}
