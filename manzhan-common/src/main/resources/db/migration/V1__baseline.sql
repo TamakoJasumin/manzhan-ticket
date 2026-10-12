@@ -1,4 +1,4 @@
--- =====================================================================
+﻿-- =====================================================================
 -- 漫展票务项目 建库基线（V1__baseline.sql）
 -- ---------------------------------------------------------------------
 -- 项目代号   : manzhan_ticket
@@ -2224,4 +2224,178 @@ INSERT IGNORE INTO `dict_data` (
 (9005000000000000007, 'pass_type', 9004000000000000001, '媒体凭证', 'PRESS', 7, NULL, 0, 'ENABLED', 'selfApply=false（主办方直接发放）', NULL, NULL, 0, 0);
 
 
+
+
+-- =====================================================================
+-- 以下种子/归一化段（2026-10-13 合并）
+--   原 V14__c_demo_seed_banner.sql  -> banner 演示种子 4 条
+--   原 V15__c_demo_seed_cover.sql    -> 2 个演示活动 cover_url 占位修正
+--   原 V16__normalize_image_url.sql  -> 图片 URL 三类形态归一化（10 条 UPDATE）
+-- 合并原因：项目收敛为单一 SQL 初始化文件，V1 基线作为唯一来源。
+-- 顺序固定：seed banner(V14) -> 修 cover(V15) -> URL 归一化(V16)，等价原链路。
+-- =====================================================================
+
+-- ---- 原 V14：banner 演示种子 ----
+INSERT IGNORE INTO `banner` (
+  `id`, `title`, `image_url`,
+  `position`, `jump_type`, `jump_value`, `event_id`,
+  `start_time`, `end_time`, `sort`, `status`,
+  `created_at`, `updated_at`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  9006000000000000001,
+  '夏日漫展·幻境嘉年华',
+  'demo://banner/summer',
+  'HOME_TOP',
+  'EVENT',
+  '9001000000000000001',
+  9001000000000000001,
+  NULL, NULL,
+  10,
+  'ONLINE',
+  NOW(), NOW(),
+  NULL, NULL, 0, 0
+),
+(
+  9006000000000000002,
+  '冬日漫展·星光剧场',
+  'demo://banner/winter',
+  'HOME_TOP',
+  'EVENT',
+  '9001000000000000002',
+  9001000000000000002,
+  NULL, NULL,
+  20,
+  'ONLINE',
+  NOW(), NOW(),
+  NULL, NULL, 0, 0
+);
+
+
+-- =====================================================================
+-- 二、活动详情页 Banner（EVENT_DETAIL）—— 1 条，不跳转
+-- ---------------------------------------------------------------------
+-- jump_type = 'NONE'：演示**一条不可跳的横幅**，用于验证前端
+-- onTapBanner 的降级分支（无 eventId → toast「该推广位暂不支持跳转」）。
+-- 前端 pages/index/index.wxml 只在首页渲染 swiper，本条供后续
+-- 活动详情页接入时消费，属预置。
+-- =====================================================================
+
+INSERT IGNORE INTO `banner` (
+  `id`, `title`, `image_url`,
+  `position`, `jump_type`, `jump_value`, `event_id`,
+  `start_time`, `end_time`, `sort`, `status`,
+  `created_at`, `updated_at`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  9006000000000000003,
+  '现场实名核验入场须知',
+  'demo://banner/verify-notice',
+  'EVENT_DETAIL',
+  'NONE',
+  NULL,
+  NULL,
+  NULL, NULL,
+  10,
+  'ONLINE',
+  NOW(), NOW(),
+  NULL, NULL, 0, 0
+);
+
+
+-- =====================================================================
+-- 三、报名页顶部 Banner（SIGNUP_TOP）—— 1 条
+-- ---------------------------------------------------------------------
+-- 演示报名入口。start_time 刻意不设：报名类活动无开售期概念，
+-- 且与上面两条保持「永不过期」的一致口径。
+-- =====================================================================
+
+INSERT IGNORE INTO `banner` (
+  `id`, `title`, `image_url`,
+  `position`, `jump_type`, `jump_value`, `event_id`,
+  `start_time`, `end_time`, `sort`, `status`,
+  `created_at`, `updated_at`,
+  `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(
+  9006000000000000004,
+  'Coser 团体报名通道已开启',
+  'demo://banner/coser-signup',
+  'SIGNUP_TOP',
+  'NONE',
+  NULL,
+  NULL,
+  NULL, NULL,
+  10,
+  'ONLINE',
+  NOW(), NOW(),
+  NULL, NULL, 0, 0
+);
+
+-- ---- 原 V15：演示活动 cover_url 占位修正 ----
+UPDATE `event`
+SET `cover_url` = 'demo://cover/summer'
+WHERE `id` = 9001000000000000001
+  AND `cover_url` LIKE '%example-manzhan%';
+
+-- ---------- 冬日漫展·星光剧场（9001000000000000002）----------
+UPDATE `event`
+SET `cover_url` = 'demo://cover/winter'
+WHERE `id` = 9001000000000000002
+  AND `cover_url` LIKE '%example-manzhan%';
+
+-- ---- 原 V16：图片 URL 归一化 ----
+UPDATE `banner`
+SET `image_url` = CONCAT('/demo/', SUBSTRING(`image_url`, 8), '.svg')
+WHERE `image_url` LIKE 'demo://%';
+
+UPDATE `event`
+SET `cover_url` = CONCAT('/demo/', SUBSTRING(`cover_url`, 8), '.svg')
+WHERE `cover_url` LIKE 'demo://%';
+
+-- ---- 2) 形状 3：裸 objectKey → 站内路径（仅公开 bizType）------------------------
+-- SUBSTRING_INDEX(..., '/', 2) 取前两段，SUBSTRING_INDEX(..., '/', -2) 取后两段，
+-- 等价于把 'avatar/202610/u.jpg' 重写为 '/api/public/file/avatar/202610/u.jpg'。
+-- CONCAT 前缀与 StorageProperties#publicUrlPrefix 默认值一致；
+-- 运营若改了该配置，需同步改这里（迁移是历史数据的一次性归一，不读配置）。
+UPDATE `user`
+SET `avatar_url` = CONCAT('/api/public/file/', `avatar_url`)
+WHERE `avatar_url` REGEXP '^(avatar|cover|banner)/[0-9]{6}/[A-Za-z0-9._-]+$';
+
+UPDATE `event`
+SET `cover_url` = CONCAT('/api/public/file/', `cover_url`)
+WHERE `cover_url` REGEXP '^(avatar|cover|banner)/[0-9]{6}/[A-Za-z0-9._-]+$';
+
+UPDATE `banner`
+SET `image_url` = CONCAT('/api/public/file/', `image_url`)
+WHERE `image_url` REGEXP '^(avatar|cover|banner)/[0-9]{6}/[A-Za-z0-9._-]+$';
+
+-- signup_item.cover_url（项目封面）同理：
+UPDATE `signup_item`
+SET `cover_url` = CONCAT('/api/public/file/', `cover_url`)
+WHERE `cover_url` REGEXP '^(avatar|cover|banner)/[0-9]{6}/[A-Za-z0-9._-]+$';
+
+-- ---- 4) 形状 2：管理端自上传的两段地址 → 同样挪到 /api/public/file ----------------
+-- 旧值 '/api/admin/common/download/202610/u.png' 只在管理端 :8081 上有路由；
+-- 小程序连的是 C 端 :8080，用旧值必然裂图。统一改写到两个应用都提供的公开端点。
+-- 注：这批文件本来就是匿名可读的（/api/admin/common/download/*.jpg 早已在
+-- SecurityConfig 白名单里），改写只是换入口，不扩大匿名可读范围。
+-- 只改图片扩展名：pdf / csv 仍需登录下载，路径语义不同，不能一并挪走。
+UPDATE `banner`
+SET `image_url` = REPLACE(`image_url`, '/api/admin/common/download/', '/api/public/file/')
+WHERE `image_url` REGEXP '^/api/admin/common/download/[0-9]{6}/[A-Za-z0-9._-]+\\.(jpg|jpeg|png|gif|webp)$';
+
+UPDATE `event`
+SET `cover_url` = REPLACE(`cover_url`, '/api/admin/common/download/', '/api/public/file/')
+WHERE `cover_url` REGEXP '^/api/admin/common/download/[0-9]{6}/[A-Za-z0-9._-]+\\.(jpg|jpeg|png|gif|webp)$';
+
+UPDATE `user`
+SET `avatar_url` = REPLACE(`avatar_url`, '/api/admin/common/download/', '/api/public/file/')
+WHERE `avatar_url` REGEXP '^/api/admin/common/download/[0-9]{6}/[A-Za-z0-9._-]+\\.(jpg|jpeg|png|gif|webp)$';
+
+UPDATE `signup_item`
+SET `cover_url` = REPLACE(`cover_url`, '/api/admin/common/download/', '/api/public/file/')
+WHERE `cover_url` REGEXP '^/api/admin/common/download/[0-9]{6}/[A-Za-z0-9._-]+\\.(jpg|jpeg|png|gif|webp)$';
 
