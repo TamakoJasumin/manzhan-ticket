@@ -18,6 +18,14 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "manzhan.storage")
 public class StorageProperties {
 
+    /**
+     * 签名密钥的<b>默认值</b>，供 {@link StorageKeyGuard} 判断「是否沿用了默认值」。
+     *
+     * <p>提成常量而不是让校验方再写一遍字面量：两处各写一份必然漂移，
+     * 而「判断用的字面量」与「被判断的字段」必须永远一致。
+     */
+    public static final String DEFAULT_SIGN_KEY = "manzhan-local-storage-sign-key-change-me-please";
+
     /** 存储类型：local 本地磁盘（默认）/ oss 对象存储（后续批次） */
     private String type = "local";
 
@@ -32,6 +40,37 @@ public class StorageProperties {
 
     /** 「签名 URL」默认有效期（秒） */
     private long urlTtlSeconds = 3600;
+
+    /**
+     * 孤儿文件保留天数：GC 任务只回收「创建已超 N 天 <b>且</b> 近期无访问 <b>且</b> 无引用」的文件。
+     *
+     * <p><b>默认 90 天的依据</b>：被引用中或近 90 天仍被签发访问的文件<b>永不删除</b>；
+     * 90 天只作用于「没人引用、也没人再看过」的一批。
+     * 取 90 而非 30，是因为本项目的材料里含身份证件、cos 作品集等<b>敏感影像</b>，
+     * 过短的窗口可能在合规复查期之前就把原件抹掉；取 90 也不做更长，
+     * 因为磁盘增长的主要来源恰恰是「传错重传」这类短期垃圾。
+     *
+     * <p><b>可调</b>：合规口径会变（留存期限属合规裁决），故做成配置而不是常量。
+     */
+    private int gcRetentionDays = 90;
+
+    /**
+     * 是否允许「同内容文件复用同一实体」（指纹去重开关）。
+     *
+     * <p><b>默认 false —— 刻意不合并</b>。开启后会把 B 用户的材料指向 A 用户首次上传的实体：
+     * <ul>
+     *   <li>{@code signup_material.file_url} 指向的是<b>别人</b>的证件影像，
+     *       而 {@code signup_material.user_id} 记的是「谁提交了这份材料」——
+     *       两个语义分裂，合规问询时要解释「这份文件是谁传的」会非常别扭；</li>
+     *   <li>台账的 {@code created_by} 语义也会从「上传人」变成「首次上传者」。</li>
+     * </ul>
+     * 收益仅是省一点磁盘，而「材料上限被同一份文件刷满」这个问题
+     * 已在 {@code SignupSubmitService#validateMaterials} 用「同一次提交 fileUrl 互不相同」
+     * 正面解决，<b>不需要</b>靠实体复用来兜。故本开关只作为将来需要时的预留，
+     * 当前<b>没有任何代码消费它</b>——这本身是刻意的：留一个语义明确、
+     * 默认关闭的旋钮，好过留一段语义暧昧的自动合并逻辑。
+     */
+    private boolean dedupeEnabled = false;
 
     /**
      * 「签名 URL」的前端可见路径前缀。
@@ -88,5 +127,5 @@ public class StorageProperties {
      * <p>生产环境应通过环境变量 {@code STORAGE_SIGN_KEY} 覆盖（≥32 字符）；
      * 默认值仅用于本地联调，生产沿用默认值等于签名可被伪造。
      */
-    private String signKey = "manzhan-local-storage-sign-key-change-me-please";
+    private String signKey = DEFAULT_SIGN_KEY;
 }

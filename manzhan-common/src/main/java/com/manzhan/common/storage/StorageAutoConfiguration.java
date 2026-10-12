@@ -5,6 +5,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 
 /**
  * 文件存储自动装配。
@@ -31,6 +32,22 @@ public class StorageAutoConfiguration {
     @ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "local", matchIfMissing = true)
     public FileStorage localFileStorage(StorageProperties properties) {
         return new LocalFileStorage(properties);
+    }
+
+    /**
+     * 签名密钥的生产档校验（fail-fast）。
+     *
+     * <p>注册为 Bean 而不是写在 {@code StorageProperties} 的 {@code @PostConstruct}：
+     * {@code @ConfigurationProperties} 类不是 Spring 管理的生命周期回调目标，
+     * 其上的 {@code @PostConstruct} 不会被调用；{@code @Validated} 也表达不了
+     * 「不等于默认值」这类语义。详见 {@link StorageKeyGuard} 类注释。
+     *
+     * <p><b>两个应用都要注册</b>：它们各自的签名端点用同一把密钥，
+     * 任一端漏校验都等于没校验。
+     */
+    @Bean
+    public StorageKeyGuard storageKeyGuard(StorageProperties properties, Environment environment) {
+        return new StorageKeyGuard(properties, environment);
     }
 
     /**
