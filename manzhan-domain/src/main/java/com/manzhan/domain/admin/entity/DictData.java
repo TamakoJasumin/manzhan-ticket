@@ -33,8 +33,14 @@ public class DictData extends BaseEntity {
     /** 排序 */
     private Integer sort;
 
-    /** 前端标签样式（如 success / danger，对应 Arco Tag 类型） */
-    private String cssClass;
+    /** 前端标签样式。
+ *
+ *  <p>⚠️ <b>取值必须是 Arco {@code <a-tag>} 的 13 个合法色相名</b>
+ * （red/orangered/orange/gold/lime/green/cyan/blue/arcoblue/purple/pinkpurple/magenta/gray），
+ *  <b>不是</b> success / warning / danger 这类语义名。Arco 把 color 当类名片段拼接，
+ *  传语义名会静默渲染成无背景空白块。写入侧由
+ *  {@code DictService#assertCssClassValid} 强制校验（错误码 40072）。 */
+private String cssClass;
 
     /** 是否系统内置 */
     private Boolean isSystem;
@@ -44,4 +50,7 @@ public class DictData extends BaseEntity {
 
     /** 备注 */
     private String remark;
+
+    /** 状态：ENABLED 启用 / DISABLED 停用（与 {@link DictType#STATUS_ENABLED} 同值域） */
+    public static final String STATUS_ENABLED = "ENABLED";
 }

@@ -8,6 +8,7 @@ import com.manzhan.common.core.R;
 import com.manzhan.domain.admin.entity.DictData;
 import com.manzhan.domain.admin.entity.DictType;
 import com.manzhan.domain.admin.service.DictService;
+import com.manzhan.domain.dict.DictEntry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,14 +24,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * 系统管理 · 数据字典（SYS-20 ~ SYS-22，ADM-A07）。
  *
- * <p>错误码 40068/40069/40070 为契约未登记的实现补充（见 DictService 类注释）。
- * 字典列表/项直接返回实体（字段与 schema 一致）。
+ * <p>错误码 40068/40069/40070/40073/40074 为契约未登记的实现补充（见 DictService 类注释）。
+ * 字典列表/项直接返回实体（字段与 schema 一致）；渲染用的批量读（API-SYS-24）
+ * 返回 {@link DictItemVo} —— 它来自缓存快照，没有 id / version。
  */
 @RestController
 @RequestMapping("/api/admin/system/dicts")
@@ -98,6 +102,51 @@ public class SystemDictController {
     @Operation(summary = "字典项列表", description = "按字典编码查全量项，sort 升序")
     public R<List<DictData>> items(@PathVariable String dictCode) {
         return R.ok(dictService.itemsOf(dictCode));
+    }
+
+    /**
+     * API-SYS-24：<b>批量</b>取多个字典编码的渲染用数据。
+     *
+     * <p><b>为什么要批量</b>：管理端单个列表页要同时渲染订单状态、票券状态、
+     * 退款状态、报名状态等七八组标签，逐个调 {@code /{dictCode}/items}
+     * 就是七八次往返；本接口一次拿回全部。
+     *
+     * <p><b>与 API-SYS-21 的分工</b>：21 是「字典维护页」用的，要全字段
+     * （id / version / 停用项都在，直查不走缓存）；23 是「业务页面渲染」用的，
+     * 只要文案 / 排序 / 标签色，走缓存快照。前端接入字典时<b>一律用 23</b>。
+     *
+     * <p><b>路径形状刻意是 {@code /dicts/batch} 而不是 {@code /dicts/{dictCode}/batch}</b>：
+     * 后者的字面量 {@code batch} 会被 {@code {dictCode}} 变量吞掉，
+     * 语义上与真实字典编码无法区分 —— 这正是 API-SYS-22 踩过的同一个坑
+     * （字典项删除曾误写成 {@code /{id}/items}）。Spring 对字面量路径的匹配优先级
+     * 高于变量路径，故 {@code GET /dicts/batch} 会正确命中本方法而非
+     * {@code /{dictCode}/items}。
+     */
+    @GetMapping("/batch")
+    @PreAuthorize("@admAuth.has('adm:system:dict:view')")
+    @Operation(summary = "批量字典项（渲染用）",
+            description = "codes 为逗号分隔的字典编码；返回 dictCode → 启用中的项（sort 升序）；未知编码返回空数组")
+    public R<Map<String, List<DictItemVo>>> batch(@RequestParam String codes) {
+        List<String> requested = Arrays.stream(codes.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        Map<String, List<DictEntry>> raw = dictService.itemsForRender(requested);
+        Map<String, List<DictItemVo>> body = new LinkedHashMap<>();
+        raw.forEach((code, items) -> body.put(code, items.stream()
+                .map(e -> new DictItemVo(e.value(), e.label(), e.sort(), e.cssClass()))
+                .toList()));
+        return R.ok(body);
+    }
+
+    /**
+     * 渲染用字典项视图（API-SYS-24）。
+     *
+     * <p><b>刻意不返回 {@code id} / {@code version}</b>：渲染用数据来自缓存快照，
+     * 快照里没有这两列（见 {@code DictEntry}）；返回它们反而会让调用方
+     * 误以为拿到的 id 可以直接用于写操作，而那会打到一条可能已过期的行上。
+     */
+    public record DictItemVo(String value, String label, Integer sort, String cssClass) {
     }
 
     /** SYS-22：新增字典项。 */

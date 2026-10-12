@@ -79,6 +79,19 @@ public final class RedisPrefix {
     /** 存储签名令牌：biz:storage:sign:{key}（本地存储的短期「签名 URL」令牌） */
     public static final String BIZ_STORAGE_SIGN = BIZ + "storage:sign:";
 
+    /** 敏感词缓存刷新广播：biz:sensitive:refresh:topic（Redisson RTopic 频道名，非普通 key，
+     *  读写统一收敛在 manzhan-domain 的 SensitiveWordCacheSupport） */
+    public static final String BIZ_SENSITIVE_REFRESH_TOPIC = BIZ + "sensitive:refresh:topic";
+
+    /** 字典缓存刷新广播：biz:dict:refresh:topic（Redisson RTopic 频道名，非普通 key，
+     *  读写统一收敛在 manzhan-domain 的 DictCacheSupport）。
+     *
+     *  <p>管理端是字典的唯一写入方，C 端是纯读方，两者是两个独立进程 ——
+     *  Spring 的 ApplicationEventPublisher 只在单 JVM 内有效，必须走 RTopic 才能跨应用失效。
+     *  快照本身放<b>各实例的本地内存</b>（231 条约几十 KB，够小到不值得走网络），
+     *  故本频道承载的是「失效通知」而非数据。 */
+    public static final String BIZ_DICT_REFRESH_TOPIC = BIZ + "dict:refresh:topic";
+
     private RedisPrefix() {
     }
 

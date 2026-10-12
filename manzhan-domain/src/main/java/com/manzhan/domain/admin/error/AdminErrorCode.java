@@ -66,7 +66,29 @@ public enum AdminErrorCode implements ErrorCode {
     DICT_DUPLICATED(40069, "字典编码或字典项取值已存在", 400),
 
     /** 400：字典类型下存在字典项，无法删除 */
-    DICT_IN_USE(40070, "字典类型下存在字典项，请先删除字典项", 400);
+    DICT_IN_USE(40070, "字典类型下存在字典项，请先删除字典项", 400),
+
+    /**
+     * 400：系统内置字典项的 {@code value} 不可修改。
+     *
+     * <p>为什么单独一个码而不复用 {@link #DICT_SYSTEM_PROTECTED}：两者防线不同。
+     * 40068 防的是「删掉 / 停用整个内置字典」，而本码防的是**改掉一个已有业务数据的
+     * 取值名**——那是静默的数据损坏：业务表里存的是 {@code PENDING_PAY}，
+     * 字典改成 {@code WAIT_PAY} 后该状态在下拉里消失、列表标签退化成原始值，
+     * 且没有任何报错。故必须给出可区分的提示，让运营知道该改的是文案（label）不是取值。
+     */
+    DICT_VALUE_IMMUTABLE(40073, "系统内置字典项的取值不可修改，如需调整请改展示名", 400),
+
+    /**
+     * 400：{@code css_class} 不在 Arco a-tag 合法色相名白名单内。
+     *
+     * <p>Arco 把 {@code <a-tag color="x">} 的 color 当**类名片段**拼接
+     * （{@code class="arco-tag arco-tag-x"}），而 TAG_COLORS 只有 13 个色相名，
+     * 不含 success / warning / danger 这类语义名。传语义名会**静默**渲染成
+     * 无背景的空白块——TS 不报错、构建不报错、页面也不报错。
+     * 故在写入口按白名单拦截，宁可报错也不要留一个看不见的问题。
+     */
+    DICT_CSS_CLASS_INVALID(40074, "标签样式须为 Arco 合法色相名（red/orange/green/gray/arcoblue 等）", 400);
 
     private final int code;
     private final String message;

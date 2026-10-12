@@ -67,10 +67,12 @@ public class SecurityConfig {
      *   <li>{@code GET /api/events/{id}/messages}（031）——
      *       <b>只有 GET</b>；同路径的 POST（032）仍需登录；</li>
      *   <li>{@code GET /api/cms/config}（114）、{@code GET /api/cms/agreement}（115）——
-     *       <b>2026-10-09 新增</b>，协议与客服方式属合规/可达性要求，未登录也须可读。</li>
+     *       <b>2026-10-09 新增</b>，协议与客服方式属合规/可达性要求，未登录也须可读；
+ *       <br>{@code GET /api/dict}（117）、{@code GET /api/dict/{dictCode}}（116）——
+     *       <b>2026-10-13 新增</b>，字典是前端文案的统一来源，游客首屏同样需要。</li>
      * </ul>
      *
-     * <p>其余 34 个接口全部 {@code authenticated()}。
+     * <p>其余接口一律 {@code authenticated()}。
      */
     /**
      * 免登录白名单：<b>浏览类（GET）</b>。
@@ -108,7 +110,18 @@ public class SecurityConfig {
             //   ★ 安全前提：BannerController 只读且只暴露 ONLINE 状态的 Banner
             //   （过滤在 PublicBannerService#list 内完成），该路径下不存在任何写端点
             //   （写入唯一入口在管理端 /api/admin/cms）。
-            "/api/banners"
+            "/api/banners",
+            // API-C-116 / C-125 通用字典（2026-10-13 随字典实装由「需登录」改为免登录）。
+            // ★ 为什么必须免登录：小程序首屏的首页 / 活动列表 / 活动详情都要按
+            //   event_status / ticket_status / signup_item_status 渲染文案，
+            //   要求登录意味着**游客第一屏全是原始枚举值**（ON_SALE 而不是「已上架」）。
+            //   与 /api/cms/config、/api/banners 放行的理由同源：未登录用户同样需要看懂页面。
+            // ★ 安全前提：字典是纯展示元数据（label / sort / 标签色），不含 remark /
+            //   isSystem 等内部字段，也不含任何用户数据；且 DictController **只有 GET、
+            //   没有写端点**（唯一写入口在管理端 /api/admin/system/dicts），
+            //   故免登录不扩大任何数据面。
+            "/api/dict",
+            "/api/dict/**"
     };
 
     /**
