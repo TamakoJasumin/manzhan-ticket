@@ -2,12 +2,16 @@ package com.manzhan.domain.message.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.message.entity.SensitiveWord;
 import com.manzhan.domain.message.error.MessageErrorCode;
 import com.manzhan.domain.message.mapper.SensitiveWordMapper;
 import com.manzhan.domain.message.model.SensitiveWordImportResult;
+import org.redisson.api.RedissonClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -22,14 +26,15 @@ import java.util.Set;
  * <b>先按 word 去重（批次内 + 库内），只插入不存在的词</b>，并把被跳过的词原样回给前端；
  * 全部被跳过（一个都没写进去）时抛 {@code 40813}（契约 MSG-05 的错误码）。
  *
- * <p><b>关于「立即刷新缓存」</b>：契约 MSG-05 的措辞「新增/批量导入敏感词（立即刷新缓存）」
- * 假定存在一个敏感词缓存组件。当前项目<b>没有</b> C 端敏感词过滤缓存实现，
- * 故这里不凭空造一个 Redis key，而是留出语义明确的空实现
- * {@link #refreshSensitiveWordCache()}；待 C 端接入敏感词过滤并引入缓存后在此落地，
- * 调用点位保持不变（见该方法注释）。
+ * <p><b>关于「立即刷新缓存」</b>：契约 MSG-05 的措辞「新增/批量导入敏感词（立即刷新缓存）」。
+ * 词表缓存由 {@link SensitiveWordCacheSupport} 提供（本地缓存 + RTopic 广播失效 + TTL 兜底），
+ * {@link #refreshSensitiveWordCache()} 已实现为「evict 自身 + publish 刷新广播」，
+ * 见 {@link SensitiveWordCacheSupport} 的方案说明。
  */
 @Service
 public class SensitiveWordService {
+
+    private static final Logger log = LoggerFactory.getLogger(SensitiveWordService.class);
 
     /** 单次导入的词数上限（保护数据库与请求体，超限提示分批） */
     private static final int MAX_IMPORT_SIZE = 1000;
@@ -41,9 +46,15 @@ public class SensitiveWordService {
     private static final String DEFAULT_REPLACEMENT = "***";
 
     private final SensitiveWordMapper sensitiveWordMapper;
+    private final SensitiveWordCacheSupport cacheSupport;
+    private final RedissonClient redissonClient;
 
-    public SensitiveWordService(SensitiveWordMapper sensitiveWordMapper) {
+    public SensitiveWordService(SensitiveWordMapper sensitiveWordMapper,
+                                SensitiveWordCacheSupport cacheSupport,
+                                RedissonClient redissonClient) {
         this.sensitiveWordMapper = sensitiveWordMapper;
+        this.cacheSupport = cacheSupport;
+        this.redissonClient = redissonClient;
     }
 
     /**
@@ -182,22 +193,28 @@ public class SensitiveWordService {
     }
 
     /**
-     * 【已知未完成点】刷新敏感词缓存。
+     * 刷新敏感词缓存（契约 MSG-05/06「立即刷新缓存」，2026-10-12 落地）。
      *
-     * <p>契约 MSG-05/06 要求词库变更后「立即刷新缓存」。当前项目既没有 C 端敏感词过滤组件，
-     * 也没有对应的缓存 key 约定，这里<b>刻意不实现</b>（不造一个没人读的 Redis key 冒充完成），
-     * 只保留调用点位与中文说明：
+     * <p>策略：evict 发布者自身本地缓存 + 经 Redisson RTopic 广播，
+     * 让 api-admin 与 api-c 的所有实例（含未收到消息期间的兜底场景见 TTL）失效词表，
+     * 下一次 {@link #scan} 触发重新查库。方案细节见 {@link SensitiveWordCacheSupport}。
      *
-     * <pre>
-     *   待 C 端接入敏感词过滤（如在 manzhan-api-c 引入基于 Aho-Corasick 的过滤器，
-     *   以 biz:sensitive:words 之类的 key 缓存词表）后，本方法应改为：
-     *     1) 删除/重建该缓存；或 2) 发布词表变更事件由 C 端各实例自行 reload。
-     * </pre>
+     * <p><b>失败语义</b>：广播发送失败只记日志、不抛出 —— pub/sub 丢失时
+     * 各实例由 60s TTL 兜底自动重查，最坏「准实时生效」，绝不能让
+     * 「导入敏感词成功」因 Redis 抖动整体失败。
      *
-     * <p>在此之前词库变更对新留言的下一次生效（无缓存即实时读表）。
+     * <p><b>事务边界</b>：当前调用点位（importWords / updateStatus）无类级事务包裹，
+     * 在方法末尾调用天然安全；若将来为它们加 @Transactional，
+     * 本方法必须挪到 afterCommit（TransactionSynchronization）中调用，
+     * 避免「广播已发、事务回滚」导致其他实例 reload 到旧词表。
      */
     private void refreshSensitiveWordCache() {
-        // no-op：等待 C 端敏感词过滤 + 词表缓存组件接入后实现，见方法注释。
+        try {
+            cacheSupport.evict(); // 发布者自身先失效
+            redissonClient.getTopic(RedisPrefix.BIZ_SENSITIVE_REFRESH_TOPIC).publish("refresh");
+        } catch (Exception ex) {
+            log.warn("敏感词缓存刷新广播失败（将由本地缓存 TTL 兜底恢复）", ex);
+        }
     }
 
     private String normalizeLevel(String level) {
@@ -242,10 +259,11 @@ public class SensitiveWordService {
      *       因为漏放违规内容的后果（合规风险）远大于误拦（用户改一下措辞）。</li>
      * </ul>
      *
-     * <p><b>性能</b>：朴素子串匹配是 {@code O(词数 × 内容长度)}。
-     * 词库是千级、留言 1000 字，最坏约 10^6 次字符比较，单次请求可接受；
-     * 词库上万后应改为 Aho-Corasick 自动机（升级时只需替换本方法实现，
-     * 调用方不受影响 —— 这也是把方法收敛在此处的收益）。
+     * <p><b>性能</b>：启用词表经 {@link SensitiveWordCacheSupport} 本地缓存
+     * （RTopic 广播失效 + TTL 兜底），命中时零 DB/网络开销；
+     * 匹配本身仍是朴素子串 {@code O(词数 × 内容长度)}——词库千级、留言 1000 字，
+     * 最坏约 10^6 次字符比较，单次请求可接受；词库上万后应改为 Aho-Corasick 自动机
+     * （升级时只需替换本方法实现，调用方不受影响 —— 这也是把方法收敛在此处的收益）。
      *
      * @param content 待检内容（可空）
      * @return 命中的词（按词库 id 升序，保证结果稳定可测）；未命中返回空列表
@@ -255,10 +273,7 @@ public class SensitiveWordService {
             return List.of();
         }
         String lowerContent = content.toLowerCase();
-        List<SensitiveWord> enabled = sensitiveWordMapper.selectList(
-                new LambdaQueryWrapper<SensitiveWord>()
-                        .eq(SensitiveWord::getStatus, SensitiveWord.STATUS_ENABLED)
-                        .orderByAsc(SensitiveWord::getId));
+        List<SensitiveWord> enabled = cacheSupport.getEnabledWords();
         List<SensitiveWord> hits = new ArrayList<>();
         for (SensitiveWord word : enabled) {
             String target = word.getWord();
