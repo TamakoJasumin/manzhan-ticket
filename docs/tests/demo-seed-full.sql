@@ -51,7 +51,9 @@
 --   9030 admin_operation_log / 9031 admin_login_log / 9032 stock_adjust_log
 --   9033 export_task / 9034 coupon / 9035 coupon_grant / 9036 redeem_code
 --   9037 notice / 9038 sensitive_word / 9039 cms_config
---   9040 dict_type / 9041 dict_data
+--   9040 dict_type / 9041 dict_data —— ⚠️ 2026-10-13 字典实装后**本文件不再种字典**
+--   （全量 64 组由 manzhan-common 的 V4__dict_seed.sql 承担，demo 与生产同源）；
+--   开头仍保留这两段的 DELETE，用于清理历史版本导入过的 5 组。
 --
 -- 【幂等】全文件 INSERT 均为 INSERT IGNORE；开头 DELETE 仅清理本文件自己的
 --        ID 段，不碰 V12/V14/V15 的 9001~9006 演示数据，也不动 admin_user.id=1。
@@ -94,6 +96,10 @@ DELETE FROM `redeem_code`         WHERE `id` BETWEEN 9036000000000000001 AND 903
 DELETE FROM `notice`              WHERE `id` BETWEEN 9037000000000000001 AND 9037000000000000099;
 DELETE FROM `sensitive_word`      WHERE `id` BETWEEN 9038000000000000001 AND 9038000000000000099;
 DELETE FROM `cms_config`          WHERE `id` BETWEEN 9039000000000000001 AND 9039000000000000099;
+-- dict_type / dict_data 的 9040/9041 段清理**保留**：那 5 组种子本文件不再种了
+--   （改由 V4__dict_seed.sql 承担），但已导入过旧版本文件的库必须先清掉，
+--   否则 uk_dict_type_code 冲突会让 V3 的 INSERT IGNORE 跳过这 5 组，
+--   留下旧文案与「success/danger」这类 Arco 无效标签色。
 DELETE FROM `dict_data`           WHERE `id` BETWEEN 9041000000000000001 AND 9041000000000000099;
 DELETE FROM `dict_type`           WHERE `id` BETWEEN 9040000000000000001 AND 9040000000000000099;
 DELETE FROM `banner`              WHERE `id` BETWEEN 9006000000000000011 AND 9006000000000000099;
@@ -2205,7 +2211,7 @@ INSERT IGNORE INTO `redeem_code` (
 
 
 -- =====================================================================
--- 十五、内容管理（notice / cms_config / dict_type / dict_data / banner 补充）
+-- 十五、内容管理（notice / cms_config / banner 补充；字典见下方说明，已移交 V3）
 -- =====================================================================
 INSERT IGNORE INTO `notice` (
   `id`, `title`, `notice_type`, `content`, `event_id`, `start_time`, `end_time`,
@@ -2291,44 +2297,15 @@ INSERT IGNORE INTO `cms_config` (
  DATE_SUB(NOW(), INTERVAL 30 DAY), NOW(), 9029000000000000003, 9029000000000000003, 0, 0);
 
 
--- 字典：把散落在 VARCHAR 里的枚举集中登记，便于管理端「字典管理」页有数据
---   pass_type 字典由 V12 已种（dict_type.id = 9004000000000000001），此处不重复
-INSERT IGNORE INTO `dict_type` (`id`, `dict_code`, `dict_name`, `is_system`, `status`, `remark`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `deleted`) VALUES
-(9040000000000000001, 'order_status', '订单状态', 0, 'ENABLED', 'order.status 的取值域', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9040000000000000002, 'ticket_status', '票券状态', 0, 'ENABLED', 'ticket.status 的取值域', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9040000000000000003, 'refund_status', '退款状态', 0, 'ENABLED', 'refund_apply.status 的取值域', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9040000000000000004, 'event_status', '活动状态', 0, 'ENABLED', 'event.status 的取值域', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9040000000000000005, 'signup_status', '报名状态', 0, 'ENABLED', 'signup_record.status 的取值域', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0);
-
-INSERT IGNORE INTO `dict_data` (`id`, `dict_code`, `dict_type_id`, `label`, `value`, `sort`, `css_class`, `is_system`, `status`, `remark`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `deleted`) VALUES
-(9041000000000000001, 'order_status', 9040000000000000001, '待支付', 'PENDING_PAY', 1, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000002, 'order_status', 9040000000000000001, '已支付', 'PAID', 2, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000003, 'order_status', 9040000000000000001, '已关闭', 'CLOSED', 3, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000004, 'order_status', 9040000000000000001, '退款处理中', 'REFUND_APPLYING', 4, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000005, 'order_status', 9040000000000000001, '已退款', 'REFUNDED', 5, 'danger', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000006, 'order_status', 9040000000000000001, '已完成', 'COMPLETED', 6, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000007, 'ticket_status', 9040000000000000002, '待使用', 'UNUSED', 1, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000008, 'ticket_status', 9040000000000000002, '已使用', 'USED', 2, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000009, 'ticket_status', 9040000000000000002, '已失效', 'EXPIRED', 3, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000010, 'ticket_status', 9040000000000000002, '转让中', 'TRANSFERRING', 4, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000011, 'ticket_status', 9040000000000000002, '已转让', 'TRANSFERRED', 5, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000012, 'ticket_status', 9040000000000000002, '已作废', 'VOIDED', 6, 'danger', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000013, 'refund_status', 9040000000000000003, '待初审', 'APPLIED', 1, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000014, 'refund_status', 9040000000000000003, '待复核', 'FIRST_APPROVED', 2, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000015, 'refund_status', 9040000000000000003, '复核通过', 'APPROVED', 3, 'primary', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000016, 'refund_status', 9040000000000000003, '退款中', 'REFUNDING', 4, 'primary', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000017, 'refund_status', 9040000000000000003, '已退款', 'REFUNDED', 5, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000018, 'refund_status', 9040000000000000003, '退款失败待人工', 'FAILED', 6, 'danger', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000019, 'refund_status', 9040000000000000003, '已驳回', 'REJECTED', 7, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000020, 'event_status', 9040000000000000004, '草稿', 'DRAFT', 1, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000021, 'event_status', 9040000000000000004, '待审核', 'PENDING_REVIEW', 2, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000022, 'event_status', 9040000000000000004, '已上架', 'ON_SALE', 3, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000023, 'event_status', 9040000000000000004, '已下架', 'OFF_SHELF', 4, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000024, 'event_status', 9040000000000000004, '已结束', 'FINISHED', 5, 'gray', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000025, 'signup_status', 9040000000000000005, '申请中', 'PENDING', 1, 'warning', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000026, 'signup_status', 9040000000000000005, '已通过', 'APPROVED', 2, 'success', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000027, 'signup_status', 9040000000000000005, '已退回', 'RETURNED', 3, 'warning', 0, 'ENABLED', '可修改后重提', DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0),
-(9041000000000000028, 'signup_status', 9040000000000000005, '未通过', 'REJECTED', 4, 'danger', 0, 'ENABLED', NULL, DATE_SUB(NOW(), INTERVAL 60 DAY), NOW(), 1, 1, 0, 0);
+-- 字典：全部 64 组已由 manzhan-common/src/main/resources/db/migration/V4__dict_seed.sql 种入
+--   （2026-10-13 字典实装）。本文件**不再种字典**。
+--
+--   此前这里另种了 5 组（order_status / ticket_status / refund_status / event_status /
+--   signup_status，id 段 9040/9041），注释自承「便于管理端字典管理页有数据」——那是为了让
+--   页面不空而种，不是为了被消费，于是与 V3 的正式种子形成了两份来源，且已实测到文案漂移：
+--       refund_apply.status.APPROVED  本文件「复核通过」 vs 当时的 status-map「已通过」
+--   两份来源里失败的是「更早写入的那份」不可见 —— 静默、不报错、只在用户眼前发生。
+--   故删除。demo 档位的字典数据现在与生产同源（都来自 V3）。
 
 
 SET FOREIGN_KEY_CHECKS = 1;

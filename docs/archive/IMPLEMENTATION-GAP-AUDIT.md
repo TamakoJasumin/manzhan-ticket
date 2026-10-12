@@ -301,7 +301,7 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 
 | 冲突点 | 两处原文 | 建议修法 | 影响 |
 |---|---|---|---|
-| 表清单 | **A**：实际 MariaDB `manzhan_ticket` 库 **40** 张表；`docs/schema.sql` **40** 张（`CREATE TABLE` 计数），两者**逐表列名零差异**<br>**B**：`DATA-MODEL.md §4` 表清单总览与 §5 字段级定义均只有 **33** 张 | 补 §4 / §5 共 7 张表的定义 | C 端按 DATA-MODEL 建实体会漏 7 张表；其中 `signup_checkin`、`sensitive_word`、`coupon*` 等已被管理端接口实际读写 |
+| 表清单 | **A**：实际 MariaDB `manzhan_ticket` 库 **40** 张表；`manzhan-common/src/main/resources/db/migration/V1__baseline.sql` **40** 张（`CREATE TABLE` 计数），两者**逐表列名零差异**<br>**B**：`DATA-MODEL.md §4` 表清单总览与 §5 字段级定义均只有 **33** 张 | 补 §4 / §5 共 7 张表的定义 | C 端按 DATA-MODEL 建实体会漏 7 张表；其中 `signup_checkin`、`sensitive_word`、`coupon*` 等已被管理端接口实际读写 |
 | 缺登记的 7 张表 | `coupon`、`coupon_grant`、`export_task`、`notice`、`redeem_code`、`sensitive_word`、`signup_checkin`（均来自 V10 / V11 迁移） | — | 对应契约分组：`/marketing/**`（MKT-01~09）、`/report/**`（RPT-05/06）、`/signup/**`（SIG-12/13）、`/message/**`（MSG-04~06）、公告 |
 
 ### 5.6 `schema.sql` 的 JSON 列在 MariaDB 中落地为 `longtext`（非缺陷，需注明）

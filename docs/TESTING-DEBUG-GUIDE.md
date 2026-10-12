@@ -42,7 +42,12 @@
 | **`STORAGE_DIR`** | **两端必须同一个绝对路径** | 真实 local.yml 里 C 端是相对路径 `uploads`，管理端**完全未配置**（走 `application.yml` 默认 `uploads`）。相对路径按**各自进程的工作目录**解析 ⇒ 两个目录分叉，C 端上传的图管理端永远读不到，**表现为列表页裂图而两边日志都干净** | 📖 C 端 `:72` + 管理端 `application.yml` |
 | **`SERVER_PORT`** | 两端 | 本机 shell 有 `SERVER__PORT=10026`，会被 Spring relaxed binding 吸走 | 📖 |
 
-### 1.2 两个会直接导致启动失败的细节
+### 1.2 三个会直接导致启动失败的细节
+
+> 🔴 **provider 必须显式声明（2026-10-12 B1 落地）**：`manzhan.wx.provider` 已无隐式默认——
+> 空白 / 非法取值由 `WxPayProviderStartupGuard`（BFPP 前置）在 Bean 实例化前拒绝启动并给出修复指引。
+> local.yml 显式 `stub`、demo.yml 显式 `demo`、prod/remote 显式 `real`，正常分档不受影响；
+> 新建 profile 或临时覆盖时记得带 `--manzhan.wx.provider=stub|demo|real`。
 
 1. **Redis 无密码时【不要写 `password` 键】**。写成 `password: ${REDIS_PASSWORD:}` 会被解析为**空字符串**（而非 null），Redisson 据此认为需要认证并发送 `AUTH`，Redis 返回
    `ERR AUTH <password> called without any password configured` → 启动失败。
@@ -119,10 +124,10 @@ mysql -h 127.0.0.1 -u root -proot manzhan_ticket -e "DELETE FROM admin_user WHER
 ## 3. 启动
 
 ```bash
-cd D:/Project/ticket/manzhan-ticket
+cd F:/ticket/manzhan-ticket
 
 # 两端共用的上传目录（必须是同一个绝对路径，见 §1.1）
-export STORAGE_DIR=D:/Project/ticket/manzhan-ticket/uploads
+export STORAGE_DIR=F:/ticket/manzhan-ticket/uploads
 
 # C 端 → 8080（WX_APP_SECRET 必填，缺失即启动失败）
 SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local WX_APP_SECRET=<你的小程序 AppSecret> \
@@ -253,6 +258,36 @@ GET /api/banners
 > `manzhan_ticket_demo` 与 6 个环境变量（含两个**必须互不相等**的二维码签名盐）。
 > 完整步骤见 `manzhan-api-c/src/main/resources/application-demo.yml` 文件尾注释（「使用方式 1~5」+「验收命令 ①~⑦」）。
 
+### 6.3 敏感词缓存刷新验证（双端闭环，✅ 2026-10-12 随 SensitiveWordCacheSupport 落地）
+
+> 背景：词表缓存在各实例本地（api-admin / api-c 共用 `SensitiveWordCacheSupport`），
+> 管理端改词库后经 Redisson RTopic（`biz:sensitive:refresh:topic`）广播失效，
+> pub/sub 丢失由 60s TTL 兜底。本节验证「立即刷新」契约（MSG-05/06）真实生效。
+
+前置：两端已启动（§3）、双端 token 已取（§5.1 / §5.2）、已有一个进行中（非 `FINISHED`）的活动。
+
+1. **导入新词**（管理端）：
+   ```bash
+   curl -s -X POST http://127.0.0.1:8081/api/admin/message/sensitive-words \
+     -H "Authorization: Bearer <管理端token>" -H 'Content-Type: application/json' \
+     -d '{"word":"测试敏感词XYZ","level":"REJECT"}'
+   ```
+2. **C 端立即发布含该词的留言（不重启、不等待）**：
+   ```bash
+   curl -s -X POST http://127.0.0.1:8080/api/events/{活动id}/messages \
+     -H "Authorization: Bearer <C端token>" -H 'Content-Type: application/json' \
+     -d '{"content":"这句话包含测试敏感词XYZ"}'
+   ```
+   预期：`interceptType=REJECT`、`status=HIDDEN`（拦截不展示、仍落库留痕）——
+   **证明广播失效生效**；`NONE`/`VISIBLE` 则说明缓存没刷新，转 §7 故障对照表。
+3. **停用该词后再发**：`PUT /api/admin/message/sensitive-words/{id}/status?status=DISABLED`
+   → C 端再发同词留言 → 预期 `interceptType=NONE`、`status=VISIBLE`（启停实时生效）。
+4. **TTL 兜底路径**（模拟 pub/sub 消息丢失）：重启 api-c → 不改词库直接发留言 →
+   首次 `scan` 走 miss 查库，行为与第 2 步一致；停用词同理最迟 60s 生效。
+5. **广播观察（可选）**：另开终端 `redis-cli SUBSCRIBE biz:sensitive:refresh:topic`，
+   重复第 1 步应收到 `refresh` 消息；同时两端日志出现
+   `敏感词缓存已刷新（收到广播 biz:sensitive:refresh:topic）`（INFO 级）。
+
 ---
 
 ## 7. 故障对照表
@@ -268,6 +303,7 @@ GET /api/banners
 | 启动报 `Config data resource [application-shared.yml] does not exist` | 跑过 `mvn -o clean compile` 清掉了 resources | 重跑完整 `compile`（不要 clean） |
 | 启动报 `Table "ADMIN_USER" not found` | 手工拼 classpath 时混进了 h2 | 从 classpath 排除 h2 |
 | 图片 401 / 页面裂图 | 两端图片白名单必须**逐条一致** | 核对两端 `SecurityConfig` 的图片白名单 |
+| 管理端导入/停用敏感词后 C 端扫描**不生效** | 广播失败或订阅未注册 | 两端日志搜 `敏感词缓存刷新广播失败`（WARN，Redis 抖动时出现）；60s 内会由本地缓存 TTL 兜底自动恢复，超 60s 仍不生效则确认 api-c 日志有 `敏感词缓存已刷新（收到广播`（INFO，订阅已注册的标志） |
 | 改了 C 端 `/uploads` 目录下的图，管理端看不到 | `STORAGE_DIR` 两端不一致导致目录分叉 | 两端注入**同一个绝对路径**（§1.1） |
 | 改了 `application-local.yml` 的 `crypto.*` 却**不生效** | 管理端真实 local.yml 里 `crypto:` 被误缩进到 `logging:` 之下，实际落到了 `logging.crypto.*` | 把该块移回 `manzhan:` 下（对照 `application-local.yml.example`）。**当前不影响启动**：`CryptoProperties` 三字段均有内置默认值且与 local.yml 想写的值完全相同，行为一致 —— 但将来改配置会**静默无效** |
 

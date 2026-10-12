@@ -442,8 +442,10 @@
 | `40067` | 200 | 该菜单已被角色引用，不可删除 | 菜单被 `admin_role_menu` 引用（ADM-A04） |
 | `40068` | 200 | 系统内置字典不可删除 | `dict_type.is_system = 1`（ADM-A07） |
 | `40069` | 200 | 字典项取值已存在 | `uk_dict_data_code_value` 冲突（ADM-A07） |
-| `40070` | 200 | 导出任务不存在或已过期 | 查询不存在的 `taskId` |
+| `40070` | 200 | 字典类型下存在字典项，请先删除字典项 | 删除 `dict_type` 时其下仍有 `dict_data`（`DictService#DICT_IN_USE`，⚠️ 2026-10-13 订正：原写「导出任务不存在或已过期」，与代码不符） |
 | `40071` | 200 | 对账文件解析失败 | 微信对账单格式异常（ADM-M05） |
+| `40073` | 200 | 系统内置字典项的取值不可修改，如需调整请改展示名 | 编辑 `is_system = 1` 的字典项且 `value` 变化（ADM-A07） |
+| `40074` | 200 | 标签样式须为 Arco 合法色相名 | `dict_data.css_class` 不在 13 色相名白名单内（ADM-A07） |
 
 ### 3.9 错误码统计
 
@@ -513,6 +515,7 @@
 | API-SYS-21 | GET | `/system/dicts/{dictCode}/items` | 字典项列表 | ADM-A07 | `adm:system:dict:view` | P1 |
 | API-SYS-22 | POST/PUT/DELETE | `/system/dicts`、`/system/dicts/{id}`、`/system/dicts/items/{id}`… | 字典维护（类型/项 CRUD；**字典项删除走 `/system/dicts/items/{id}`，非 `/{id}/items`**） | ADM-A07 | `adm:system:dict:edit` | P1 |
 | API-SYS-23 | GET | `/system/admins/{id}` | 管理员详情（编辑弹窗回显用；此前只有列表无详情） | ADM-A02 | `adm:system:admin:list` | P1 |
+| API-SYS-24 | GET | `/system/dicts/batch?codes=a,b,c` | **批量**字典项（**渲染用**，2026-10-13 新增）。返回 `{dictCode: [{value,label,sort,cssClass}]}`，走缓存快照；未知编码返回空数组不报错 | ADM-A07 | `adm:system:dict:view` | P1 |
 
 > **2026-10-12 订正**：`API-SYS-22` 原写 `/system/dicts/{id}/items`，
 > 而代码实为 `@DeleteMapping("/items/{id}")`（`SystemDictController:129`），
@@ -520,6 +523,29 @@
 > 功能一直正常，**仅路径写法不一致**；此处按**代码的真实形状**订正，
 > 避免前端照文档拼出 `/dicts/{id}/items` 得到 404。
 > 同批补登记 `API-SYS-23`（源码 `SystemAdminController` 的 `GET /{id}` 已实现，此前漏登记）。
+>
+> **2026-10-13 新增 API-SYS-24（字典实装）**：`GET /system/dicts/batch?codes=a,b,c`。
+>
+> - **为什么要批量**：单个列表页要同时渲染订单状态、票券状态、退款状态、报名状态等七八组标签，
+>   逐个调 API-SYS-21 就是七八次往返；批量一次拿回全部。
+> - **与 API-SYS-21 的分工**：21 服务「字典维护」页，要全字段（含 id / ersion 供乐观锁、
+>   含停用项以便重新启用），**直查不走缓存**；24 服务「业务页面渲染」，只要
+>   alue / label / sort / cssClass，**走缓存快照**。
+>   前端接入字典时**一律用 24**。
+> - **路径形状刻意是 /dicts/batch**，不是 /dicts/{dictCode}/batch：后者会被
+>   {dictCode} 变量吞掉、与真实字典编码无法区分——正是 API-SYS-22 踩过的同一个坑。
+> - **返回体刻意不含 id / ersion**：数据来自缓存快照，没有这两列；返回它们会诱导调用方
+>   拿它去做写操作，而那会打到一条可能已过期的行上。
+> - **未知编码返回空数组而非报错**：字典缺失应让页面正常降级到本地兜底文案，
+>   而非整个列表接口挂掉。
+>
+> **2026-10-13 新增错误码 40073 / 40074**（回填 DictService 自标注的待办，
+> 原 40068/40069/40070 同批登记）：
+>
+> | 码 | 含义 | 触发 |
+> |---|---|---|
+> | 40073 | 系统内置字典项的取值不可修改，如需调整请改展示名 | 编辑 `is_system = 1` 的字典项且 `value` 变化。**与 40068 是两条不同的防线**：40068 防「删掉整个内置字典」，40073 防**把已有业务数据的取值改名**——那会让历史数据在下拉里消失且没有任何报错 |
+> | 40074 | 标签样式须为 Arco 合法色相名（red/orange/green/gray/arcoblue 等） | `css_class` 不在 13 色相名白名单内。Arco 把 color 当**类名片段**拼接，传 `success` / `danger` 这类语义名会静默渲染成无背景空白块 |
 
 ### 4.3 `/event/**` 活动管理（ADM-C01 ~ C05）
 
@@ -725,6 +751,34 @@
 > **只返回身份不改状态**（BR-PASS-008 明确：通行证核验是「只认身份不改状态」，
 > `pass.status` 因此只有 `UNUSED` / `EXPIRED` / `VOIDED` **三值**，无 `USED`）。
 
+### 4.18 `/pass-applies/**` 通行证申证审核（**V2 新增**，2026-10-13）
+
+> 补齐既有闭环缺口：此前 `pass_apply` 只有 C 端提交（API-C-038），管理端无审核 / 发证端点
+> —— COSER 自由行与官方摄影师的审核缺口一并补齐。业务规则见 `BUSINESS-RULES.md` §4.10 BR-VOL。
+
+| 编号 | 方法 | 路径 | 用途 | 权限 | 错误码 |
+|---|---|---|---|---|---|
+| API-PASS-02 | GET | `/pass-applies` | 申证分页（`eventId` / `passType` / `auditStatus` 精确、`realnameMask` 模糊；VOLUNTEER 行带 `quickLane` 老志愿者快速通道标记——实时计算不落库） | `adm:pass:apply:list` | — |
+| API-PASS-02 | GET | `/pass-applies/{id}` | 申证详情（含材料元数据；预览 / 下载走 SIG-08/09 签名 URL 通道） | `adm:pass:apply:detail` | `40914` |
+| API-PASS-03 | POST | `/pass-applies/{id}/audit` | 审核：`action ∈ {APPROVED, RETURNED, REJECTED}`；退回 / 未通过 `opinion` 必填；**APPROVED 同事务发证**（`valid_end = event.end_time`，`uk_pass_apply` 幂等——重复审核返回既有证；`physicalPassNo` 可选，`uk_pass_physical` 重号报 `40917`） | `adm:pass:audit` | `40914` / `40915` / `40916` / `40917` |
+
+### 4.19 `/volunteers/**` 志愿者档案管理（**V2 新增**，2026-10-13）
+
+> 业务裁决 BR-VOL-001~007（2026-10-12 用户冻结）：档案全局一人一档不绑活动；
+> 等级 0–2 新 / ≥3 老（阈值 `volunteer.elite_threshold=3`，派生不落列）；
+> **拉黑 = 档案整体 BLACKLISTED，购票入场完全不受影响**（不触达 pass/order/ticket）。
+
+| 编号 | 方法 | 路径 | 用途 | 权限 | 错误码 |
+|---|---|---|---|---|---|
+| API-VOL-A-01 | GET | `/volunteers` | 档案分页（`status` / `qualified` 精确、姓名模糊；按出勤降序） | `adm:volunteer:list` | — |
+| API-VOL-A-02 | GET | `/volunteers/{id}` | 档案详情 + 出勤流水分页（`attended_at` 降序，`source` 区分自助 / 补签） | `adm:volunteer:detail` | `41301` |
+| API-VOL-A-03 | POST | `/volunteers/{id}/violation` | 记违规（原因必填；`violation_count + 1`，专属资格自动熄灭） | `adm:volunteer:violate` | `41301` / `41304` |
+| API-VOL-A-04 | POST | `/volunteers/{id}/blacklist` | 拉黑（原因必填；禁报名 / 停累计 / 资格失效；购票不受影响） | `adm:volunteer:blacklist` | `41301` / `41304` / `41305` |
+| API-VOL-A-05 | POST | `/volunteers/{id}/unblacklist` | 解除拉黑（出勤累计保留，等级按累计值恢复，资格重算） | `adm:volunteer:unblacklist` | `41301` / `41305` |
+
+> 权限点种子：`V2__volunteer.sql`（DIR 2016 / BUTTON 2236~2243 / MENU 2244~2245，**当前仅绑 SUPER_ADMIN**，角色归属待评审）。
+> 顺带裁决：志愿者报名项识别走 `signup_item.category = VOLUNTEER`（V2 新增列），出勤累计与建档挂点按此判定。
+
 ### 4.17 分组接口数汇总
 
 | 分组 | 接口总数 | 其中 P0（第 5 章展开） | P1 | P2 |
@@ -746,7 +800,9 @@
 | `/common/**`（补充） | 5 | 1 | 4 | 0 |
 | `/ticket/**`（补充，见 §9.1） | 5 | 4 | 1 | 0 |
 | `/pass/**`（补充，见 §4.16） | 1 | 0 | 1 | 0 |
-| **合计** | **149** | **86** | **56** | **7** |
+| `/pass-applies/**`（V2 补充，见 §4.18） | 3 | 0 | 3 | 0 |
+| `/volunteers/**`（V2 补充，见 §4.19） | 5 | 0 | 5 | 0 |
+| **合计** | **157** | **86** | **64** | **7** |
 
 > **2026-10-12 口径修订（本轮）**：补登记 5 条**代码已实现**但契约漏登记的接口 ——
 > `API-AUTH-09`（`PUT /auth/profile`）、`API-SYS-23`（`GET /system/admins/{id}`）、
@@ -3846,7 +3902,7 @@
 | 方法 + 路径 | `POST /common/upload` |
 | 需求 | ADM-C03 / L01 / H04（支撑接口） |
 | 权限 | 已登录（各类业务上传复用） |
-| 前置条件 | 大小 ≤ `upload.max_size_mb`（默认 10MB）；格式白名单（`jpg/jpeg/png/pdf`，富文本图片额外支持 `gif/webp`） |
+| 前置条件 | 大小 ≤ `upload.max_size_mb`（默认 10MB）；格式白名单（`jpg/jpeg/png/pdf`，富文本图片额外支持 `gif/webp`）**且文件魔数须与扩展名一致**（2026-10-12 补） |
 | 幂等 | 非幂等（每次返回新 URL） |
 | 说明 | 文件走 OSS/MinIO，库内只存相对 key 或 URL；返回可直接回填到活动封面/富文本/Banner/材料字段 |
 
@@ -4104,7 +4160,7 @@
 | `message_report.status` | `PENDING` 待处理 / `ACCEPTED` 已处置 / `IGNORED` 已忽略 |
 | `message_report.reason_type` | `TRADE` 交易内容 / `AD` 广告 / `ABUSE` 辱骂 / `PORN` 色情 / `FRAUD` 诈骗 / `OTHER` |
 | `user.status` | `NORMAL` 正常 / `BANNED` 已封禁 / `CANCELLED` 已注销 |
-| `pass.type` | `COSER_FREE` COSER 自由行 / `OFFICIAL_PHOTOGRAPHER` 官方摄影师 / `STAFF` 工作人员与志愿者（不区分）/ `EXHIBITOR` 摊位摊主与参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体（七类**一律免门票**；其中五类由主办方直接发放，`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 走审核） |
+| `pass.type` | `COSER_FREE` COSER 自由行 / `OFFICIAL_PHOTOGRAPHER` 官方摄影师 / `STAFF` 工作人员 / `VOLUNTEER` 志愿者（**V2 自 STAFF 拆分**）/ `EXHIBITOR` 摊位摊主与参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体（八类**一律免门票**；其中五类由主办方直接发放，`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `VOLUNTEER` 走审核） |
 | `pass.status`（**独立三值**） | `UNUSED` 待使用 / `EXPIRED` 已失效 / **`VOIDED` 已作废**（通行证**不可转让**，故不含 `TRANSFERRING`/`TRANSFERRED`；**核验不改状态**，故不含 `USED`） |
 | `pass_apply.audit_status` | `PENDING`/`APPROVED`/`RETURNED`/`REJECTED` |
 | `transfer_record.status` | `PENDING` 待领取 / `CLAIMED` 已领取 / `CANCELLED` 已取消 / `EXPIRED` 已过期 |

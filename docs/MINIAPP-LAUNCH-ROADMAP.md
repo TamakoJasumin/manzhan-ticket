@@ -14,7 +14,7 @@
 | 小程序壳子 | 19 页四件套齐备、app.json 双向零差异、165 事件绑定零缺失、页面层 `wx.request(` 0 命中 |
 | 小程序真实可用 | ~62%：**61 处** mock 分支（15 个 service）+ 1493 行 fixtures + mock/index.js 166 行；逐域真实回归从未跑过 |
 | 二维码 | `pages/ticket/detail.wxml:43-47` 留 TODO；全仓 0 QR 库 / 0 canvas，只给可复制 qr_token 字符串 |
-| 后端 | HEAD `63d48f8`（16 条 C 端 P1/P2 接口，48→64 端点）**已推送远端，但无编译/启动验证证据**；本地领先 1 个未推送 docs 提交 `942bfe5`；4 个定时任务已落地并有真机日志（`e4210f5`） |
+| 后端 | HEAD `f3943ec`（`63d48f8` 的 16 条 C 端 P1/P2 接口已随 `a9cf5c0` 合入；api-c 64 + admin 152 = 216 端点）**已推送远端（三仓均 ahead 0），但无编译/启动验证证据**；⚠️ 当前 **22 项改动未入库**（迁移压平：V14/V15/V16 并入 `V1__baseline.sql`、`docs/schema.sql` 删除）；4 个定时任务已落地并有真机日志（`e4210f5`） |
 | 支付 | 外部永久阻塞：SDK 未接入、商户号未绑定；`simulatePay` 演示档机制就绪 |
 | 优化项 | `<image>` 0/15 懒加载；index/signup/transfer 三页无触底分页；全仓 0 分享；骨架屏 7/19 页 |
 
@@ -32,7 +32,7 @@
 | 项 | 内容 |
 |---|---|
 | 目标 | 独立证实 `63d48f8` 可编译、可启动、64 端点在役；推送剩余 docs 提交 |
-| 文件 | `D:/Project/ticket/manzhan-ticket`（git）；`manzhan-api-c/src/main/resources/application.yml`、`application-local.yml` |
+| 文件 | `F:/ticket/manzhan-ticket`（git）；`manzhan-api-c/src/main/resources/application.yml`、`application-local.yml` |
 | 动作 | ① `mvn -o compile` 全量 5 模块（classpath 排除 lock4j/devtools/h2/aj-captcha/spring-cloud，补 JDBC 驱动）；② 启动 api-c：显式 `SERVER_PORT=8080`（防 shell `SERVER__PORT=10026` 被 relaxed binding 吸走）、注入 `DB_PASSWORD` + `WX_APP_SECRET`、`SPRING_PROFILES_ACTIVE=local`；③ `curl /actuator/health` + `/doc.html` 核对端点数 = 64；④ `git push origin feat/p0-2-verify-and-jobs`（推 `942bfe5`） |
 | 验收 | BUILD SUCCESS 日志；启动成功 + health 200；端点 48→64；push 后 `ahead 0` |
 | 停止点 | 编译失败或端点 ≠64 → 停在修复，不进批次 1 |
@@ -43,7 +43,7 @@
 | 项 | 内容 |
 |---|---|
 | 目标 | 64 条 C 端端点逐域打真实后端，产出可判定的回归报告 |
-| 文件 | 回归脚本落 `D:/Project/ticket/manzhan-ticket/docs/tests/`；被测对象 `manzhan-miniapp/services/*.js` 的 15 域调用形状 |
+| 文件 | 回归脚本落 `F:/ticket/manzhan-ticket/docs/tests/`；被测对象 `manzhan-miniapp/services/*.js` 的 15 域调用形状 |
 | Token | 开发者工具真实 `wx.login()` code → `POST /api/auth/wx-login` 换 JWT；脚本复用 + refresh 续期（C 端无假登录，不可伪造） |
 | 回归矩阵 | 15 域：auth/user（登录/刷新/资料/手机号/注销/提醒设置）、event（列表/详情/公告/场馆地图/banner）、cart、order（建单/详情/列表/取消/pay-status）、pay（demo-confirm）、ticket、signup（报名/重提/签到/我的报名）、realname、message（留言/举报/我的留言）、pass、coupon/redeem、transfer、refund、cms（config/agreement/dict）、file。每接口：正常流 + 关键异常（40110 实名门槛、越权、重复点击幂等） |
 | 通过门槛 | 该域全部接口 2xx 且响应字段与 services 消费形状一致；异常码可复现；零 5xx；每域输出 状态码×断言表 |
@@ -86,7 +86,7 @@
 > miniapp README appid 行 + need-login.js 两处过期注释。
 > 验证：`node --check` 全量 + 静态自检全绿（WXML 配对 / 组件注册 / 事件对账 / 四条红线 0 命中）。
 > 🟡 **分页与订阅接线的运行时行为未验证**（后端未启动，待批次 1 回归后补验）。
-> 剩余：后端 `docs/MINIAPP-PROGRESS-STATUS.md` §6.2/§6.3 口径更新（16 条已落地、48→64、mock 61 口径）—— 随批次 0/1 一并做。
+> ✅ 后端看板口径更新已完成（v3.1 已回填：16 条落地、48→64、mock 61 处口径）。
 
 | 项 | 内容 |
 |---|---|

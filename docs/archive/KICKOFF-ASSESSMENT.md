@@ -206,7 +206,7 @@
 | 1 | 修复 `MiniAppApplication` 扫描排除（1.2）：包级正则 `domain.admin..*` + 跨包类 `UserAdminService` / `MessageReportService` 共 3 条 | 分钟级（需一次真实启动验证） | 硬前置 |
 | 2 | 拍板 C 端 token 有效期（见 §5 H-1），并回填 `BUSINESS-RULES.md §10.1` | 决策 | 硬前置 |
 | 3 | 拍板 C 端 `40002` HTTP 状态（见 §5 H-2），并修正契约 §3.1 | 决策 | 硬前置 |
-| 4 | 补 `docs/schema.sql` 的 7 张表（见 §2.2） | 小时级 | 建议前置 |
+| 4 | 补 `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` 的 7 张表（见 §2.2） | 小时级 | 建议前置 |
 | 5 | 修复导出文件下载 404（见 §3.2） | 小时级 | 建议前置（联调期高频干扰） |
 | 6 | 新建小程序工程 `manzhan-miniapp/` + 微信 AppID | 运营准备 | 前端开工前置 |
 
@@ -217,7 +217,7 @@
 > | 1 | 修复 `MiniAppApplication` 扫描排除（3 条） | 硬前置 | **已落地**（三段式 `excludeFilters`） | 🟢 **已完成** |
 > | 2 | 拍板 C 端 token 有效期 + 回填 `BUSINESS-RULES.md §10.1` | 硬前置（决策） | **已裁决并双向回填**：`BUSINESS-RULES.md §10.1` 第 **40**（`jwt.c.access-ttl-seconds = 7200`）/ 第 **41**（`jwt.c.refresh-ttl-seconds = 2592000`）项「已裁决（2026-10-01）」；契约 §9 Q4/Q5 同步标注；代码 `application.yml:50-51` 已冻结 | 🟢 **已完成** |
 > | 3 | 拍板 C 端 `40002` HTTP 状态 + 修正契约 §3.1 | 硬前置（决策） | **已裁决并修正**：契约 `:202` 改为 HTTP **400**（说明 `:205-208`） | 🟢 **已完成** |
-> | 4 | 补 `docs/schema.sql` 的 7 张表 | 建议前置 | **已补齐**：七·补节 `:1144`-`:1367`，`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin` 全部并入，现 40 张；`DATA-MODEL.md` 亦已补齐（33 → 40，§5.7.9~§5.7.15） | 🟢 **已完成** |
+> | 4 | 补 `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` 的 7 张表 | 建议前置 | **已补齐**：七·补节 `:1144`-`:1367`，`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin` 全部并入，现 40 张；`DATA-MODEL.md` 亦已补齐（33 → 40，§5.7.9~§5.7.15） | 🟢 **已完成** |
 > | 5 | 修复导出文件下载 404 | 建议前置 | **已修复**：`CommonController.java:113-116`，`{month}` 正则放宽为 `exports\|\d{6}`，防目录穿越仍用绝对路径 `startsWith` 校验 | 🟢 **已完成** |
 > | 6 | 新建小程序工程 `manzhan-miniapp/` + 微信 AppID | 前端开工前置 | **工程已建**（微信原生：`app.json` / `pages/` / `utils/`）；**AppID 属运营配置，不阻塞后端开工** | 🔴 工程部分**已过期**；AppID 待运营 |
 
@@ -272,7 +272,7 @@
 
 | # | 问题 | 影响 |
 |---|---|---|
-| 1 | **`docs/schema.sql` 缺 V10/V11 的 7 张表**（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`） | `schema.sql` 是**手工初始化入口**，现与 Flyway 终态**已分叉**：手工建库得到的 schema 缺 7 张表。上线前必须同步 |
+| 1 | **`manzhan-common/src/main/resources/db/migration/V1__baseline.sql` 缺 V10/V11 的 7 张表**（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`） | `schema.sql` 是**手工初始化入口**，现与 Flyway 终态**已分叉**：手工建库得到的 schema 缺 7 张表。上线前必须同步 |
 | 2 | `@PreAuthorize` 拒绝未被 Controller 层 advice 捕获 | `AuthorizationDeniedException` 落到 `Exception` 兜底 → **HTTP 500 + 50000**，应为 403 + `CommonErrorCode.FORBIDDEN(40021)`。`SecurityConfig` 只处理了 filter 层 entryPoint，未覆盖方法级拒绝。**修法：在 `manzhan-api-admin` 加独立 `@RestControllerAdvice`**（不能加在 common——common 无 spring-security 依赖，会破坏模块纪律） |
 | 3 | 自定义错误码 40068 / 40069 / 40070 契约未登记 | 契约文档缺口，需回补 |
 
@@ -527,10 +527,10 @@ grep "artifactId" manzhan-api-c/pom.xml | grep -c security            # 0
 **schema.sql 与 Flyway 分叉**：
 
 ```bash
-grep -c "^CREATE TABLE" docs/schema.sql                               # 33
+grep -c "^CREATE TABLE" manzhan-common/src/main/resources/db/migration/V1__baseline.sql                               # 33
 ls manzhan-common/src/main/resources/db/migration/                    # V1~V11
 for t in export_task coupon coupon_grant redeem_code notice sensitive_word signup_checkin; do
-  grep -q "CREATE TABLE.*\`$t\`" docs/schema.sql && echo "$t 有" || echo "$t 缺"
+  grep -q "CREATE TABLE.*\`$t\`" manzhan-common/src/main/resources/db/migration/V1__baseline.sql && echo "$t 有" || echo "$t 缺"
 done
 ```
 

@@ -14,9 +14,9 @@
 
 | 项 | 实测值 |
 |---|---|
-| 管理端前端 | 37 页业务页全部真实调后端 API，**零 UI 壳子、零 mock**；`gate:local` 三绿；HEAD `4d7aa72`（分支 `feat/p0-2-verify-and-jobs`，领先 origin 3 个提交） |
+| 管理端前端 | 37 页业务页全部真实调后端 API，**零 UI 壳子、零 mock**；`gate:local` 三绿；HEAD `e5d0a76`（`feat/p0-2-verify-and-jobs` 已合入 main 并推送，ahead 0） |
 | 契约接入 | 契约 **149** 条（`942bfe5` 补登记 5 条后）中 **114 条已接入**；真实功能缺口 **14 条**（入口连 UI 都没有，属需求未开工） |
-| 缺口分布 | 活动域 4（✅ 已做）｜留言域 4｜报名域 2｜票券/用户/系统域 3｜另 MSG-05 敏感词导入未接线 |
+| 缺口分布 | 活动域 4（✅ 已做）｜留言域 4｜报名域 2｜票券/用户/系统域 3｜~~MSG-05 敏感词导入~~ ✅ 已接线（2026-10-12 实测，D6③ 移出待办）→ **真实待补缺口 13 条** |
 | 管理端后端 | 152 端点 / 22 Controller；3 条 P0 硬缺口（REF-05 / RPT-03 / RPT-04）**全部同源支付未接入** |
 | 定时任务 | 4/14 已落地并真机验证（`e4210f5`）；剩余 10 个，本轮只做 admin 侧 3 个非支付任务 |
 
@@ -30,6 +30,7 @@
 | D1 工程债清零 | admin-web `74e7b92` | 3 hooks + 2 死导出 + 空 glob；5 个死按钮；build 并入 typecheck | 死代码 grep 0；gate:local + build 通过 |
 | D2 活动域 4 入口 | admin-web `4d7aa72` + manzhan-ticket `7f3ad01` | EVT-12/13 审核链 + TT-09/10 排序与批量；**连带修复 remark 溢出 bug** | 本地起服务全链路实测（见下） |
 
+> 📌 **D2 后续**：`feat/p0-2-verify-and-jobs` 已合入 main 并推送（admin-web `e5d0a76`、manzhan-ticket `f3943ec`，三仓均 ahead 0）。
 > 📌 **D2 抓到的真 bug**（已修 `7f3ad01`）：EVT-13「审核通过」第三笔留痕必炸 500 —— `event.remark` 为 VARCHAR(255) 而 `appendReason` 无长度控制。静态审查发现不了，是真实环境验收暴露的。
 > 📌 **D2 起建立的可复用验收法**（详见 `TESTING-DEBUG-GUIDE.md` §2.1）：`-pl` 单模块启动前必须把 common/domain 新 jar 刷进 m2；admin 账号密码已被改过，验收用**临时超管账号**（`is_super=1`，验毕删除）。
 
@@ -68,13 +69,14 @@
 | 验收 | 3 端点有 UI 入口；实测留证：一张有转让记录的票券能看到链路、一个用户详情能打开、一次导出的任务在任务中心可见且可下载 |
 | 停止点 | 同 D3 |
 
-### D6 · UX 残留收尾 + MSG-05 接线
+### D6 · UX 残留收尾（MSG-05 已完成，移出本批）
 
 | 项 | 内容 |
 |---|---|
-| 目标 | 富文本降级 / logo 外链 / 敏感词导入三个残留 |
-| 内容 | ① `src/views/event/edit` 富文本编辑器替换纯 textarea（可保存富格式）<br>② `src/views/login` logo 本地化（去外链，外链既是 UX 残留也是供应链/可用性风险）<br>③ MSG-05 `importSensitiveWords` 敏感词导入 UI 入口（API 层已存在、无接线） |
-| 验收 | 无死按钮；logo 无外链；富文本可保存富格式；导入可在 UI 触发并留证 |
+| 目标 | 富文本降级 / logo 外链两个残留 |
+| 内容 | ① `src/views/event/edit` 富文本编辑器替换纯 textarea（实测 2026-10-12 仍是 `a-textarea`）<br>② `src/views/login` logo 本地化（实测 2026-10-12 仍外链 `p3-armor.byteimg.com`，既是 UX 残留也是供应链/可用性风险） |
+| ~~③ MSG-05 敏感词导入~~ | ✅ **已完成（2026-10-12 实测）**：`src/views/message/sensitive/index.vue` 已调 `importSensitiveWords`（API `src/api/signup.ts:259`），导入弹窗 + 表单 + 提交链路齐备 |
+| 验收 | 无死按钮；logo 无外链；富文本可保存富格式 |
 | 停止点 | 同 D3 |
 
 ### D7 · 后端 3 个非支付定时任务（BUSINESS-RULES §9 剩余项）
@@ -92,7 +94,7 @@
 | 项 | 内容 |
 |---|---|
 | 目标 | 全部落地后的文档治理收口 |
-| 动作 | ① 删除 `D:/Project/ticket/P0-P2-EXECUTION-INSTRUCTIONS.md` 与**本文档**（硬规则 #4：施工文档完工即删）<br>② `PROJECT-COMPLETENESS-AUDIT-2026-10-12.md` 按新实测刷新完成度<br>③ `docs/README.md` 索引同步 + 死链检查<br>④ 按两套口径分开汇报最终完成度 |
+| 动作 | ① 删除 `F:/ticket/P0-P2-EXECUTION-INSTRUCTIONS.md`（已不存在）与**本文档**（硬规则 #4：施工文档完工即删）<br>② `PROJECT-COMPLETENESS-AUDIT-2026-10-12.md` 按新实测刷新完成度<br>③ `docs/README.md` 索引同步 + 死链检查<br>④ 按两套口径分开汇报最终完成度 |
 | 验收 | 索引无死链；两仓 `git status` 干净；完成度数字均可复测 |
 
 ---

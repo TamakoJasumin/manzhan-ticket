@@ -2361,7 +2361,7 @@ GET /api/events/1880011223344556677/signup-items
 |---|---|---|---|---|---|
 | `materialType` | string | 是 | `PHOTO` | `ID_CARD`/`PHOTO`/`WORK_PROOF`/`PORTFOLIO`/`OTHER` | 枚举内 |
 | `materialName` | string | 是 | `个人近照` | 材料名称（展示用） | 长度 ≤ 255 |
-| `fileUrl` | string | 是 | `https://oss.../xxx.jpg` | 文件地址（**先经 `API-C-043` 上传获得**） | 非空 |
+| `fileUrl` | string | 是 | `https://oss.../xxx.jpg` | 文件地址（**先经 `API-C-043` 上传获得**） | 非空；**同一次提交内各材料的 `fileUrl` 必须互不相同**（2026-10-12 补：否则同一上传结果反复放进数组即可刷满 5 份上限，审核方看到 5 份重复材料而库内 file_url 全同） |
 | `fileName` | string | 否 | `photo.jpg` | 原始文件名 | — |
 | `fileSize` | long | 否 | `204800` | 文件大小（字节） | ≤ `upload.max_size_mb` |
 | `fileType` | string | 否 | `IMAGE` | `IMAGE`/`PDF`/`DOC`/`OTHER` | 白名单 `jpg/jpeg/png/pdf` |
@@ -3870,7 +3870,7 @@ Authorization: Bearer <accessToken>
 | 名称 | 文件上传（报名 / 通行证材料） |
 | 方法 + 路径 | `POST /api/files/upload` |
 | 需求编号 | SIG-005 / ME-009 |
-| 业务规则 | `BR-SIG-005`（附件规格：单文件 ≤ 10MB、格式 `jpg/jpeg/png/pdf`、数量 ≤ 5） |
+| 业务规则 | `BR-SIG-005`（附件规格：单文件 ≤ 10MB、格式 `jpg/jpeg/png/pdf`、数量 ≤ 5）**+ 文件魔数须与扩展名一致**（2026-10-12 补，防「改后缀绕过」） |
 | 鉴权 | 需登录 |
 | 前置条件 | 无 |
 
@@ -3965,6 +3965,34 @@ SIGNUP
 | API-C-118 | POST | `/api/user/cancel` | 账号注销（合规预留，`user.status = CANCELLED`） | SYS-002 | P2 |
 | API-C-119 | POST | `/api/subscribe/template` | 订阅消息模板 ID 下发与授权记录 | SIG-003 / SIG-007 | P2 |
 | API-C-120 | GET | `/api/events/{id}/venue-map` | 场馆地图 / 导航（经纬度，**待确认是否启用**） | TIC-005 | P2 |
+| API-C-121 | GET | `/api/volunteer/profile` | 我的志愿者档案（`exists=false` 为未建档空态，不自动建档；`level` 派生 NEW/SENIOR；`exclusiveQualified` 专属资格标识） | ME-VOL-01 | P1 |
+| API-C-122 | GET | `/api/volunteer/pass-events` | 可申证活动列表（`signup_item.category=VOLUNTEER` ⊕ 活动与本人申证状态；`canApply` 服务端判定） | ME-VOL-01 | P1 |
+| API-C-123 | POST | `/api/volunteer/pass-apply` | 提交志愿者通行证申证（`passType` 固定 `VOLUNTEER`；须有 ACTIVE 档案 `41303` / 未拉黑 `41302`；审核与到岗确认在管理端，BR-VOL-007） | ME-VOL-01 | P1 |
+| API-C-124 | GET | `/api/volunteer/pass-applies` | 我的志愿者申证进度（等价 API-C-039 `passType=VOLUNTEER` 过滤视图） | ME-VOL-01 | P1 |
+| API-C-125 | GET | `/api/dict?codes=a,b,c` | **批量**通用字典项（2026-10-13 新增）。返回 `{dictCode: [{value,label}]}`；未知编码返回空数组不报错 | SYS-004 | P1 |
+> **2026-10-13 字典实装对 §4「鉴权」列的变更**：
+>
+> | 接口 | 原口径 | 现口径 | 理由 |
+> |---|---|---|---|
+> | `API-C-116 GET /api/dict/{dictCode}` | **需登录** | **免登录（白名单）** | 小程序首屏的首页 / 活动列表 / 活动详情都要按 `event_status` / `ticket_status` / `signup_item_status` 渲染文案；要求登录意味着**游客第一屏全是原始枚举值**（`ON_SALE` 而不是「已上架」）。与 `/api/cms/config`、`/api/banners` 放行同源：未登录用户同样需要看懂页面 |
+> | `API-C-125 GET /api/dict?codes=` | — | **免登录（白名单）**，新增 | 同上；且「批量」是「字典全局可用」能落地的前提——首屏要同时渲染七八组，逐个调 116 就是七八次往返 |
+>
+> **安全前提**：字典是纯展示元数据（`label` / `sort` / 标签色），不含 `remark` / `isSystem`
+> 等内部字段，也不含任何用户数据；且 `DictController` **只有 GET、没有写端点**
+> （唯一写入口在管理端 `/api/admin/system/dicts`），故免登录不扩大任何数据面。
+>
+> **原口径的自我评估**：`DictController` 类注释曾写「不向匿名开放可避免被批量爬取用于
+> 构造枚举攻击面」。该顾虑**不成立**——攻击者要构造枚举攻击面，需要的恰恰是**业务表里的
+> 真实取值**，而那些值本来就在列表接口的响应里（订单列表会返回 `status: "PENDING_PAY"`）。
+> 字典反而是这些取值的**文档**，挡掉它挡不住枚举本身。
+
+> **V2 志愿者批次补登记（2026-10-13）**：`API-C-121~124` 为志愿者档案页（对标黑卡福利页形态）四端点；
+> 同时 `API-C-038` 的 `passType` 白名单**由两值扩为三值**（+`VOLUNTEER`），
+> `API-C-039` 新增可选 `passType` 查询参数。业务裁决见 `BUSINESS-RULES.md` §4.10 BR-VOL-001~007：
+> 档案全局一人一档；有效出勤 = 报名 APPROVED + 签到（流水幂等）；满 3 次且无违规自动点亮专属资格；
+> 资格不失效不降级、每届入场仍须逐届申证（运营人工审核含到岗确认）；
+> 拉黑 = 档案整体 BLACKLISTED（禁报名志愿者、购票入场不受影响）。
+> 错误码新增 `413xx` 号段（志愿者档案）：`41301` 档案不存在 / `41302` 已拉黑 / `41303` 无档案。
 
 > **明确排除（本期不提供接口）**：积分中心 / 积分账户 / 积分流水 / 积分抵扣（`PTS-001~004`，本期不做）；黑卡会员与等级权益（`ME-017`，本期不做）；实体票认证（`ME-016`，本期不做）；多主办方 / 租户相关接口（单体主办方自营）。
 
@@ -4093,25 +4121,26 @@ SIGNUP
 | **`FAILED`** | **退款失败待人工** | 微信退款失败，等待人工重试；**可经人工重试回到 `REFUNDING`**，重试成功转 `REFUNDED`、判定不可退转 `REJECTED`；**对外展示文案为「退款处理中，请稍后关注」**（团队最终口径；见下方冲突说明） |
 | `REJECTED` | 已驳回 | 初审/复核驳回或人工终止（终态） |
 
-**通行证 `pass.type`（七值，口径以硬约束 #4 与 `BR-PASS-001` 为准）**
+**通行证 `pass.type`（八值，口径以硬约束 #4 与 `BR-PASS-001` 为准；V2 由七值扩展 +`VOLUNTEER`）**
 
 | 值 | 中文名 | 说明 |
 |---|---|---|
 | `COSER_FREE` | COSER 自由行凭证 | 身份类资格凭证；**走 C 端申请 + 资质审核**（`BR-PASS-003`） |
 | `OFFICIAL_PHOTOGRAPHER` | 官方摄影师凭证 | 身份类资格凭证；**走 C 端申请 + 资质审核**（`BR-PASS-004`） |
-| `STAFF` | 工作人员 / 志愿者凭证（二者不区分） | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `VOLUNTEER` | 志愿者凭证（**V2 新增**，自 STAFF 拆分） | 身份类资格凭证；**走 C 端档案页逐届申证**（`API-C-123`，须有 ACTIVE 志愿者档案，`BR-VOL-006`）；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
+| `STAFF` | 工作人员凭证（**V2 起不含志愿者**） | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
 | `EXHIBITOR` | 摊位摊主 / 参展商凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
 | `PARTNER` | 合作伙伴凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
 | `GUEST` | 嘉宾凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
 | `PRESS` | 媒体凭证 | 身份类资格凭证；由主办方发放，不面向 C 端自助申请；免门票，凭实体通行证入场，电子证仅作人证一致性核验 |
 
-> **七类一致语义（`BR-PASS-001` / `BR-PASS-009` / `pass.exempt_ticket=true`）**：
-> - **一律免门票**：七类持证人均免门票，凭**实体通行证**入场；**电子通行证不承担入场凭证职责**，只做「持证人即本人、且与实体证显示信息相符」的一致性核验。
+> **八类一致语义（`BR-PASS-001` / `BR-PASS-009` / `pass.exempt_ticket=true`）**：
+> - **一律免门票**：八类持证人均免门票，凭**实体通行证**入场；**电子通行证不承担入场凭证职责**，只做「持证人即本人、且与实体证显示信息相符」的一致性核验。
 > - **一律不可转让**：`pass.status` 无 `TRANSFERRING` / `TRANSFERRED`，转让接口仅接受 `ticket`（硬约束 #4）。
 > - **核验不改状态**：核验只确认身份，`pass.status` 保持 `UNUSED`，可反复核验（`verifyCount` 累加）。
-> - **获取路径二分**：`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 两类走 C 端申请 + 管理端资质审核（落 `pass_apply`）；`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` 五类由主办方直接发放，**不产生 `pass_apply` 记录**（`BR-PASS-005` / `BR-PASS-006`）。
-> - **权威来源**：本节 1.1 硬约束 #4、`BUSINESS-RULES.md` §1 #4（`BR-PASS-001` / `BR-PASS-009`）、`DATA-MODEL.md` §6 `pass.type` 七行枚举。数据库列 `pass.type VARCHAR(32)` / `pass_apply.pass_type VARCHAR(32)` 容量充足，**七值无需 DDL 迁移**。
-> - **修订记录**：2026-10-01 本节原仅列 3 值（漏 `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`），与上述权威来源不一致，按硬约束 #4 补齐为七值（见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1）。
+> - **获取路径二分**：`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `VOLUNTEER` 三类走 C 端申请 + 管理端资质审核（落 `pass_apply`，`BR-VOL-006`）；`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` 五类由主办方直接发放，**不产生 `pass_apply` 记录**（`BR-PASS-005` / `BR-PASS-006`）。
+> - **权威来源**：本节 1.1 硬约束 #4、`BUSINESS-RULES.md` §1 #4（`BR-PASS-001` / `BR-PASS-009`）、`DATA-MODEL.md` §6 `pass.type` 八行枚举。数据库列 `pass.type VARCHAR(32)` / `pass_apply.pass_type VARCHAR(32)` 容量充足，**八值无需改列**（V2 仅对齐列注释与字典）。
+> - **修订记录**：2026-10-01 本节原仅列 3 值（漏 `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`），与上述权威来源不一致，按硬约束 #4 补齐为七值（见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1）；2026-10-13 V2 志愿者批次由七值扩为八值（+`VOLUNTEER`，`STAFF` 文案收窄为「工作人员」）。
 
 **通行证 `pass.status`（独立三值枚举，不复用 `ticket.status`）**：`UNUSED`（待使用）/ `EXPIRED`（已失效）/ `VOIDED`（已作废）。**本期通行证不可转让**，无 `TRANSFERRING` / `TRANSFERRED`；**核验不改状态**，故无「已核验」态。C 端展示 **3 个 Tab**（全部 / 待使用 / 已失效，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）。**核验详情由 `verifyCount` + `firstVerifyTime` + `lastVerifyTime` 承载**。
 

@@ -324,12 +324,13 @@ manzhan-domain/src/main/java/.../domain/
 |---|---|---|
 | `c:` | 仅 C 端读写 | `c:session:{userId}`、`c:signup:remind:{userId}` |
 | `admin:` | 仅管理端读写 | `admin:token:{adminId}`、`admin:captcha:{uuid}`、`admin:login:fail:{account}` |
-| `biz:` | **双方共用**（同一份业务数据） | `biz:stock:ticket_type:{id}`、`biz:lock:order:close`、`biz:lock:ticket:verify:{ticketId}` |
+| `biz:` | **双方共用**（同一份业务数据） | `biz:stock:ticket_type:{id}`、`biz:lock:order:close`、`biz:lock:ticket:verify:{ticketId}`、`biz:sensitive:refresh:topic`（RTopic 频道，非普通 key） |
 
 规则：
 - `biz:` 前缀的 key 只允许通过 `manzhan-domain` 中的工具类读写，禁止在 Controller 里裸写 `redisTemplate.opsForValue().set("biz:...")`。
 - 库存预扣用 **Lua 脚本**保证「查库存 → 判断 → 扣减」的原子性。
 - 分布式锁统一用 Redisson，锁 key 一律 `biz:lock:` 开头。
+- **敏感词词表缓存**（✅ 2026-10-12）：各实例本地缓存启用词表（`SensitiveWordCacheSupport`，domain 层、两端共用），读路径零 DB 开销；管理端 `MSG-05/06` 写词库后 evict 自身 + 经 RTopic `biz:sensitive:refresh:topic` 广播所有实例失效。**pub/sub 是 fire-and-forget**，丢失场景由 60s 本地 TTL 兜底最终一致 —— 因此广播失败只记日志不阻断业务，且**写路径若将来加 `@Transactional` 必须把 publish 挪到 afterCommit**。将来匹配算法升级 Aho-Corasick 时只换缓存值（词表 → 自动机），失效机制不动。验证流程见 `TESTING-DEBUG-GUIDE.md` §6.3。
 
 ---
 
@@ -403,12 +404,13 @@ manzhan-domain/src/main/java/.../domain/
 
 - 迁移脚本只有一份，放在 `manzhan-common/src/main/resources/db/migration/`（两个应用共同依赖 common，天然可见）。
 - 只有 `manzhan-api-admin` 引入 Flyway 并设 `spring.flyway.enabled: true`；C 端 `enabled: false` 且**不引入依赖**。
-- **2026-10-09：迁移压缩为单一全量基线 `V1__baseline.sql`**（原 V1–V14 逐版本脚本已删除）。基线由 `docs/schema.sql` 派生，**两者必须同源**：改结构或种子时**先改 `schema.sql`，再同步基线**，仅剥离 DB 级语句（`CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` / `IF NOT EXISTS`）。
+- **2026-10-12：收敛为单一 SQL 初始化文件 `V1__baseline.sql`**（原 `docs/schema.sql`、`V14__c_demo_seed_banner`、`V15__c_demo_seed_cover`、`V16__normalize_image_url` 均已删除）。V14/V15/V16 的内容按原顺序（seed banner → 修 cover → URL 归一化）并入基线末尾，**行为等价**；对应地 `flyway_schema_history` 中 version 14/15/16 三行已清理。`reinit-db.ps1` 改为直接执行 `V1__baseline.sql`。⚠️ **该改动尚未入库（在途）**。
+- **2026-10-09：迁移压缩为单一全量基线 `V1__baseline.sql`**（原 V1–V14 逐版本脚本已删除）。改结构或种子时**只改 `V1__baseline.sql` 一处**，不再需要同步双源（已剥离 DB 级语句 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` / `IF NOT EXISTS`）。
   - 压缩理由：产品尚未上线、无生产库需要按版本升级；逐版本迁移的成本（每加一个权限点就要新开一个永不重放的迁移文件，且 `V1~V11` 的 `admin_role_menu` 授权与后续收回彼此叠加）已高于其价值。
   - 代价：失去按版本增量升级与回滚能力；代价可接受的前提是**上线前把基线冻结**。
 - `baseline-on-migrate: true` 必须与 **`baseline-version: 1`** 成对出现：
   - 空库（零张表）→ Flyway 视作全新，执行 `V1__baseline.sql` 建表灌种子；
-  - 非空库且无历史（手工跑过 `schema.sql`，或旧迁移链建过库）→ 自动记为「V1 已应用」并跳过，**不重复建表**；
+  - 非空库且无历史（手工跑过 `V1__baseline.sql`，或旧迁移链建过库）→ 自动记为「V1 已应用」并跳过，**不重复建表**；
   - ⚠️ **不能设 0**：设 0 时非空库被记为「V0 已应用」，但 Flyway 仍会执行 V1 ⇒ 在已有表的库上重复 `CREATE TABLE` 直接报错。
 - 旧迁移链（V1–V14 逐版本）建过库的环境需**一次性重置历史**（先备份）：`DELETE FROM flyway_schema_history;` 然后重启，Flyway 会自动 baseline 到 1。
 - `clean-disabled: true` 为生产铁律；`validate-on-migrate: true` 保证脚本被改动后立即暴露。
@@ -484,7 +486,7 @@ manzhan-ticket/
 │       ├── application-shared.yml              两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
 │       └── db/migration/V1__baseline.sql        全量基线：40 张表 + 全部种子数据
-│                                                （由 docs/schema.sql 派生；15 目录 / 35 菜单 /
+│                                                （原 docs/schema.sql + V14/V15/V16 已并入；15 目录 / 35 菜单 /
 │                                                 95 权限点 + 6 角色 + 超管账号 + C 端演示种子）
 ├── manzhan-domain/            BaseEntity、MyBatis-Plus 拦截器、8 个域包（含 enforcer 依赖闸门）
 ├── manzhan-api-c/             :8080 ｜ com.manzhan.api.miniapp

@@ -18,13 +18,31 @@
 
 ---
 
+## 0.5 晚间复核块（2026-10-12 主审补记，引用以此块为准）
+
+> ✅ **已落地但报告正文未及回填的项**：
+> ① 票券二维码（`3edcda4`/`efdfb93`，真机扫码待验）；
+> ② 管理端 **MSG-05 敏感词导入 UI 已接线**（`src/views/message/sensitive/index.vue` 调 `importSensitiveWords`）——`ADMIN-WEB-CLOSURE-ROADMAP.md` D6③ 应勾销，管理端真实缺口 14 → **13 条**；
+> ③ **C 端 CMS 已解除**（api-c `CmsController` + `DictController`）——`EXTERNAL-COMPLIANCE-ITEMS.md` D 项应改 ✅；
+> ④ 订阅消息授权入口已接线（`services/subscribe.js` + signup 页）、AppID 已 commit、`DATA-MODEL.md` §4 已补齐 **40 表**（与 `V1__baseline.sql` 零差异）。
+>
+> 🔵 **口径统一**：小程序 mock 分支按 `mock.resolve` 一一对应为 **61 处**；正文 §D3 的「79 处」是含注释的字符串命中，两者不可混用。
+>
+> 🔴 **路径**：工作区实为 **`F:/ticket`**；v3.0 的「63 处订正」把正确的 `F:` 改成了错误的 `D:/Project/ticket`，**方向完全搞反**。本版已全文订正回 `F:`（§D5 重写）。
+>
+> 🔴 **新增风险（比任何待办都优先）**：后端 **22 项改动未入库**，含 `V1__baseline.sql` 被改（V14/V15/V16 并入，+176 行）+ `docs/schema.sql` 被删 + 基线首行被加 BOM。**已执行迁移被改动**，真实库上 Flyway 校验和会失败；`docs/README.md` 已按「已并入」描述——**文档超前于提交**。
+>
+> ❌ **仍空缺**：`POST /user/menu` 后端无任何映射（`UserAdminController` 无 menu 端点），前端 `src/api/user.ts:33` 仍在调（§D7#7 未决）。
+
+---
+
 ## 1. 总完成度（三仓实测）
 
 | 仓库 | 规模实测 | 文档声称 | 实测完成度 | 判定 |
 |---|---|---|---:|---|
 | **manzhan-admin-web** | 68 vue / 94 ts / 24562 行 | **未盘点**（看板 §2 说明「本次聚焦小程序」） | **85~90%** | 🟢 最高，但有未入库风险 |
-| **manzhan-api-c + api-admin** | 216 端点 / 438 java / 40 表 | **接口层"基本齐备"** | **55~65%** | 🟡 接口高、质量高、可运行性低 |
-| **manzhan-miniapp** | 171 文件 / 26156 行 / 19 页 | **98%（50/51 任务）** | **壳子 96% / 真实可用 62%** | 🔴 口径混淆最严重（二维码已由 `3edcda4` 落地，mock 回收与回归仍未做） |
+| **manzhan-api-c + api-admin** | 216 端点 / 502 java（src/main）/ 40 表 | **接口层"基本齐备"** | **55~65%** | 🟡 接口高、质量高、可运行性低 |
+| **manzhan-miniapp** | 172 文件 / 25946 行 / 19 页 | **98%（50/51 任务）** | **壳子 100% / 真实可用 62%** | 🔴 口径混淆最严重（二维码已由 `3edcda4` 落地，mock 回收与回归仍未做） |
 
 ### 1.1 分维度加权
 
@@ -34,7 +52,7 @@
 | **后端接口层（admin）** | **95~98%** | 契约 149 条 → 147 条有实现（`942bfe5` 后） |
 | **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 16 条已提交待验（`63d48f8`，未验证） |
 | **数据库 schema** | **85~90%** | 40 表 ≡ `schema.sql`，但迁移链脆弱 |
-| **业务规则落地** | **50~60%** | 定时任务 **4/14**（`e4210f5` 后）→ 9 条中 3 条高危已激活 |
+| **业务规则落地** | **50~60%** | 定时任务 **7/14**（`e4210f5` 4 个 + 2026-10-12 下午 B2 批次 3 个：signup-item-close 完整实现并实测翻状态，admin-log-archive/report-precompute 扫描壳）→ 高危流转 3 条已激活 |
 | **支付与资金链路** | **0~10%** | **微信支付 SDK 依赖数 = 0** |
 | **测试** | **2~5%** | 11 个 `@Test` / 216 端点 / 40 表 |
 | **运维能力** | **15~25%** | 4/14 任务已落地（Spring `@Scheduled` + Redisson 锁，无 xxl-job/quartz）；`manzhan.job.enabled` 仅 prod/remote 开 |
@@ -114,7 +132,7 @@
 | app.json 注册 ↔ 磁盘 | 19 ↔ 19，**零差异** | ✅ 加分 |
 | 事件绑定有定义 | **165/165，零缺失** | ✅ 加分 |
 | `wx.request(` 在页面层 | **0 命中**（红线守住） | ✅ 加分 |
-| **mock 分支未回收** | **79 处 / 全15 个 service / 1493 行 fixtures** | ❌ 未计入扣分 |
+| **mock 分支未回收** | **61 处 / 全15 个 service / 1493 行 fixtures**（79 处为含注释的字符串命中，口径见 §0.5） | ❌ 未计入扣分 |
 | **逐域真实后端回归** | **未跑过**（看板 §8.3 标注"待执行"） | ❌ 未计入扣分 |
 | **真实扣款能力** | **0**（`simulatePay` 跳过 `wx.requestPayment`） | ❌ 未计入扣分 |
 | **票券详情不出示二维码** | 全仓 0 个 QR 库 | ❌ 文档 TD 表未登记 |
@@ -123,8 +141,8 @@
 
 1. **口径错位（最主要）** — "50/51" 计的是**任务勾选率**，判定依据是"代码存在 + 纪律自检通过"，**不是"功能在真实环境可用"**。用勾选率冒充产品完成度。
 2. **已标注"待验证"的项被计入分子** — TD-9 明写「机制已落地，**待逐域验证**」，但 T09-06 的 5/6 仍全额进 50。
-3. **快照过期 5 个提交** — 文档锚 `5d5e552`，实际 HEAD `7f6a31a`。这 5 个提交（含新增第 19 页、tabBar 图标、demo 图片桥）**无任何文档回填**，尽管文档自称"每次批次交付后必须更新本文"。
-4. **未登记的缺口** — `ticket/detail` 二维码未渲染，TD 表里没有这一条。**已知问题清单本身不完整。**
+3. **快照过期 5 个提交** — 文档锚 `5d5e552`，实际 HEAD `7f6a31a`。这 5 个提交（含新增第 19 页、tabBar 图标、demo 图片桥）**无任何文档回填**，尽管文档自称每次批次交付后必须更新本文。（✅ 晚间复核：看板 v3.1 已回填至 `0f96906`/16 提交。）
+4. **未登记的缺口** — `ticket/detail` 二维码未渲染，TD 表里没有这一条。**已知问题清单本身不完整。**（✅ 晚间复核：二维码已补齐，`3edcda4`/`efdfb93`。）
 5. **结构性降级未扣分** — 支付跳过 `wx.requestPayment`，核心交易闭环最后一跳从未真正跑通。
 
 ---
@@ -153,13 +171,12 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 
 ---
 
-### 🟠 D5｜文档路径口径全错
+### 🟠 D5｜文档路径口径错，且「订正」订反了方向
 
-`MINIAPP-PROGRESS-STATUS.md` v2.1/v2.2 通篇声称工作区是 **`D:/Project/ticket`**，并专门写了一段「路径口径订正」论证这一点。
+**事实链**（git 历史 + 实测）：工作区实际在 **`F:/ticket`**（Git Bash 下 `/f/ticket`）。
+`MINIAPP-PROGRESS-STATUS.md` v2.x 通篇写 `D:/Project/ticket`；2026-10-12 的 v3.0 做了一次「63 处订正」——但**把正确的 `F:/ticket` 改成了错误的 `D:/Project/ticket`**，方向完全搞反。文档自述教训「订正本身也会过期」，结果它自己又制造了一次新的错。这是一份**主动加了免责声明却仍然错的**文档。
 
-**实测**：实际是 **`D:/Project/ticket`**（Git Bash 下 `/d/Project/ticket`）。
-
-文档还记录了 v2.0 曾把路径订正为 `D:/Project/ticket`（**当时是对的**），v2.1 又订正回 `D:/Project/ticket`（**改错了**）。文档自述教训「订正本身也会过期」——结果它自己又制造了一次新的错。这是一份**主动加了免责声明却仍然错的**文档。
+**处置（2026-10-12 晚间）**：v3.1 已全文订正回 `F:/ticket`，覆盖看板 / 本报告 / 两份路线图 / EXTERNAL / 索引 / 测试指南共 **13 个在役文件**；`archive/` 内历史快照不改（归档即当时原样）。
 
 ---
 
@@ -192,7 +209,7 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 | 4 | `DATA-MODEL.md` 表数 | 33 | **40**（`schema.sql` 与 `V1__baseline.sql` 均 40，表名集合完全一致） |
 | 5 | `V2~V13` 迁移版本 | — | **12 个版本号空洞**（`d896253` 把 V1–V14 压成单基线）；`reinit-db.ps1` 注释自述「Flyway V1 failed halfway」→ **基线曾半途失败** |
 | 6 | `reinit-db.ps1` | — | **未入库**（手工救火脚本应版本控制） |
-| 7 | 管理端 `POST /user/menu` | 契约无 | 前端 `src/api/user.ts` 已调→ 契约漏登记**或**后端未实现，需决策（`942bfe5` 未含此条，仍待判定） |
+| 7 | 管理端 `POST /user/menu` | 契约无 | ✅ **已闭环（2026-10-12 下午，B3 批次）**：实测为运行时死代码——`getMenuList` 三处调用全部被开关关闭（`menuFromServer:false`/`globalSettings:false`），运行时永不执行。处置：**整体移除 Arco Pro「服务端菜单」死链**（user.ts / app store / user store / permission 守卫 / use-menu-tree / global-setting / settings.json / locales 共 11 文件），vue-tsc + eslint 全绿。无需补后端端点 |
 | 8 | `API-SYS-22` | `DELETE /dicts/{id}/items` | ✅ **已订正（`942bfe5`）**：代码实为 `DELETE /dicts/items/{id}`，§4 与 §5 均已按代码统一 |
 | 9 | api-c `SecurityConfig` | — | ✅ **已提交（`60b3b4f`）且 2026-10-12 复核跨端图片白名单逐条一致**（DEMO 5 条 + public/file 1 条） |
 | 10 | 管理端构建脚本 | — | `build` **不含**类型检查，`build:typecheck` 需显式调用（CI 已单独跑，不漏，但易误用） |
@@ -220,7 +237,7 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 | # | 事项 | 依据 | 验收标准 |
 |---|---|---|---|
 | 1 | **接入微信支付 SDK**，`WxPayProviderReal` 真实可用 | pom 中 SDK 依赖 = 0；real档 4 方法全抛异常 | 沙箱完成一笔真实预支付 + 回调验签 + 查单 + 退款 |
-| 2 | **改掉不安全默认值**：`manzhan.wx.provider` 从 `stub` 改为**启动期 fail-fast 校验**（未显式设置即拒绝启动） | `WxPayProviderStub.verifyNotify` 恒 true | 不设环境变量启动 → **启动失败**而非静默落到 stub |
+| 2 | ~~**改掉不安全默认值**：`manzhan.wx.provider` 从 `stub` 改为**启动期 fail-fast 校验**（未显式设置即拒绝启动）~~ ✅ **已完成（2026-10-12 下午，B1 批次）**：base yml 去 `${MANZHAN_WX_PROVIDER:stub}` 隐式默认；`WxPayProviderStartupGuard` 改为 BFPP 前置守门（闸 0 空白拒绝 / 闸 0.5 非法值拒绝 / 闸 1 生产类 profile+stub 拒绝）。实测三态：空白→拒绝并给修复指引、bogus→拒绝、local 显式 stub→放行+醒目告警 | `WxPayProviderStub.verifyNotify` 恒 true | 不设 provider 启动 → **启动失败**而非静默落到 stub |
 | 3 | ~~提交管理端 42 项改动（**优先 `scripts/verify-tag-color.mjs`**）~~ ✅ **已完成 `d33f935`** | `package.json:19` 已引用该脚本 | 干净工作区 + CI 全绿 |
 | 4 | ~~提交 api-c `SecurityConfig` 改动并对齐管理端图片白名单~~ ✅ **已完成 `60b3b4f`**（2026-10-12 复核：两端 `DEMO_IMAGE_WHITELIST` 5 条 + `PUBLIC_FILE_WHITELIST` 逐条一致） | 未提交 + 跨端一致性要求 | 两端白名单逐条 diff 一致 |
 
@@ -247,7 +264,7 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 
 1. **跑完 §8.3 四轮逐域真实后端回归**，留存证据（截图/日志/用例结果）
 2. ~~**票券详情接入二维码图形渲染**~~ ✅ **已完成（`3edcda4`，自研零依赖 QR 生成器 + canvas 2d）**
-3. **回归通过后回收 79 处 mock 分支 + 1493 行 fixtures**
+3. **回归通过后回收 61 处 mock 分支 + 1493 行 fixtures**
 4. 顺带补 `behaviors/need-login.js:12` 的过期注释（写"T06 落地后接通回跳重放"，但 T06 已落地仍未接通）
 
 > ⚠️ 前两步不做，第3 步回收 mock 等于**把未验证的代码切到生产路径**，风险剧增。
@@ -268,12 +285,12 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 |---|---|
 | 拆分两套完成度口径 | 「代码完成度」与「可用完成度」分开报，禁止用前者冒充后者 |
 | **建立"验过才算完成"的门禁** | 任务勾选前必须附真实环境验证证据，否则只能标 🟡部分 |
-| 回填小程序看板至 `7f6a31a` | 🟡 **部分完成**：`a3eeb18` 已同步 C4 二维码与 C1 接口，但 HEAD 已到 `3edcda4`（11 提交），看板 §3 三仓表仍锚旧值——D0 批次修订中 |
-| **订正文档路径为 `D:/Project/ticket`** | ✅ **已完成**：看板 §3 三仓表现为正确路径 |
+| 回填小程序看板 | ✅ **已完成（v3.1）**：三仓表刷新至 `0f96906`/`f3943ec`/`e5d0a76`（此前 `a3eeb18` 部分同步，HEAD 已走远） |
+| **订正文档路径** | ❌ **未完成（且做错）**：v3.0 把 `F:/ticket` 误改为 `D:/Project/ticket`（63 处）；v3.1 已订正回 `F:/ticket` |
 | 补登 5 条未登记 admin 接口 | `PUT /auth/profile`、`GET /common/download/...`、`GET /common/file/{*objectKey}`、`POST /pass/scan`（**整组缺失**）、`GET /system/admins/{id}` |
 | 订正 `API-SYS-22` 路径形状 | 统一为 `/dicts/items/{id}` |
-| 决策 `POST /user/menu` | 后端实现 or 契约补登记 |
-| `DATA-MODEL.md` 表数 33 → 40 | 补齐 7 张 |
+| 决策 `POST /user/menu` | ❌ **仍未决**：后端确认无此映射（`UserAdminController` 无 menu 端点），前端 `src/api/user.ts:33` 仍在调 |
+| `DATA-MODEL.md` 表数 33 → 40 | ✅ **已完成**：§4 清单 40 张，与 `V1__baseline.sql` 表名集合零差异 |
 | 把 `manzhan.job.enabled` 与 provider 默认值写进 README 部署须知 | 避免"默认值即事故" |
 
 ### P5｜工程基建（有余力再做）
@@ -291,7 +308,7 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 
 - **架构纪律真的守住了**：C 端页面层 `wx.request(` **0 命中**，165 个事件绑定**零缺失**，网络访问 100% 收敛到 services → utils/request
 - **文档治理有意识**：主动识别了"自指涉假命中"陷阱并在 §6.1 换用过滤口径；主动区分 stub/demo/real 三档并在注释里论证取舍 —— **这是知道自己在做什么的团队**
-- **技术债逐条登记且零虚报**：TD-8/TD-9/TD-10 三项在代码中**逐条核实为现状**，79 处 mock 分支数与文档 N10 记录**完全一致**（说明文档是实测写的，不是估的）
+- **技术债逐条登记且零虚报**：TD-8/TD-9/TD-10 三项在代码中**逐条核实为现状**，mock 分支数与文档记录**完全一致**（61 处 `mock.resolve` 一一对应；说明文档是实测写的，不是估的）
 - **管理端工程门禁完备**：lint + vue-tsc + build + husky + commitlint + CI 五道闸门，还记录了「曾因 eslint 漏 `--ext` 假绿」的踩坑并修复
 - **Flyway baseline + 环境分档 + fail-fast 自检**设计水准明显高于一般项目（`CryptoProperties` 静态块自检、`DemoPayConfirm` 三重 profile 守门）
 - **零 UI 壳子**：管理端 35/35 页面真实接后端，与 2026-10-01 审计记录的"大量壳子"已完全反转
@@ -303,29 +320,28 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 ```bash
 # 三仓 git 状态
 for r in manzhan-ticket manzhan-miniapp manzhan-admin-web; do
-  echo "== $r"; git -C "D:/Project/ticket/$r" log --oneline -3
-  git -C "D:/Project/ticket/$r" status --short | wc -l
-  git -C "D:/Project/ticket/$r" rev-list --count origin/main..HEAD
+  echo "== $r"; git -C "F:/ticket/$r" log --oneline -3
+  git -C "F:/ticket/$r" status --short | wc -l
+  git -C "F:/ticket/$r" rev-list --count origin/main..HEAD
 done
 
 # 端点计数（两种口径交叉验证）
-grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" D:/Project/ticket/manzhan-ticket/manzhan-api-admin/src/main/java | wc -l   # 152
-grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" D:/Project/ticket/manzhan-ticket/manzhan-api-c/src/main/java     | wc -l   # 48
+grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" F:/ticket/manzhan-ticket/manzhan-api-admin/src/main/java | wc -l   # 152
+grep -rhoE "@(Get|Post|Put|Delete|Patch)Mapping\b" F:/ticket/manzhan-ticket/manzhan-api-c/src/main/java     | wc -l   # 64
 
-# 定时任务实况（应只见注释）
-grep -rn "@Scheduled" --include=*.java D:/Project/ticket/manzhan-ticket/
+# 定时任务实况（4 个有效方法 + 若干注释命中）
+grep -rn "@Scheduled" --include=*.java F:/ticket/manzhan-ticket/
 
 # 支付依赖（应 0 命中）
-grep -rniE "wechatpay|wxpay|weixinpay" --include=pom.xml D:/Project/ticket/manzhan-ticket/
+grep -rniE "wechatpay|wxpay|weixinpay" --include=pom.xml F:/ticket/manzhan-ticket/
 
 # 小程序四件套 + 页面红线
-cd D:/Project/ticket/manzhan-miniapp
+cd F:/ticket/manzhan-miniapp
 for e in js wxml wxss json; do echo "$e: $(find pages -name "*.$e" | wc -l)"; done   # 各 19
 grep -rn "wx\.request(" pages/ components/ | wc -l                                      # 0
 
-# 表数三方比对
-grep -ci "CREATE TABLE" D:/Project/ticket/manzhan-ticket/docs/schema.sql                # 40
-grep -ci "CREATE TABLE" D:/Project/ticket/manzhan-ticket/manzhan-common/src/main/resources/db/migration/V1__baseline.sql  # 40
+# 表数比对（schema.sql 已删除，以唯一基线为准）
+grep -ci "CREATE TABLE" F:/ticket/manzhan-ticket/manzhan-common/src/main/resources/db/migration/V1__baseline.sql   # 40
 ```
 
 ---

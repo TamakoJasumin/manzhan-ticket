@@ -8,13 +8,13 @@
 >
 > | 项 | 本文 | 实测 |
 > |---|---|---|
-> | 表数量 | **§4 登记 33 张** | 🔴 **实际 40 张** —— 缺 7 张未登记 |
-> | `docs/schema.sql` | 派生自本文 | ✅ **40 张表**，与 `V1__baseline.sql` 表名集合**完全一致**（零差异） |
-> | Flyway 迁移链 | — | 🟡 `V1__baseline.sql`（40 表）+ V14/V15/V16；**V2~V13 共 12 个版本号空洞**（`d896253` 把 V1–V14 压成单基线）；`reinit-db.ps1` 注释自述「Flyway V1 failed halfway」→ **基线曾半途失败**，可重复性未经受控验证 |
+> | 表数量 | **§4 登记 40 张** | ✅ 与 `V1__baseline.sql` 表名集合零差异 |
+> | `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | 权威 DDL 来源 | ✅ **唯一 SQL 初始化文件**：**40 张表**，本文章节与该文件表名集合**完全一致**（零差异） |
+> | Flyway 迁移链 | — | 🟢 `V1__baseline.sql` 单基线（40 表 + 全部种子，原 V14/V15/V16 已并入）；**V2~V16 版本号空洞**（`d896253` 把 V1–V14 压成单基线，2026-10-13 再并入 V14–V16） |
 > | C 端 Flyway | 由 admin 独占 | ✅ 成立（api-c `flyway.enabled: false`） |
 >
-> 📌 **本文 §4 表清单需补齐 7 张**（已完成，见下方待办）。字段级定义（§5）本身可信度高，优先以
-> `schema.sql` 为准做交叉核对。枚举字典（§6）注意 `pass.type` 7值 / `pass_apply.pass_type` 仅 2 值的口径差异。
+> 📌 **§4 表清单已补齐 40 张**（2026-10-12 复核）。**2026-10-13 V2 增补：40 → 42 张**（`volunteer_profile` / `volunteer_attendance`，见 §5.7.16~17 与 §4 补登记注）。字段级定义（§5）本身可信度高，优先以
+> `V1__baseline.sql` 为准做交叉核对。枚举字典（§6）注意 `pass.type` **8值** / `pass_apply.pass_type` **3值** 的口径差异（V2：志愿者自 STAFF 拆分，走 C 端逐届申证）。
 >
 > ---
 >
@@ -31,10 +31,10 @@
 | 撰写日期 | 2026-09-28 |
 | 文档语言 | 中文 |
 | 上游文档 | `docs/PRD.md`（C 端小程序 PRD v1.1）、`docs/PRD-admin.md`（管理端 PRD v1.0）、`docs/ARCHITECTURE.md`（架构设计 v1.0）、`docs/BUSINESS-RULES.md`（业务规则与状态机 v1.0） |
-| 下游产物 | `schema.sql`（建库脚本）、MyBatis-Plus Entity / Mapper、Knife4j 接口请求响应体 |
+| 下游产物 | `V1__baseline.sql`（唯一建库脚本；原 `schema.sql` 已删除并入，改动在途未入库）、MyBatis-Plus Entity / Mapper、Knife4j 接口请求响应体 |
 | 覆盖范围 | 数据库 `manzhan_ticket` 全部 **40 张表** 的字段级定义、索引、约束与量级预估（2026-10-01 由 33 张补为 40 张，新增 V10/V11 的 7 张，见 §5.7.9~§5.7.15） |
 | 命名口径 | 实体名、表名、状态枚举**一律沿用** PRD / PRD-admin / ARCHITECTURE / BUSINESS-RULES 既有定义，不另起一套 |
-| 修订记录 | **v1.0（2026-09-28）** 初版；同日与 `BUSINESS-RULES.md` 完成对齐（字段更名、枚举收敛、票券作废语义）；同日按用户裁决：**通行证定为不可转让的身份类凭证**，`pass.status` 独立四值，`transfer_record` 仅承载票券。详见第 10.1 节<br>**v1.1（2026-09-29）** `schema.sql` 已派生出 Flyway 迁移脚本 `V1__init_schema.sql`（去除 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` 与 `IF NOT EXISTS`，**DDL 本体逐字未改**），种子数据见 `V2__init_seed.sql`（6 角色 + 84 权限点 + 超管账号）。两个脚本位于 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行**。已实测全部 DDL 在 MySQL 8.0 与 MariaDB 12.1 上均可执行，`utf8mb4_0900_ai_ci` 无需降级<br>**v1.2（2026-09-29）** ①`pass.status` 由**独立四值收为三值**（删 `USED`）：核验只确认身份、不改生命周期状态，`USED` 为不可达死状态，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` 承载；C 端通行证 Tab 四态→三态。②`pass` 新增 **`physical_pass_no`**（实体通行证编号）+ 唯一键 `uk_pass_physical(event_id, physical_pass_no)`。③`STAFF` 明确涵盖「工作人员 / 志愿者」（二者不区分）。迁移脚本 `V4__add_pass_physical_pass_no.sql`<br>**v1.3（2026-09-29）** ①`pass.type` 由三值**扩展为七值**（新增 `EXHIBITOR` 摊位摊主·参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体），七类**一律免门票**；②`ticket_type.ticket_category` **由四值收为二值**（删 `PRESS` / `GUEST`）：媒体/嘉宾等持证人改走 `pass` 通道入场、系统不为其发票，原 `PRESS` / `GUEST` 票种类别失去存在前提，且与 `pass.type` 同名易混。迁移脚本 `V6__extend_pass_type_seven_values.sql`<br>**v1.4（2026-09-29）** 业务参数全量冻结（`BUSINESS-RULES.md` §10.1 的 17 项 + §10.2 的 9 个决策点全部关闭，`C-4` / `C-5` 随之关闭）。数据模型侧三处变更：①`ticket_type.session_bind_type` **列默认值 `EVENT_WIDE` → `SINGLE_SESSION`**（符合按天购票主流）；②`ticket_type.refund_rollback_stock` **列默认值 1 → 0**（展会类不回滚库存）；③`message.intercept_type` **取值 `INTERCEPT` / `PENDING` → `REJECT` / `REVIEW`**（与业务参数 `message.intercept_action` 同名，消除映射）。迁移脚本 `V8__freeze_business_params.sql`<br>**v1.5（2026-10-01）** 文档收口，**表清单 33 → 40 张**：①补登记 V10/V11 增补的 7 张表（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`），字段级定义见 §5.7.9~§5.7.15，逻辑外键补 §5.8.2 S22~S33（21 → 33 行）；②第 6 章枚举字典由 52 组 / 186 项补为 **64 组 / 230 项**；③第 7 章索引计数由「113 个二级索引 + 33 个主键」订正为 **139 个二级索引（唯一 35 + 普通 104）+ 40 个主键**，并补录此前漏登记的 `uk_pass_physical`；④§8.1 唯一键清单由 30 条补为 **35 条**；⑤§9.2 量级预估补 7 张新表；⑥新增 §2「MariaDB 的 `JSON` 落地形态」环境说明（`JSON` ≡ `longtext`，6 列，比对时按等价处理）；⑦§10 的 `U9`（优惠券 / 兑换码是否建表）由「待确认」改为「已建表」，新增 `U13`（7 张表纳入基线）与 `U14`（归属域裁决）。**依据**：`schema.sql` 七·补节（`:1144`-`:1367`）+ `information_schema` 实测（40 张表逐表列名零差异），见 `IMPLEMENTATION-GAP-AUDIT.md` §5.5 / §5.6<br>**v1.6（2026-10-09）** **Flyway 迁移压缩为单一全量基线**：删除 V1–V14 逐版本脚本，改为 `manzhan-common/src/main/resources/db/migration/V1__baseline.sql`（由 `docs/schema.sql` 派生，仅剥离 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` / `IF NOT EXISTS`，DDL 与种子逐字一致）。同时 `docs/schema.sql` 合并至 V14 终态：新增 C 端演示业务种子（2 活动 / 4 场次 / 6 票种 / `pass_type` 七值字典）、3 个权限点（`adm:verify:view:all` / `adm:pass:scan` / `adm:pass:identity`）与角色收放（核销员收回巡场看板、只读观察者收回 `adm:verify:view`）。`spring.flyway.baseline-version` 由 0 改为 **1**（非空库自动记为「V1 已应用」并跳过，避免重复建表）。数据模型本身零变化（仍 40 表 / 139 二级索引）。**依据**：`docs/schema.sql` 头部「版本状态」+ `ARCHITECTURE.md` 第 9 章「Flyway 归属（硬性）」 |
+| 修订记录 | **v1.0（2026-09-28）** 初版；同日与 `BUSINESS-RULES.md` 完成对齐（字段更名、枚举收敛、票券作废语义）；同日按用户裁决：**通行证定为不可转让的身份类凭证**，`pass.status` 独立四值，`transfer_record` 仅承载票券。详见第 10.1 节<br>**v1.1（2026-09-29）** `schema.sql` 已派生出 Flyway 迁移脚本 `V1__init_schema.sql`（去除 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` 与 `IF NOT EXISTS`，**DDL 本体逐字未改**），种子数据见 `V2__init_seed.sql`（6 角色 + 84 权限点 + 超管账号）。两个脚本位于 `manzhan-common/src/main/resources/db/migration/`，**仅 `manzhan-api-admin` 执行**。已实测全部 DDL 在 MySQL 8.0 与 MariaDB 12.1 上均可执行，`utf8mb4_0900_ai_ci` 无需降级<br>**v1.2（2026-09-29）** ①`pass.status` 由**独立四值收为三值**（删 `USED`）：核验只确认身份、不改生命周期状态，`USED` 为不可达死状态，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` 承载；C 端通行证 Tab 四态→三态。②`pass` 新增 **`physical_pass_no`**（实体通行证编号）+ 唯一键 `uk_pass_physical(event_id, physical_pass_no)`。③`STAFF` 明确涵盖「工作人员 / 志愿者」（二者不区分）。迁移脚本 `V4__add_pass_physical_pass_no.sql`<br>**v1.3（2026-09-29）** ①`pass.type` 由三值**扩展为七值**（新增 `EXHIBITOR` 摊位摊主·参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体），七类**一律免门票**；②`ticket_type.ticket_category` **由四值收为二值**（删 `PRESS` / `GUEST`）：媒体/嘉宾等持证人改走 `pass` 通道入场、系统不为其发票，原 `PRESS` / `GUEST` 票种类别失去存在前提，且与 `pass.type` 同名易混。迁移脚本 `V6__extend_pass_type_seven_values.sql`<br>**v1.4（2026-09-29）** 业务参数全量冻结（`BUSINESS-RULES.md` §10.1 的 17 项 + §10.2 的 9 个决策点全部关闭，`C-4` / `C-5` 随之关闭）。数据模型侧三处变更：①`ticket_type.session_bind_type` **列默认值 `EVENT_WIDE` → `SINGLE_SESSION`**（符合按天购票主流）；②`ticket_type.refund_rollback_stock` **列默认值 1 → 0**（展会类不回滚库存）；③`message.intercept_type` **取值 `INTERCEPT` / `PENDING` → `REJECT` / `REVIEW`**（与业务参数 `message.intercept_action` 同名，消除映射）。迁移脚本 `V8__freeze_business_params.sql`<br>**v1.5（2026-10-01）** 文档收口，**表清单 33 → 40 张**：①补登记 V10/V11 增补的 7 张表（`export_task` / `coupon` / `coupon_grant` / `redeem_code` / `notice` / `sensitive_word` / `signup_checkin`），字段级定义见 §5.7.9~§5.7.15，逻辑外键补 §5.8.2 S22~S33（21 → 33 行）；②第 6 章枚举字典由 52 组 / 186 项补为 **64 组 / 230 项**；③第 7 章索引计数由「113 个二级索引 + 33 个主键」订正为 **139 个二级索引（唯一 35 + 普通 104）+ 40 个主键**，并补录此前漏登记的 `uk_pass_physical`；④§8.1 唯一键清单由 30 条补为 **35 条**；⑤§9.2 量级预估补 7 张新表；⑥新增 §2「MariaDB 的 `JSON` 落地形态」环境说明（`JSON` ≡ `longtext`，6 列，比对时按等价处理）；⑦§10 的 `U9`（优惠券 / 兑换码是否建表）由「待确认」改为「已建表」，新增 `U13`（7 张表纳入基线）与 `U14`（归属域裁决）。**依据**：`schema.sql` 七·补节（`:1144`-`:1367`）+ `information_schema` 实测（40 张表逐表列名零差异），见 `IMPLEMENTATION-GAP-AUDIT.md` §5.5 / §5.6<br>**v1.6（2026-10-09）** **Flyway 迁移压缩为单一全量基线**：删除 V1–V14 逐版本脚本，改为 `manzhan-common/src/main/resources/db/migration/V1__baseline.sql`（由 `docs/schema.sql` 派生，仅剥离 `CREATE DATABASE` / `USE` / `SET NAMES` / `SET FOREIGN_KEY_CHECKS` / `IF NOT EXISTS`，DDL 与种子逐字一致）。同时 `docs/schema.sql` 合并至 V14 终态：新增 C 端演示业务种子（2 活动 / 4 场次 / 6 票种 / `pass_type` 七值字典）、3 个权限点（`adm:verify:view:all` / `adm:pass:scan` / `adm:pass:identity`）与角色收放（核销员收回巡场看板、只读观察者收回 `adm:verify:view`）。`spring.flyway.baseline-version` 由 0 改为 **1**（非空库自动记为「V1 已应用」并跳过，避免重复建表）。数据模型本身零变化（仍 40 表 / 139 二级索引）。**依据**：`docs/schema.sql`（已删，历史）头部「版本状态」+ `ARCHITECTURE.md` 第 9 章「Flyway 归属（硬性）」<br>**v1.7（2026-10-12）** **收敛为单一 SQL 初始化文件**：删除 `docs/schema.sql` 与 V14/V15/V16 三个迁移文件，内容按原顺序（seed banner → 修 cover → URL 归一化）并入 `V1__baseline.sql` 末尾，**行为等价**；`reinit-db.ps1` 改为直接执行基线。⚠️ 该改动**尚未入库**（在途）。数据模型零变化（仍 40 表 / 139 二级索引） |
 
 ### 1.1 与上游文档的关系
 
@@ -76,8 +76,8 @@
 | **字符集 / 排序规则** | `utf8mb4` / `utf8mb4_0900_ai_ci` | 支持 emoji（用户昵称/留言必需）；`utf8mb4_0900_ai_ci` 为 MySQL 8.0 默认且性能优于 `unicode_ci` |
 | **存储引擎** | `InnoDB`，`ROW_FORMAT=DYNAMIC` | 事务 + 行锁 + 大字段外置 |
 | **布尔表示** | `TINYINT(1)`，`0` = 否 / `1` = 是，字段名以 `is_` / `has_` 语义前缀或 `_enabled` 结尾 | MySQL 无原生 BOOLEAN，统一约定避免 0/1/NULL 三态混淆 |
-| **枚举存储** | **`VARCHAR(16~32)` 存储字符串枚举名**（如 `PAID`），不使用 MySQL `ENUM` 类型、不使用整型 magic number | ① 字符串枚举与 Java `enum.name()` 一一对应，免转换层；② 新增枚举值**无需 DDL**（MySQL ENUM 加值需 `ALTER TABLE` 锁表）；③ SQL / 日志 / 报表可读，排障成本低；④ 双应用共享 domain，不会出现「两边映射表漂移」；⑤ 显示名与排序由 `dict_data` 字典表配置，支持运营侧调整文案 |
-| **字典表** | 所有下拉类可配置枚举同步维护进 `dict_type` / `dict_data`；**系统内置字典不允许删除** | 对应 ADM-A07 |
+| **枚举存储** | **`VARCHAR(16~32)` 存储字符串枚举名**（如 `PAID`），不使用 MySQL `ENUM` 类型、不使用整型 magic number | ① 字符串枚举与代码里的常量名一一对应，免转换层；② 新增枚举值**无需 DDL**（MySQL ENUM 加值需 `ALTER TABLE` 锁表）；③ SQL / 日志 / 报表可读，排障成本低；④ 双应用共享 domain，不会出现「两边映射表漂移」；⑤ 显示名与排序由 `dict_data` 字典表配置，支持运营侧调整文案 |
+| **字典表** | 见下方「字典的三档口径」——**不是**「所有下拉类枚举都进字典」；**系统内置字典不允许删除** | 对应 ADM-A07；⚠️ 2026-10-13 字典实装订正 |
 | **索引命名** | 主键 `PRIMARY`；唯一键 `uk_<字段缩写>`；普通索引 `idx_<字段缩写>`；复合索引 `idx_<字段1>_<字段2>`；逻辑外键 `fk_` 前缀仅用于注释标注，不建物理外键 | 见第 8.2 节 |
 | **表命名** | `snake_case` 小写单数；关联表用 `<主表>_<从表>`（如 `admin_role_menu`）；日志表以 `_log` / `_record` 结尾 | 与 PRD 实体名保持一致 |
 | **字段命名** | `snake_case`；外键统一 `<实体>_id`；快照字段以 `_name` / `_snapshot` 结尾；脱敏字段以 `_mask` 结尾；密文以 `_cipher` 结尾；哈希以 `_hash` 结尾 | — |
@@ -85,6 +85,28 @@
 | **URL 字段** | `VARCHAR(512)`，多图以 `JSON` 数组字符串存放 | 图片/附件走 MinIO/OSS，库内只存相对 key 或 URL |
 | **JSON 字段** | MySQL 原生 `JSON` 类型（表单定义、表单提交值、回调原文） | 便于管理端按字段名检索（`->>`）；**不可用于需要索引过滤的高频列** |
 | **分页** | 列表查询统一走 `created_at DESC, id DESC` 游标/深分页优化 | 管理端默认 20 条、最大 100 条 |
+#### 字典的三档口径（2026-10-13 字典实装订正）
+
+> ⚠️ 本节**订正**了 §2 原先「所有下拉类可配置枚举同步维护进 `dict_type` / `dict_data`」的表述。
+> 那句话过头了：字典表能改的是 `label` / `sort` / `css_class`，**改不了 `value` 语义**——
+> 业务逻辑读的是代码里的字符串常量，改字典的 `value` 不会让业务认识新值，
+> 只会让存量数据变成字典里查不到的孤儿值。
+
+| 档 | 判定 | 例子 | 字典里的角色 |
+|---|---|---|---|
+| **① 运营可调** | 值域由运营按业务决定，会随活动调整 | `refund_apply.reason_type`、`message_report.reason_type`、`banner.position`、`event_session.checkin_rule` | 全量可配：label / sort / css_class / 增删项 |
+| **② 状态机不变量** | 值域由代码里的流转决定 | `order.status`、`ticket.status`、`refund_apply.status`、`signup_record.status`、`payment_record.status` | **只作文案覆盖**。`value` 锁死（`is_system = 1`，后端 40071 拒绝改 value）。删一项 = 该状态在下拉里消失、列表标签退化成原始值，且**没有任何报错** |
+| **③ 历史事实** | 一旦入库就是已发生的事 | `ticket_type.ticket_category`、`coupon.coupon_type`、`admin_menu.menu_type`、`stock_adjust_log.adjust_type` | 仅展示其 label；`value` 同 ② 锁死 |
+
+**落到代码上：**
+
+| 层 | 机制 |
+|---|---|
+| 写入 | `DictService`：`is_system = 1` 的项禁止改 `value`（40071）、禁止删除（40068）；`css_class` 按 Arco 13 色相名白名单校验（40072） |
+| 分组粒度 | `dict_code` 一律取 **`{表名}_{列名}`**（下划线），粒度严格等于「一张表的一个列」。**不可合并两个语义不同的域**——`CLOSED` 在订单域是中性终态、在报名域是异常终止，`APPROVED` / `REFUNDED` 同理，拍平成一张大表会串色 |
+| 读出口 | 管理端 `GET /api/admin/system/dicts/batch`（SYS-23，渲染用，走缓存）；`GET /api/admin/system/dicts/{dictCode}/items`（SYS-21，维护用，直查全字段含停用项）。<br>C 端 `GET /api/dict?codes=`（117，批量）/ `GET /api/dict/{dictCode}`（116），**免登录** |
+| 缓存 | `DictCacheSupport`：本地内存快照 + Redisson RTopic 广播失效（跨 admin / C 端两个进程）+ 60s TTL 兜底。只含 `status = ENABLED` 的项 |
+| 前端 | **字典优先、本地兜底**：字典未加载 / 接口失败 / 该项缺失时回落到 `status-map.ts`（管理端）与 `constants/enums.js`（小程序）。字典是**展示增强不是运行前提**——拉不到只影响文案，不该让页面白屏 |
 
 > **环境说明 · MariaDB 的 `JSON` 落地形态（2026-10-01 补充，非缺陷）**
 >
@@ -553,8 +575,13 @@ erDiagram
 | 38 | `notice` | 公告 | 管理域 | **管理端** | C 端可读 | 百级 |
 | 39 | `sensitive_word` | 留言敏感词库 | 管理域 | **管理端** | C 端**禁止访问**（仅应用层读取做拦截） | 数百～千级 |
 | 40 | `signup_checkin` | 报名签到流水 | 管理域 | **管理端** | C 端可读（自助签到结果回显） | 万级 |
+| 41 | `volunteer_profile` | 志愿者档案（**V2 新增**，全局实体一人一档） | 志愿者域 | **双方见约束**（管理端审核建档 / 记违规 / 拉黑；出勤流水驱动计数更新） | 双方均可读 | 千级 |
+| 42 | `volunteer_attendance` | 志愿者有效出勤流水（**V2 新增**，仅追加） | 志愿者域 | **双方见约束**（C 端自助签到 / 管理端补签时写入） | 双方均可读 | 万级 |
+| 43 | `file_object` | 文件对象台账（**V3 新增**，登记每次落盘的 objectKey / 指纹 / 归属） | 共享域 | **双方写入**（C 端与管理端各有上传入口）；**读取仅管理端**（GC 决策与跨表引用扫描需读 `admin_user`，物理上只放得下管理端） | 读写均受限，见 §5.5.4 | 万级～十万级 |
 
 > **2026-10-01 补登记（33 → 40 张）**：第 34~40 张为 **Flyway V10 / V11 迁移增补表**，`schema.sql` 已合并（第七·补节，`:1144`-`:1367`），实际 MariaDB 库亦已建（`information_schema` 实测 40 张，与 `schema.sql` **逐表列名零差异**，见 `IMPLEMENTATION-GAP-AUDIT.md` §5.5）。字段级定义见 **§5.7.9 ~ §5.7.15**。
+>
+> **2026-10-13 补登记（40 → 42 张，V2）**：第 41~42 张为 **V2__volunteer.sql 志愿者档案系统**新增表（BR-VOL-001~007，2026-10-12 用户裁决），字段级定义见 **§5.7.16 ~ §5.7.17**。注意：两表物理上随管理域迁移建表，但 **C 端亦有写入**（自助签到写出勤流水；计数由两端签到钩子驱动），属「双方见约束」，与 §5.7 管理域「C 端禁止访问」的默认口径不同——两表无 `admin_` 前缀、属共享业务域，不削弱 C 端禁访纪律。
 >
 > **域归属口径**：7 张表按「**唯一写入方**」归入**管理域**（与 `schema.sql` 第七·补节的物理分组一致），不新开「营销域 / CMS 域」，以免打乱 §5.1~§5.7 的既有域编号与下游交叉引用。其中 `coupon_grant` 为「双方见约束」（管理端定向 / 批量发放，C 端兑换码兑换时写入），语义上属营销资产但物理上仍是管理端运营资产。
 >
@@ -1141,6 +1168,7 @@ erDiagram
 | `id` | BIGINT UNSIGNED | 否 | — | 主键 |
 | `event_id` | BIGINT UNSIGNED | 否 | — | 所属活动 |
 | `name` | VARCHAR(128) | 否 | — | 项目名称（如「志愿者招募」「COSER 自由行」） |
+| `category` | VARCHAR(16) | 否 | `NORMAL` | **报名项类别（V2 新增列）**：`NORMAL` 普通 / `VOLUNTEER` 志愿者招募。**出勤累计与志愿者建档挂点的判定依据统一走本列**，不依赖自由文本名称（BR-VOL-001/003）；索引 `idx_si_category`（`event_id`, `category`） |
 | `cover_url` | VARCHAR(512) | 是 | NULL | 项目封面 |
 | `description` | TEXT | 是 | NULL | 项目说明 |
 | `form_schema` | JSON | 是 | NULL | **报名表单字段定义**（字段名/类型/必填/选项），管理端配置、C 端渲染 |
@@ -1200,6 +1228,54 @@ erDiagram
 | `file_size` | BIGINT | 是 | NULL | 文件大小（字节） |
 | `file_type` | VARCHAR(32) | 是 | NULL | 文件类型，见枚举 `signup_material.file_type`（`IMAGE` / `PDF` / `DOC` / `OTHER`） |
 | `sort` | INT | 否 | 0 | 排序 |
+| 【审计字段】 | — | — | — | 同通用约定，写入方为 C 端 |
+
+---
+
+#### 5.5.4 `file_object`（文件对象台账，V3 新增）
+
+> **它解决什么问题**：此前 `FileStorage#delete()` 定义了却**零调用** —— 不是不想删，
+> 而是删之前必须回答「还有没有人用这个文件」，而文件地址散落在 21 个列中、形态还不统一
+> （裸 objectKey / `api/public/file/**` / `api/admin/common/download/**` / JSON 数组 / 富文本），
+> **没有任何一处维护着完整的引用清单**，于是磁盘只增不减。
+> 本表把「每个落盘文件」登记成一行，使回收成为可能。
+>
+> **⚠️ `ref_count` 只是观测字段，不是删除判据**：引用点分散且写入路径各异，
+> 计数必然漂移；漂移一次就是误删一张证件影像。删除前一律以
+> `FileReferenceChecker` 的实时扫描为准，**任一命中即不删**。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键（雪花 ID） |
+| `object_key` | VARCHAR(512) | 否 | — | 存储相对键（唯一锚点）。C 端产物三段 `avatar/202610/<uuid>.jpg`；管理端产物两段 `202610/<uuid>.png`。**物理文件的存在与否只以此列判定** |
+| `sha256` | CHAR(64) | 否 | — | 内容 SHA-256（边落盘边算，不为算指纹二次读文件） |
+| `biz_type` | VARCHAR(32) | 否 | — | C 端：`signup` / `pass_apply` / `avatar` / `message` / `common`（**兜底目录，可能混有用户证件照**）；管理端：`admin-upload` |
+| `object_url` | VARCHAR(512) | 否 | — | 落库可直接使用的地址。公开图为 `/api/public/file/**`；**敏感图保持裸 objectKey**（其访问路径是签名 URL，写进图片列等于开匿名读证件的洞） |
+| `file_name` | VARCHAR(255) | 是 | NULL | 原始文件名（仅展示用，不参与路径拼装） |
+| `file_size` | BIGINT | 是 | NULL | 文件大小（字节） |
+| `content_type` | VARCHAR(128) | 是 | NULL | 客户端上报的 MIME（仅留档；**判定真实类型一律以魔数为准**） |
+| `storage_type` | VARCHAR(16) | 否 | `local` | 存储实现：`local` / `oss`（预留）。换实现时用于区分两套键空间，避免误删 |
+| `ref_count` | INT | 否 | 0 | 引用计数（**仅观测提示，不是删除判据**） |
+| `last_access_at` | DATETIME | 是 | NULL | 最近一次**签发访问地址**的时刻（GC 保留依据之一） |
+| `created_by` | BIGINT UNSIGNED | 是 | NULL | 上传人：C 端 `user.id` / 管理端 `admin_user.id`（双主体表隔离，故不建外键） |
+| 【审计字段】 | — | — | — | 同通用约定（`created_at` / `updated_at` / `version` / `deleted`） |
+
+**索引**
+
+| 索引 | 列 | 用途 |
+|---|---|---|
+| `PRIMARY` | `id` | 主键 |
+| `uk_fo_object_key` | `object_key` | 登记幂等锚点；重试不撞唯一键 |
+| `idx_fo_sha256` | `sha256`, `created_at` | 识别「同一内容换名重传」，按时间序 |
+| `idx_fo_gc` | `deleted`, `ref_count`, `created_at`, `last_access_at` | GC 候选筛选（覆盖「未删 + 计数 0 + 已过期」与「未删 + 长期无访问」） |
+
+**V3 同时新增的索引**：`signup_material.idx_sm_file_url (file_url)` ——
+GC 的引用扫描里该列走**精确等值**（敏感材料落的就是裸 objectKey，无前后缀），
+无索引时每次扫描都是全表。
+
+**⚠️ 只管增量**：V3 之前落盘的历史文件**不补登记**（没有指纹、补不出 `last_access_at`），
+不进 GC 候选，由运维按需手工清理 —— 自动删「无指纹、无访问记录」的文件，
+风险与收益不成正比。
 | 【审计字段】 | — | — | — | 同通用约定，写入方为 C 端 |
 
 ---
@@ -1634,6 +1710,57 @@ erDiagram
 
 ---
 
+#### 5.7.16 `volunteer_profile`（志愿者档案——**V2 新增**，全局实体一人一档）
+
+> **来源**：Flyway `V2__volunteer.sql`（2026-10-13）。业务裁决 BR-VOL-001~007（2026-10-12 用户逐条确认，权威口径见 `BUSINESS-RULES.md` §4.10）。
+> **全局实体**：挂 `user_id`、**无 `event_id`**，跨展会复用（「新老志愿者」）；每场活动再走「报名 + 排班」。
+> **等级不落列**：0–2 次 = 新志愿者（NEW）/ ≥3 次 = 老志愿者（SENIOR），由 `attendance_count` 派生，阈值参数 `volunteer.elite_threshold`（§10.1 第 42 项）。
+> **专属资格**（`exclusive_qualified`）**系统自动维护**：满阈值且无违规且在册 → 1；记违规 / 拉黑自动熄灭；不失效、不降级（唯一熄灭途径是违规与拉黑）。
+> **拉黑边界（BR-VOL-007）**：`status = BLACKLISTED` 只作用于志愿者域（禁报名 / 停累计 / 资格失效），**不触达 `pass` / `order` / `ticket`** —— 购票入场完全不受影响。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `user_id` | BIGINT UNSIGNED | 否 | — | 档案主人 `user.id`（**一人一档**，`uk_volunteer_profile_user` 唯一） |
+| `realname_id` | BIGINT UNSIGNED | 否 | — | 建档实名 `realname.id`（取志愿者报名实名的快照来源） |
+| `realname_mask` | VARCHAR(64) | 否 | — | 姓名脱敏快照 |
+| `attendance_count` | INT | 否 | 0 | 累计有效出勤次数（**缓存**，由 `volunteer_attendance` 流水驱动；等级派生依据） |
+| `violation_count` | INT | 否 | 0 | 违规次数（管理端手工记违规累加；>0 即资格熄灭） |
+| `exclusive_qualified` | TINYINT(1) | 否 | 0 | 专属资格标识：0 未点亮 / 1 已点亮（**recalc 驱动，不手工改**） |
+| `status` | VARCHAR(16) | 否 | `ACTIVE` | 档案状态：`ACTIVE` 在册 / `BLACKLISTED` 已拉黑 |
+| `blacklist_reason` | VARCHAR(255) | 是 | NULL | 拉黑原因（拉黑时必填） |
+| `blacklisted_at` | DATETIME | 是 | NULL | 拉黑时间 |
+| `first_attendance_time` | DATETIME | 是 | NULL | 首次有效出勤时间 |
+| `last_attendance_time` | DATETIME | 是 | NULL | 最近有效出勤时间 |
+| `remark` | VARCHAR(255) | 是 | NULL | 备注 |
+| `version` | BIGINT | 否 | 0 | 乐观锁 |
+| 【审计字段】 | — | — | — | 同通用约定（`deleted` 启用；拉黑不删档仅切 status） |
+
+**约束**：`uk_volunteer_profile_user`（`user_id`）→ 一人一档（并发建档靠该键 DuplicateKey 兜底）；索引 `idx_vp_status`（`status`, `exclusive_qualified`）。逻辑外键 `user_id → user.id`、`realname_id → realname.id`（不建物理外键）。
+
+---
+
+#### 5.7.17 `volunteer_attendance`（志愿者有效出勤流水——**V2 新增**，仅追加）
+
+> **来源**：Flyway `V2__volunteer.sql`。**不启用逻辑删除**（与 `verify_record` 同范式，无 `updated_at` / `version` / `deleted`）。
+> **有效出勤口径（BR-VOL-003）**：报名审核通过（`signup_record.status = APPROVED`）**且**现场签到成功；写入挂点 = 两个签到事务尾部（C 端自助 `CHECKIN_SELF` / 管理端补签 `CHECKIN_MANUAL`），且 `signup_item.category = VOLUNTEER` 才记。
+
+| 字段名 | 类型 | 允许空 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `id` | BIGINT UNSIGNED | 否 | — | 主键，雪花 ID |
+| `signup_record_id` | BIGINT UNSIGNED | 否 | — | 报名记录 `signup_record.id`（**幂等锚点**：`uk_volunteer_attendance_record`，一次报名至多记一次出勤） |
+| `user_id` | BIGINT UNSIGNED | 否 | — | 志愿者 `user.id` |
+| `event_id` | BIGINT UNSIGNED | 否 | — | 活动 `event.id` |
+| `signup_item_id` | BIGINT UNSIGNED | 否 | — | 报名项目 `signup_item.id`（`category = VOLUNTEER`） |
+| `attended_at` | DATETIME | 否 | — | 签到成功时刻 |
+| `source` | VARCHAR(16) | 否 | — | 出勤来源：`CHECKIN_SELF` C 端自助 / `CHECKIN_MANUAL` 管理端补签 |
+| `created_at` | DATETIME | 否 | `CURRENT_TIMESTAMP` | 创建时间（仅追加） |
+| `created_by` | BIGINT UNSIGNED | 是 | NULL | 创建人（自助签到 = 本人 `user.id` / 补签 = `admin_user.id`） |
+
+**约束**：`uk_volunteer_attendance_record`（`signup_record_id`）；索引 `idx_va_user`（`user_id`, `attended_at`）、`idx_va_event`（`event_id`）。逻辑外键 `signup_record_id → signup_record.id`、`user_id → user.id`、`event_id → event.id`、`signup_item_id → signup_item.id`（不建物理外键）。
+
+---
+
 ## 5.8 逻辑外键清单
 
 > 本项目**有意不建物理外键**（决策与理由见 8.2 节）。物理外键缺失后，关系仅靠 ER 图表达无法校验，故此处把逻辑外键**显式化**为可逐行核对的清单。
@@ -1764,8 +1891,24 @@ erDiagram
 
 ## 6. 枚举字典
 
-> 存储形式统一为 `VARCHAR` 字符串枚举（见第 2 章说明）；下表为**唯一权威定义**，`dict_data` 表按此初始化。
-> 「字典组」列即 `dict_data.dict_code`。
+> 存储形式统一为 `VARCHAR` 字符串枚举（见第 2 章说明）；下表为**唯一权威定义**。
+>
+> ⚠️ **2026-10-13 字典实装：本表已由 `V4__dict_seed.sql` 全量落地**（64 组 / 231 项，
+> 此前生产只种了 `pass_type` 一组，前端另有两份硬编码兜底表且已实测到文案漂移）。
+> 本表与下列三处**必须同步**，任一处不同步都会在用户眼前表现为文案不一致：
+> <ol>
+>   <li>本表（文档口径）；</li>
+>   <li>`manzhan-common/.../db/migration/V4__dict_seed.sql`（入库内容，
+>       由 `DictSeedConsistencyTest` 在构建期守）；</li>
+>   <li>`admin-web/src/store/modules/dict/codes.ts` 的 `ALL_DICT_CODES`（管理端拉取范围）；
+>       小程序侧对应 `manzhan-miniapp/utils/dict.js` 的 `C_END_DICT_CODES`。</li>
+> </ol>
+>
+> **「枚举组」列是 `表.字段`（点号，仅文档可读）；`dict_code` 一律是 `{表名}_{列名}`
+> （下划线，即 `dict_data.dict_code`）**。两套写法换来去只是点号与下划线之差，
+> 但下划线版必须存在：`DictService#DICT_CODE_PATTERN` 只允许 `^[a-z][a-z0-9_]*$`。
+> 例外一处：`ticket_type` 的类位列实名为 `ticket_category`（V1 baseline:191），
+> 故其 `dict_code` 为 `ticket_type_ticket_category`。
 
 | 枚举组 | 取值 | 中文名 | 说明 | 适用表.字段 |
 |---|---|---|---|---|
@@ -1872,13 +2015,14 @@ erDiagram
 | `verify_record.verify_method` | `MANUAL` | 手工输码 | 扫码失败兜底（ADM-G03） | `verify_record.verify_method` |
 | `verify_record.client` | `PC` | PC 端 | — | `verify_record.verify_channel` |
 | `verify_record.client` | `MOBILE` | 移动端 | — | `verify_record.verify_channel` |
-| `pass.type` | `COSER_FREE` | COSER 自由行凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `OFFICIAL_PHOTOGRAPHER` | 官方摄影师凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `STAFF` | 工作人员 / 志愿者凭证（二者不区分） | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `EXHIBITOR` | 摊位摊主 / 参展商凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `PARTNER` | 合作伙伴凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `GUEST` | 嘉宾凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
-| `pass.type` | `PRESS` | 媒体凭证 | 身份类资格凭证（D4）；**免门票**（七类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `COSER_FREE` | COSER 自由行凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `OFFICIAL_PHOTOGRAPHER` | 官方摄影师凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `VOLUNTEER` | 志愿者凭证（**V2 新增**，自 STAFF 拆分） | 身份类资格凭证（D4）；**免门票**；C 端档案页逐届申证（BR-VOL-006） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `STAFF` | 工作人员凭证（**V2 起不含志愿者**） | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `EXHIBITOR` | 摊位摊主 / 参展商凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `PARTNER` | 合作伙伴凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `GUEST` | 嘉宾凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
+| `pass.type` | `PRESS` | 媒体凭证 | 身份类资格凭证（D4）；**免门票**（八类持证人一律免票，见 BR-PASS-009） | `pass.type`、`pass_apply.pass_type` |
 | `pass.status` | `UNUSED` | 待使用 | 有效期内可反复核验；**核验后仍为 `UNUSED`**（核验不改状态） | `pass.status` |
 | `pass.status` | `EXPIRED` | 已失效 | 超出有效期 | `pass.status` |
 | `pass.status` | `VOIDED` | 已作废 | 管理端吊销，不可核验（对应保留的吊销审计字段 `revoke_reason`） | `pass.status` |
@@ -2002,7 +2146,19 @@ erDiagram
 
 **枚举组小计：64 组**（2026-10-01 由 52 组增至 64 组：新增 V10/V11 的 12 组枚举 —— `export_task.export_type` / `export_task.status` / `coupon.coupon_type` / `coupon.scope_type` / `coupon_grant.grant_type` / `coupon_grant.status` / `redeem_code.status` / `notice.notice_type` / `notice.status` / `sensitive_word.level` / `signup_checkin.checkin_type` / `signup_checkin.status`；此前两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **230 项**（逐行实测，2026-10-01）。
 
-> **计数勘误（两轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），本次一并订正为 **230 项 / 64 组**（187 + 新增 43项）。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
+> **计数勘误（三轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），订正为 **230 项 / 64 组**（187 + 新增 43 项）；③**2026-10-13 字典实装**：`pass.type` 在 V2 新增 `VOLUNTEER`（七值 → 八值），实取值为 **231 项 / 64 组**，已由 `V4__dict_seed.sql` 全量落地并由 `DictSeedConsistencyTest` 在构建期断言（223 新增 + `pass_type` 既有 8）。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
+>
+> **本次实装同时订正了三处文案漂移**（裁决原则：**业务表 DDL 的 `COMMENT` 是最贴近运行的一层且不随前端改，故以其为准**）：
+>
+> | 取值 | 本表 / DDL 口径 | 当时的 `status-map.ts` | 当时的 `enums.js` |
+> |---|---|---|---|
+> | `refund_apply.status.APPROVED` | 复核通过 | 已通过 | 待退款 |
+> | `signup_item.status.CLOSED` | 已结束 | 已结束 | 已截止 |
+> | `ticket_type.status.ON_SALE` | 已开售 | 已开售 | 在售 |
+>
+> ⚠️ 注意 `event.status.ON_SALE` 的文案是「已上架」（活动域），与票种域的「已开售」是**两个不同字典组**，不可混用——这正是分组粒度必须等于「表.列」的一个实例。
+>
+> C 端若希望 `APPROVED` 显示为更贴切的「待退款」，**在字典管理页改 label 即可，无需改代码**——那正是字典存在的意义；此处取 DDL 口径只是为了让默认值不与文档打架。
 
 > **注意 1（票券作废）**：`ticket.status` 共**六值**，作废由 **`VOIDED`** 承载，**不再映射为 `EXPIRED`**；`EXPIRED` 仅表示场次有效期届满的自然失效。作废原因由 `void_reason`（`REFUND` / `ADMIN_VOID`）承载，作废审计由 `void_admin_id` / `void_time` 记录。C 端「我的票券」「已失效」页同时展示 `EXPIRED`（文案「已失效」）与 `VOIDED`（文案「已作废」）。**U2 已裁决：新增 `VOIDED` 第六值**（由 team-lead 裁决，覆盖 `BUSINESS-RULES.md` C-1 / D-16 旧口径）。
 >

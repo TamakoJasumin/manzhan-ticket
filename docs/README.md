@@ -37,17 +37,17 @@
 
 | 文档 | 规模 | 作用 | 2026-10-12 现状 |
 |---|---:|---|---|
-| [`PRD.md`](PRD.md) | 510 行 | C 端小程序需求（18 页清单） | 🟡 页面全实现，**缺二维码** |
+| [`PRD.md`](PRD.md) | 510 行 | C 端小程序需求（18 页清单） | 🟢 页面全实现，二维码已落地（真机待验） |
 | [`PRD-admin.md`](PRD-admin.md) | 722 行 | 管理端需求（13 模块） | 🟢 85~90%，**零 UI 壳子** |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 462 行 | 架构设计（双应用、端口、定时任务归属） | 🟡 结构成立，**定时任务 4/14**（`e4210f5` 落地并真机验证，`job.enabled` 仅 prod/remote 开） |
-| [`DATA-MODEL.md`](DATA-MODEL.md) | 2473 行 | 数据模型（40 表字段级） | 🟡 schema 一致，**表清单缺 7 张** |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | 462 行 | 架构设计（双应用、端口、定时任务归属） | 🟡 结构成立，**定时任务 7/14**（signup-item-close 完整实现；admin-log-archive/report-precompute 扫描壳；剩余 7 个依赖支付或报表表） |
+| [`DATA-MODEL.md`](DATA-MODEL.md) | 2473 行 | 数据模型（40 表字段级） | 🟢 §4 表清单 40 张已补齐（与 `V1__baseline.sql` 零差异） |
 | [`BUSINESS-RULES.md`](BUSINESS-RULES.md) | 1243 行 | 业务规则与状态机（**参数权威登记册**） | 🟡 规则已实现，**流转不触发** |
 | [`API-CONTRACT-ADMIN.md`](API-CONTRACT-ADMIN.md) | 4247 行 | 管理端契约（**149 条**，`942bfe5` 补登记 5 条） | 🟢 **147/149**，缺 3 条 P0（全归因支付） |
 | [`API-CONTRACT-MINIAPP.md`](API-CONTRACT-MINIAPP.md) | 4266 行 | C 端契约（63 条） | 🟡 P0 全落地；P1/P2 16 条**已提交待验**（`63d48f8`，48→64 端点，编译/启动未验证） |
 
 > 📌 **引用优先级**：`BUSINESS-RULES.md` §10.1（冻结参数） > `DATA-MODEL.md`（字段） > 契约（接口） > PRD（需求）。
 > 参数口径冲突时以 `BUSINESS-RULES.md` 为准。
-> 📌 **表数量以 `schema.sql` 为准**（40 张），`DATA-MODEL.md` §4 只登记 33 张，缺 7 张。
+> 📌 **表数量以 `V1__baseline.sql` 为准**（40 张），`DATA-MODEL.md` §4 已补齐 40 张，零差异。（原 `docs/schema.sql` 已删除并入基线，改动在途未入库。）
 
 ---
 
@@ -58,11 +58,11 @@
 | 文档 | 快照日期 | 作用 |
 |---|---|---|
 | [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) | **2026-10-12** | 🆕 **三仓完成度实测审计**（最新、最权威） |
-| [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) | **2026-10-12**（v3.0） | 小程序进度看板（唯一活文档，每次提交必更） |
+| [`MINIAPP-PROGRESS-STATUS.md`](MINIAPP-PROGRESS-STATUS.md) | **2026-10-12**（v3.1） | 小程序进度看板（唯一活文档，每次提交必更） |
 | [`MINIAPP-LAUNCH-ROADMAP.md`](MINIAPP-LAUNCH-ROADMAP.md) | **2026-10-12** | 🆕 **小程序上线路线图（批次 0→5，每批设停止点）**。⚠️ 施工文档，全部批次落地后删除 |
 | [`ADMIN-WEB-CLOSURE-ROADMAP.md`](ADMIN-WEB-CLOSURE-ROADMAP.md) | **2026-10-12** | 🆕 **管理端收口路线图（D0~D8，D0-D2 已交付）**：14 条契约 UI 缺口分域推进 + 后端 3 个非支付定时任务。⚠️ 施工文档，全部批次落地后删除 |
 | [`WECHAT-PAY-OPTIONS-ASSESSMENT.md`](WECHAT-PAY-OPTIONS-ASSESSMENT.md) | 2026-10-08 | 微信支付方案与资质查证（**结论：必须接入普通支付**） |
-| [`EXTERNAL-COMPLIANCE-ITEMS.md`](EXTERNAL-COMPLIANCE-ITEMS.md) | 2026-10-08 | 外部依赖与资质材料清单（🟡 部分待补） |
+| [`EXTERNAL-COMPLIANCE-ITEMS.md`](EXTERNAL-COMPLIANCE-ITEMS.md) | **2026-10-12**（v1.1 复核） | 外部依赖与资质材料清单（CMS 已解除；余：商户号 / 模板 ID / 域名 / AppID 归属） |
 
 ---
 
@@ -103,13 +103,11 @@
 
 | 路径 | 内容 |
 |---|---|
-| `schema.sql` | **40 张表**权威 DDL（与 `V1__baseline.sql` 表名集合零差异） |
-| `manzhan-common/src/main/resources/db/migration/` | Flyway 迁移（V1 基线 + V14/V15/V16） |
+| `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | **唯一 SQL 初始化文件**：**40 张表**权威 DDL + 全部种子数据（原 V14/V15/V16 已并入） |
 | `class-diagram-c.mermaid` / `sequence-diagram-c.mermaid` | C 端类图 / 时序图 |
 | `class-diagram-admin-residual.mermaid` / `sequence-diagram-admin-residual.mermaid` | 管理端清尾图 |
 | `screenshots/` | 竞品界面截图（第三方，**仅内部留档，不得对外传播**） |
 | `tests/` | 演示种子 SQL 等测试资产 |
-| `_audit_scan.py` / `_audit_schema.py` | 历史审计脚本（口径已演进，勿直接复用） |
 
 > 📌 **归档 = git mv，不是删除**，全部历史可追溯。
 > 2026-10-12 另删除 4 份**已施工完毕的设计文档**（任务全部落地，无前瞻价值）：
@@ -167,11 +165,11 @@
 ## 附：仓库位置
 
 ```
-D:/Project/ticket/← 工作区父目录（本身不是 git 仓库）
+F:/ticket/← 工作区父目录（本身不是 git 仓库）
 ├── manzhan-ticket/     后端 Java 多模块（docs/ 在这里）
 ├── manzhan-admin-web/  管理端 Vue3
 └── manzhan-miniapp/    小程序微信原生
 ```
 
-> 📌 Git Bash 下为 `/d/Project/ticket/...`。
-> ⚠️ 曾误记为 `F:/ticket` —— 2026-10-12 已全文订正（63 处）。
+> 📌 Git Bash 下为 `/f/ticket/...`。
+> ⚠️ v3.0（2026-10-12）曾把路径误"订正"为 `D:/Project/ticket`（63 处）——方向错误，v3.1 已订正回 `F:/ticket`。
