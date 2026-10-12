@@ -50,8 +50,8 @@ import java.util.Map;
  * （敏感词与举报两组的端点原分别位于 {@code SensitiveWordController} 与
  * {@code MessageReportController}，为收口合并而移入本类，路径与逻辑未变。）
  *
- * <p><b>「立即刷新缓存」</b>：由 SensitiveWordService 统一负责，当前为空实现，
- * 待 C 端敏感词过滤引入词表缓存后落地，接口语义不变。
+ * <p><b>「立即刷新缓存」</b>：由 SensitiveWordService 落地（本地缓存 + RTopic 广播失效
+ * + TTL 兜底，见 SensitiveWordCacheSupport），词库变更实时对 C 端扫描生效。
  */
 @RestController
 @RequestMapping("/api/admin/message")

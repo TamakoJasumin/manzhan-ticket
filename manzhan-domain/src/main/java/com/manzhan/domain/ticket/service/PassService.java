@@ -21,6 +21,9 @@ import com.manzhan.domain.ticket.model.PassDetailView;
 import com.manzhan.domain.ticket.model.PassListItem;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.service.RealnameUserService;
+import com.manzhan.domain.volunteer.entity.VolunteerProfile;
+import com.manzhan.domain.volunteer.error.VolunteerErrorCode;
+import com.manzhan.domain.volunteer.service.VolunteerProfileService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,9 +38,9 @@ import java.util.UUID;
  *
  * <p><b>★ 三条最易写错的口径（架构师交接第 1/2/3 条）</b>：
  * <ol>
- *   <li><b>{@code pass.type} 七值</b>，七类持证人<b>一律免门票</b>（BR-PASS-009）；</li>
- *   <li><b>{@code pass_apply.pass_type} 只接受 2 值</b>（COSER_FREE / OFFICIAL_PHOTOGRAPHER），
- *       其余 5 类<b>不产生申请记录</b>（BR-PASS-005 / BR-PASS-006）；
+ *   <li><b>{@code pass.type} 八值</b>（V2 新增 VOLUNTEER），八类持证人<b>一律免门票</b>（BR-PASS-009）；</li>
+ *   <li><b>{@code pass_apply.pass_type} 只接受 3 值</b>（COSER_FREE / OFFICIAL_PHOTOGRAPHER /
+ *       VOLUNTEER），其余 5 类<b>不产生申请记录</b>（BR-PASS-005 / BR-PASS-006）；
  *       校验用 {@link PassApply#applyableType(String)}，它与 {@link Pass#ALL_TYPES} 是<b>不同集合</b>；</li>
  *   <li><b>{@code pass.status} 独立三值</b>（UNUSED / EXPIRED / VOIDED），
  *       <b>不复用</b> {@code ticket.status} 六值，<b>无 USED</b>（核验只认身份不改状态）、
@@ -75,6 +78,7 @@ public class PassService {
     private final RealnameUserService realnameUserService;
     private final QrTokenService qrTokenService;
     private final CommonProperties properties;
+    private final VolunteerProfileService volunteerProfileService;
 
     public PassService(PassMapper passMapper,
                        PassApplyMapper passApplyMapper,
@@ -82,7 +86,8 @@ public class PassService {
                        EventMapper eventMapper,
                        RealnameUserService realnameUserService,
                        QrTokenService qrTokenService,
-                       CommonProperties properties) {
+                       CommonProperties properties,
+                       VolunteerProfileService volunteerProfileService) {
         this.passMapper = passMapper;
         this.passApplyMapper = passApplyMapper;
         this.signupMaterialMapper = signupMaterialMapper;
@@ -90,6 +95,7 @@ public class PassService {
         this.realnameUserService = realnameUserService;
         this.qrTokenService = qrTokenService;
         this.properties = properties;
+        this.volunteerProfileService = volunteerProfileService;
     }
 
     // ==================== API-C-036 我的通行证列表 ====================
@@ -153,7 +159,7 @@ public class PassService {
         if (command == null || command.eventId() == null) {
             throw new BizException(40002, "缺少活动信息");
         }
-        // 1. 类型守卫（两值白名单）
+        // 1. 类型守卫（三值白名单）
         String passType = command.passType();
         if (!Pass.validType(passType)) {
             throw new BizException(CTicketErrorCode.PASS_TYPE_INVALID);
@@ -164,6 +170,16 @@ public class PassService {
                 throw new BizException(CTicketErrorCode.PASS_STAFF_BY_ORGANIZER_ONLY);
             }
             throw new BizException(CTicketErrorCode.PASS_TYPE_INVALID);
+        }
+        // 1.5 志愿者申证守卫（BR-VOL-006）：须有档案且在册；不自动建档（避免脏档）
+        if (PassApply.PASS_TYPE_VOLUNTEER.equals(passType)) {
+            VolunteerProfile volunteerProfile = volunteerProfileService.findByUserId(userId);
+            if (volunteerProfile == null) {
+                throw new BizException(VolunteerErrorCode.APPLY_NEED_PROFILE);
+            }
+            if (VolunteerProfile.STATUS_BLACKLISTED.equals(volunteerProfile.getStatus())) {
+                throw new BizException(VolunteerErrorCode.PROFILE_BLACKLISTED);
+            }
         }
 
         // 2. 活动必须存在且开放该类型申请
@@ -224,14 +240,18 @@ public class PassService {
 
     // ==================== API-C-039 我的申请列表 ====================
 
-    /** 我的通行证申请列表（{@code created_at DESC, id DESC}）。 */
-    public Page<PassApplyListItem> pageApplies(Long userId, String auditStatus, PageQuery query) {
+    /** 我的通行证申请列表（{@code created_at DESC, id DESC}；passType 可选过滤，V2 加）。 */
+    public Page<PassApplyListItem> pageApplies(Long userId, String auditStatus, String passType,
+                                               PageQuery query) {
         LambdaQueryWrapper<PassApply> wrapper = new LambdaQueryWrapper<PassApply>()
                 .eq(PassApply::getUserId, userId)
                 .orderByDesc(PassApply::getCreatedAt)
                 .orderByDesc(PassApply::getId);
         if (auditStatus != null && !auditStatus.isBlank()) {
             wrapper.eq(PassApply::getAuditStatus, auditStatus.trim());
+        }
+        if (passType != null && !passType.isBlank()) {
+            wrapper.eq(PassApply::getPassType, passType.trim());
         }
         Page<PassApply> page = passApplyMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
@@ -243,7 +263,7 @@ public class PassService {
 
     // ==================== 对外文案与常量 ====================
 
-    /** 通行证类型中文名（七值全覆盖）。 */
+    /** 通行证类型中文名（八值全覆盖）。 */
     public static String passTypeName(String passType) {
         if (passType == null) {
             return null;
@@ -251,7 +271,8 @@ public class PassService {
         return switch (passType) {
             case Pass.TYPE_COSER_FREE -> "COSER 自由行";
             case Pass.TYPE_OFFICIAL_PHOTOGRAPHER -> "官方摄影师";
-            case Pass.TYPE_STAFF -> "工作人员与志愿者";
+            case Pass.TYPE_STAFF -> "工作人员";
+            case Pass.TYPE_VOLUNTEER -> "志愿者";
             case Pass.TYPE_EXHIBITOR -> "摊位摊主与参展商";
             case Pass.TYPE_PARTNER -> "合作伙伴";
             case Pass.TYPE_GUEST -> "嘉宾";

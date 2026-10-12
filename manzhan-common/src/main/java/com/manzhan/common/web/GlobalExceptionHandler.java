@@ -20,6 +20,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -102,6 +103,32 @@ public class GlobalExceptionHandler {
         return badRequest("请求体格式错误");
     }
 
+    /**
+     * 上传文件超过框架层体积上限。
+     *
+     * <p><b>为什么必须单独一条分支</b>：该异常在请求进入 Controller <b>之前</b>由容器抛出，
+     * 因此控制器里那套「≤10MB 就返回 40712」的校验<b>根本走不到</b>。没有本分支时它会落进
+     * 兜底 {@link Exception} 分支，返回 <b>HTTP 500「系统错误」</b> ——
+     * 用户传了张 1.5MB 的图却被告知「系统错误」，很容易被当成后端故障上报，
+     * 而日志里只有一行 stacktrace，看不出「其实是文件太大」。
+     *
+     * <p><b>为什么归到 HTTP 400 + 40002 而不是 40712</b>：
+     * {@code 40712} 是 C 端专属的「材料格式不合规」码（{@code CExtraErrorCode}），
+     * 而本分支位于 manzhan-common（两个应用共用，common 不依赖 api-c 的错误码常量）。
+     * 故用中性的 {@code 40002}（参数错误）—— 文案已足够具体，不存在歧义。
+     *
+     * <p><b>为什么不回显具体上限值</b>：真实上限取决于各profile 的 yml，
+     * 异常里也拿不到「被超的那个键」。回显一个可能与实际不符的数值，
+     * 比只说「过大，请压缩后再试」更容易误导用户。
+     *
+     * <p>单条失败属预期分支（用户自己传大了），记 warn 且不打堆栈。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<R<Void>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        log.warn("上传文件超过体积上限（framework multipart 限额）: {}", ex.getMessage());
+        return badRequest("上传文件过大，请压缩后重试（单文件上限见接口文档）");
+    }
+
     // ==================== 路由与协议类 ====================
 
     /**
@@ -129,7 +156,6 @@ public class GlobalExceptionHandler {
     }
 
     // ==================== 兜底（HTTP 500） ====================
-
     @ExceptionHandler(Exception.class)
     public ResponseEntity<R<Void>> handleUnexpected(Exception ex) {
         // 只有未知异常才记堆栈；响应体不包含任何堆栈信息

@@ -24,14 +24,21 @@ import com.manzhan.domain.signup.model.SignupSubmitCommand;
 import com.manzhan.domain.signup.model.SignupSummaryView;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.service.RealnameUserService;
+import com.manzhan.domain.volunteer.entity.VolunteerAttendance;
+import com.manzhan.domain.volunteer.entity.VolunteerProfile;
+import com.manzhan.domain.volunteer.error.VolunteerErrorCode;
+import com.manzhan.domain.volunteer.service.VolunteerAttendanceService;
+import com.manzhan.domain.volunteer.service.VolunteerProfileService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -64,6 +71,8 @@ public class SignupSubmitService {
     private final EventMapper eventMapper;
     private final RealnameUserService realnameUserService;
     private final CommonProperties properties;
+    private final VolunteerAttendanceService volunteerAttendanceService;
+    private final VolunteerProfileService volunteerProfileService;
 
     public SignupSubmitService(SignupItemMapper signupItemMapper,
                                SignupRecordMapper signupRecordMapper,
@@ -71,7 +80,9 @@ public class SignupSubmitService {
                                SignupCheckinMapper signupCheckinMapper,
                                EventMapper eventMapper,
                                RealnameUserService realnameUserService,
-                               CommonProperties properties) {
+                               CommonProperties properties,
+                               VolunteerAttendanceService volunteerAttendanceService,
+                               VolunteerProfileService volunteerProfileService) {
         this.signupItemMapper = signupItemMapper;
         this.signupRecordMapper = signupRecordMapper;
         this.signupMaterialMapper = signupMaterialMapper;
@@ -79,6 +90,8 @@ public class SignupSubmitService {
         this.eventMapper = eventMapper;
         this.realnameUserService = realnameUserService;
         this.properties = properties;
+        this.volunteerAttendanceService = volunteerAttendanceService;
+        this.volunteerProfileService = volunteerProfileService;
     }
 
     // ==================== API-C-023 报名项目列表 ====================
@@ -155,6 +168,15 @@ public class SignupSubmitService {
         }
         // 5. 附件规格（BR-SIG-005）
         validateMaterials(item, command);
+
+        // 5.5 志愿者招募项：已拉黑档案禁止报名（BR-VOL-006；无档案的正常放行）
+        if (SignupItem.isVolunteerCategory(item)) {
+            VolunteerProfile volunteerProfile = volunteerProfileService.findByUserId(userId);
+            if (volunteerProfile != null
+                    && VolunteerProfile.STATUS_BLACKLISTED.equals(volunteerProfile.getStatus())) {
+                throw new BizException(VolunteerErrorCode.PROFILE_BLACKLISTED);
+            }
+        }
 
         // 6. 重复报名（BR-SIG-006）：同项目存在非终态记录时，
         //    RETURNED 记录允许「重新提交」而非直接拒绝
@@ -342,6 +364,12 @@ public class SignupSubmitService {
         checkin.setStatus(SignupCheckin.STATUS_CHECKED_IN);
         signupCheckinMapper.insert(checkin);
 
+        // 志愿者招募项：记一次有效出勤（BR-VOL-003；同事务，幂等由 uk(signup_record_id) 兜底）
+        if (SignupItem.isVolunteerCategory(requireItem(record.getSignupItemId()))) {
+            volunteerAttendanceService.recordAttendance(record,
+                    VolunteerAttendance.SOURCE_CHECKIN_SELF, userId);
+        }
+
         return new SignupCheckinView(record.getId(), true, now, SignupCheckin.TYPE_SELF);
     }
 
@@ -406,9 +434,22 @@ public class SignupSubmitService {
                     + SignupSubmitCommand.MAX_MATERIALS + " 个");
         }
         long maxBytes = SignupSubmitCommand.MAX_SIZE_MB * 1024L * 1024L;
+        // ★ 2026-10-12：同一次提交内 fileUrl 必须互不相同。
+        //   动机：材料数量上限是 5，而用户只要把**同一个**上传结果反复放进数组
+        //   （换 materialName / 换 sort 即可）就能刷满 5 份，审核方看到的是
+        //   「5 份一模一样的材料」，而 DB 里 file_url 全同 —— 审核工作量白增、
+        //   存储白占，且没有任何异常。
+        //   为什么校验 fileUrl 而不是 sha256：前端提交体里**没有** sha256
+        //   （UploadResultVo.sha256 只回给前端做去重参考，不落在这里），
+        //   按内容去重就得服务端回查台账，代价大得多；而「同一个地址出现两次」
+        //   本身就是无意义输入，直接拒是最省事也最准确的判定。
+        Set<String> seenFileUrls = new HashSet<>();
         for (SignupSubmitCommand.MaterialCommand material : materials) {
             if (material == null || material.fileUrl() == null || material.fileUrl().isBlank()) {
                 throw new BizException(CSignupErrorCode.FORM_INCOMPLETE);
+            }
+            if (!seenFileUrls.add(material.fileUrl())) {
+                throw new BizException(40002, "同一次提交中的材料文件不能重复，请勿重复提交同一文件");
             }
             if (material.fileSize() != null && material.fileSize() > maxBytes) {
                 throw new BizException(CSignupErrorCode.FILE_TOO_LARGE,
@@ -478,7 +519,7 @@ public class SignupSubmitService {
                 Boolean.TRUE.equals(item.getRequireRealname()),
                 Boolean.TRUE.equals(item.getRequireMaterial()), item.getMaterialDesc(),
                 quota, approved, remaining, item.getSignupStartTime(), item.getSignupEndTime(),
-                item.getStatus(), signing, item.getSort());
+                item.getStatus(), signing, item.getSort(), item.getFormSchema());
     }
 
     private SignupRecordView toRecordView(SignupRecord record, boolean withDetail) {

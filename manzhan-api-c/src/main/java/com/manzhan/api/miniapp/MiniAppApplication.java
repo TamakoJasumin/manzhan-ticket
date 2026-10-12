@@ -64,7 +64,13 @@ import org.springframework.context.annotation.FilterType;
         "com.manzhan.domain.message.mapper",
         "com.manzhan.domain.marketing.mapper",
         // 2026-10-09 解除 B2：C 端读 cms_config（客服配置 / 协议文案）
-        "com.manzhan.domain.cms.mapper"
+        "com.manzhan.domain.cms.mapper",
+        // 2026-10-13 V2 志愿者档案：C 端档案页 / 申证 / 签到记出勤（BR-VOL-001~006）
+        "com.manzhan.domain.volunteer.mapper",
+        // 2026-10-12 文件对象台账：C 端上传入口（POST /api/files/upload）要登记 file_object，
+        // 否则 C 端上传的文件不进 GC 候选，孤儿文件回收形同虚设。
+        // 表名 file_object **不带 admin_ 前缀**，故不削弱「C 端禁访 admin_* 表」纪律。
+        "com.manzhan.domain.storage.mapper"
 })
 public class MiniAppApplication {
 

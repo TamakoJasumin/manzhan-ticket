@@ -94,7 +94,21 @@ public enum CTicketErrorCode implements ErrorCode {
     PASS_RESUBMIT_NOT_ALLOWED(40912, "该申请未处于退回状态，无法重新提交"),
 
     /** 重提次数已达 {@code pass.max_resubmit} 上限。 */
-    PASS_RESUBMIT_LIMIT_EXCEEDED(40913, "已超过重新提交次数上限（{0} 次），请联系主办方");
+    PASS_RESUBMIT_LIMIT_EXCEEDED(40913, "已超过重新提交次数上限（{0} 次），请联系主办方"),
+
+    // ==================== 管理端申证审核发证（API-PASS-02 ~ 03，V2）====================
+
+    /** 通行证申请不存在 */
+    PASS_APPLY_NOT_FOUND(40914, "通行证申请不存在"),
+
+    /** 申请不处于「审核中」状态（重复审核 / 已终态） */
+    PASS_APPLY_STATUS_NOT_ALLOWED(40915, "该申请当前状态不允许审核"),
+
+    /** 退回 / 未通过时审核意见必填 */
+    PASS_APPLY_OPINION_REQUIRED(40916, "退回或未通过必须填写审核意见"),
+
+    /** 实体通行证编号在同活动内重复（uk_pass_physical） */
+    PASS_PHYSICAL_NO_DUPLICATE(40917, "实体通行证编号在该活动中已存在");
 
     private final int code;
     private final String message;

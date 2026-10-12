@@ -1,21 +1,40 @@
 # =====================================================================
-# Rebuild manzhan_ticket database using docs/schema.sql as the source.
-# Flyway V1 failed halfway -> leftover half schema + success=0 history row.
-# schema.sql is CREATE ... IF NOT EXISTS, it cannot clear leftovers,
-# so we DROP DATABASE first, then rebuild.
+# Rebuild manzhan_ticket database from the single initialization file
+#   manzhan-common/src/main/resources/db/migration/V1__baseline.sql
+#
+# 2026-10-13: 项目收敛为**单一 SQL 初始化文件**。原 docs/schema.sql 与
+#   V14/V15/V16 已删除：
+#     - docs/schema.sql 与 V1__baseline.sql 内容同源重复，已移除
+#     - V14__c_demo_seed_banner / V15__c_demo_seed_cover /
+#       V16__normalize_image_url 已按原顺序并入 V1__baseline.sql
+#   对应地，flyway_schema_history 中 version 14/15/16 三行已清理。
+#
+# 为什么仍然需要本脚本:
+#   V1__baseline.sql 是 Flyway 迁移脚本，已按约定剥离 DB 级语句
+#   (CREATE DATABASE / USE / SET NAMES / SET FOREIGN_KEY_CHECKS)，
+#   因此本脚本负责 DROP -> CREATE DATABASE -> 指定库执行 V1。
+#
+# Flyway 不会重复建表:
+#   重建后库非空且无 flyway 历史 -> baseline-on-migrate=true +
+#   baseline-version=1 自动记为「V1 已应用」并跳过。
+#   重建后请重启 AdminApplication。
+#
 # Password via env var DB_REINIT_PASSWORD (or interactive); never on cmdline/file.
-# After success, restart AdminApplication: non-empty DB + no flyway history
-# => baseline-on-migrate=true, baseline-version=1 auto-baselines V1 and skips it.
 # =====================================================================
 
 $ErrorActionPreference = 'Stop'
 
-$Mariadb   = 'C:\Program Files\MariaDB 11.8\bin\mariadb.exe'
 $DbName    = 'manzhan_ticket'
-$SchemaSql = Join-Path $PSScriptRoot 'docs\schema.sql'
+$BaselineSql = Join-Path $PSScriptRoot `
+    'manzhan-common\src\main\resources\db\migration\V1__baseline.sql'
 
-if (-not (Test-Path $Mariadb))   { throw "MariaDB client not found: $Mariadb" }
-if (-not (Test-Path $SchemaSql)) { throw "schema.sql not found: $SchemaSql" }
+# Auto-locate the MariaDB client (path moved 11.8 -> 12.1 across installs).
+$Mariadb = (Get-ChildItem 'C:\Program Files\MariaDB *\bin\mariadb.exe' -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1).FullName
+if (-not $Mariadb) { $Mariadb = (Get-Command mariadb -ErrorAction SilentlyContinue).Source }
+
+if (-not $Mariadb)             { throw "MariaDB client not found (expected under 'C:\Program Files\MariaDB *\bin\mariadb.exe')" }
+if (-not (Test-Path $BaselineSql)) { throw "V1__baseline.sql not found: $BaselineSql" }
 
 if ($env:DB_REINIT_PASSWORD) {
     $plain = $env:DB_REINIT_PASSWORD
@@ -36,24 +55,32 @@ password=$plain
 try {
     $common = @("--defaults-extra-file=$defaults", "--host=127.0.0.1", "--port=3306", "--skip-ssl", "--protocol=TCP")
 
-    Write-Host '[1/4] Test connection ...'
+    Write-Host '[1/5] Test connection ...'
     & $Mariadb @common -N -B -e "SELECT VERSION()"
     if ($LASTEXITCODE -ne 0) { throw "Connection failed, check password/service" }
 
-    Write-Host "[2/4] DROP DATABASE $DbName ..."
+    Write-Host "[2/5] DROP DATABASE $DbName ..."
     & $Mariadb @common -e "DROP DATABASE IF EXISTS $DbName"
     if ($LASTEXITCODE -ne 0) { throw "DROP failed" }
 
-    Write-Host '[3/4] Run docs/schema.sql ...'
-    $srcPath = ($SchemaSql -replace '\\','/')
-    & $Mariadb @common "--default-character-set=utf8mb4" -e "source $srcPath"
-    if ($LASTEXITCODE -ne 0) { throw "schema.sql execution failed" }
+    # V1 is a Flyway script and carries no CREATE DATABASE / USE, so create the
+    # schema here with the same charset the baseline declares.
+    Write-Host "[3/5] CREATE DATABASE $DbName (utf8mb4) ..."
+    & $Mariadb @common -e "CREATE DATABASE $DbName DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+    if ($LASTEXITCODE -ne 0) { throw "CREATE DATABASE failed" }
 
-    Write-Host '[4/4] Verify ...'
-    $tbl = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName'"
-    $fwy = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName' AND table_name='flyway_schema_history'"
+    Write-Host '[4/5] Run V1__baseline.sql ...'
+    $srcPath = ($BaselineSql -replace '\\','/')
+    & $Mariadb @common "--default-character-set=utf8mb4" $DbName -e "source $srcPath"
+    if ($LASTEXITCODE -ne 0) { throw "V1__baseline.sql execution failed" }
+
+    Write-Host '[5/5] Verify ...'
+    $tbl  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName'"
+    $fwy  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName' AND table_name='flyway_schema_history'"
+    $ban  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM $DbName.banner WHERE id BETWEEN 9006000000000000001 AND 9006000000000000004"
     Write-Host "  table count = $tbl (expect 40)"
     Write-Host "  flyway_schema_history exists = $fwy (expect 0; Flyway will baseline on next start)"
+    Write-Host "  demo banner rows = $ban (expect 4; folded-in V14 section)"
 
     Write-Host ''
     Write-Host 'Rebuild done. Restart AdminApplication now.'

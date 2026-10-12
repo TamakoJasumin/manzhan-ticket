@@ -12,12 +12,12 @@ import java.time.LocalDateTime;
  *
  * <p><b>三条硬约束（架构师交接口径，写错必返工）</b>：
  * <ol>
- *   <li><b>{@code type} 七值</b>：{@link #TYPE_COSER_FREE} / {@link #TYPE_OFFICIAL_PHOTOGRAPHER} /
- *       {@link #TYPE_STAFF} / {@link #TYPE_EXHIBITOR} / {@link #TYPE_PARTNER} /
- *       {@link #TYPE_GUEST} / {@link #TYPE_PRESS}。
- *       <b>七类持证人一律免门票</b>（BR-PASS-009 / §10.1 第 38 项 {@code pass.exempt_ticket=true}）。
- *       ⚠️ 与 {@link PassApply#getPassType()} 区分：<b>本表 7 值</b>，
- *       但 {@code pass_apply.pass_type} <b>只接受 2 值</b>（见 {@link PassApply}）。</li>
+ *   <li><b>{@code type} 八值</b>：{@link #TYPE_COSER_FREE} / {@link #TYPE_OFFICIAL_PHOTOGRAPHER} /
+ *       {@link #TYPE_STAFF} / {@link #TYPE_VOLUNTEER} / {@link #TYPE_EXHIBITOR} /
+ *       {@link #TYPE_PARTNER} / {@link #TYPE_GUEST} / {@link #TYPE_PRESS}。
+ *       <b>八类持证人一律免门票</b>（BR-PASS-009 / §10.1 第 38 项 {@code pass.exempt_ticket=true}）。
+ *       ⚠️ 与 {@link PassApply#getPassType()} 区分：<b>本表 8 值</b>，
+ *       但 {@code pass_apply.pass_type} <b>只接受 3 值</b>（见 {@link PassApply}）。</li>
  *   <li><b>{@code status} 独立三值</b>：{@link #STATUS_UNUSED} / {@link #STATUS_EXPIRED} /
  *       {@link #STATUS_VOIDED}。<b>不复用</b> {@code ticket.status} 的六值 ——
  *       通行证<b>不可转让</b>（无 TRANSFERRING / TRANSFERRED，BR-PASS-010），
@@ -98,7 +98,7 @@ public class Pass extends BaseEntity {
     /** 备注 */
     private String remark;
 
-    // ==================== type 七值常量（BR-PASS-001） ====================
+    // ==================== type 八值常量（BR-PASS-001；V2 新增 VOLUNTEER） ====================
 
     /** COSER 自由行（可自助申请） */
     public static final String TYPE_COSER_FREE = "COSER_FREE";
@@ -106,8 +106,16 @@ public class Pass extends BaseEntity {
     /** 官方摄影师（可自助申请） */
     public static final String TYPE_OFFICIAL_PHOTOGRAPHER = "OFFICIAL_PHOTOGRAPHER";
 
-    /** 工作人员与志愿者（不区分；由主办方直接发放） */
+    /** 工作人员（由主办方直接发放；志愿者已于 V2 拆分为 {@link #TYPE_VOLUNTEER}） */
     public static final String TYPE_STAFF = "STAFF";
+
+    /**
+     * 志愿者（V2 自 STAFF 拆分，BR-VOL-00x）。
+     *
+     * <p>走 C 端档案页逐届申证（pass_apply 审核 → 发单届 pass），
+     * 与「专属资格」标识联动；档案见 {@code volunteer_profile}。
+     */
+    public static final String TYPE_VOLUNTEER = "VOLUNTEER";
 
     /** 摊位摊主与参展商（由主办方直接发放） */
     public static final String TYPE_EXHIBITOR = "EXHIBITOR";
@@ -122,13 +130,13 @@ public class Pass extends BaseEntity {
     public static final String TYPE_PRESS = "PRESS";
 
     /**
-     * 七值白名单（顺序与契约一致）。
+     * 八值白名单（顺序与契约一致）。
      *
      * <p>用于管理端发放 / 审核时的入参校验；<b>不等于</b> C 端可申请类型集合
-     * （后者见 {@link PassApply#APPLYABLE_TYPES}，仅 2 值）。
+     * （后者见 {@link PassApply#APPLYABLE_TYPES}，3 值）。
      */
     public static final java.util.List<String> ALL_TYPES = java.util.List.of(
-            TYPE_COSER_FREE, TYPE_OFFICIAL_PHOTOGRAPHER, TYPE_STAFF,
+            TYPE_COSER_FREE, TYPE_OFFICIAL_PHOTOGRAPHER, TYPE_STAFF, TYPE_VOLUNTEER,
             TYPE_EXHIBITOR, TYPE_PARTNER, TYPE_GUEST, TYPE_PRESS);
 
     // ==================== status 独立三值常量 ====================
@@ -151,7 +159,7 @@ public class Pass extends BaseEntity {
     public static final java.util.List<String> ALL_STATUSES = java.util.List.of(
             STATUS_UNUSED, STATUS_EXPIRED, STATUS_VOIDED);
 
-    /** 是否为合法的七值类型。 */
+    /** 是否为合法的八值类型。 */
     public static boolean validType(String type) {
         return type != null && ALL_TYPES.contains(type);
     }

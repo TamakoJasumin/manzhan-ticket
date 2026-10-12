@@ -1,6 +1,8 @@
 package com.manzhan.api.miniapp.dto.signup;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 /**
  * API-C-023 报名项目（免登录）。
@@ -20,6 +22,9 @@ import java.time.LocalDateTime;
  * @param signupEndTime   报名结束时间
  * @param status          项目状态（DRAFT / SIGNING / CLOSED）
  * @param signing         当前是否可报名（SIGNING 且在窗口内且有名额）
+ * @param formSchema      报名表单字段定义（契约 §5.6：fieldKey/label/fieldType/required/
+ *                        options/placeholder/maxLength/maxCount；由库内原始 JSON
+ *                        解析并归一化，空/非法时为空数组）
  */
 public record SignupItemVo(
         Long signupItemId,
@@ -36,5 +41,6 @@ public record SignupItemVo(
         LocalDateTime signupStartTime,
         LocalDateTime signupEndTime,
         String status,
-        boolean signing) {
+        boolean signing,
+        List<Map<String, Object>> formSchema) {
 }

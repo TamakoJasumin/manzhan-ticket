@@ -23,6 +23,30 @@ spring:
     # 【刻意不加 optional:】缺失即启动失败是预期行为，用于暴露打包问题。
     import: classpath:application-shared.yml
 
+  # ===== 上传体积上限（框架层）=====
+  # 【与 C 端必须同值】两个应用各有各的 multipart 配置，同一套前端
+  # （管理端富文本 / 封面上传）在两个端口上跑；值不一致会出现
+  # 「同一张图在管理端能传、在 C 端报系统错误」这类只在跨端对比时才暴露的偏差。
+  #
+  # 【为什么用字面量而不是 ${manzhan.storage.max-size-mb:10}MB】
+  #   {@code StorageProperties} 的字段默认值不进入 Spring Environment，
+  #   占位符永远取冒号后的 10 ⇒ 形成「类默认值 / yml」两个来源、
+  #   且只有前者会被改动的隐性双源。故写字面量，注释指向业务口径来源。
+  #
+  # 【10MB 与业务层同值】{@code CommonController#upload} 判的是 10L * 1024 * 1024，
+  # 与此一致：正常路径先命中业务层的 40002 友好文案，
+  # 框架层只在业务层判不到时兜底（此前无配置 → 默认 1MB，
+  # 超限落 GlobalExceptionHandler 兜底分支 → HTTP 500「系统错误」）。
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      # 单请求 20MB：管理端 /common/upload 是单文件上传，20MB 留一倍余量；
+      # 将来支持一次多文件只调此项即可（业务层还有 StorageProperties#maxCount 二次把关）。
+      max-request-size: 20MB
+      # 落盘阈值 0B：文件分片一律写入临时文件，不在内存里缓冲整个请求体。
+      # 与 CommonController 改流式落盘配套（容器不缓冲 + 控制器不整读）。
+      file-size-threshold: 0B
+
   # ===== 开发态连接模板（即原 application-dev.yml；SPRING_PROFILES_ACTIVE=dev 就是用本块）=====
   # local / remote / prod 各 profile 按需覆盖其中任意项。
   # 【redis 刻意不写 password】空字符串会让 Redisson 误发 AUTH 而启动失败；
@@ -55,11 +79,20 @@ spring:
     #   现在只有一个迁移 V1__baseline.sql（全量：40 张表 + 全部种子数据），
     #   它是「已应用过的基准」，而不是每次都要重跑的增量。
     #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
-    #   · 非空库且无历史（手工跑过 docs/schema.sql）：自动 baseline 到 1
+    #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：自动 baseline 到 1
     #     ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
-    #   · 旧迁移链（V1–V14 逐版本）建过库的环境：历史表里的 V1..V14 与本地脚本对不上，
+    # 【2026-10-13 收敛为单一 SQL 初始化文件】
+    #   现在整个项目只有一个迁移 V1__baseline.sql（全量：40 张表 + 全部种子数据），
+    #   原 V14__c_demo_seed_banner / V15__c_demo_seed_cover / V16__normalize_image_url
+    #   已按原顺序并入基线末尾，docs/schema.sql 亦已删除（消除双源）。
+    #   它是「已应用过的基准」，而不是每次都要重跑的增量。
+    #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
+    #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：自动 baseline 到 1
+    #     ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
+    #   · 旧环境（V1–V14 逐版本或 V14/V15/V16 增量）建过库：历史表里的旧版本与本地脚本对不上，
     #     validate-on-migrate 会拦下启动。一次性处置（先备份）：
-    #       DELETE FROM flyway_schema_history;   -- 然后重启：非空库自动 baseline 到 1
+    #       DELETE FROM flyway_schema_history WHERE version IN ('14','15','16');
+    #       DELETE FROM flyway_schema_history;   -- 或全清：然后重启：非空库自动 baseline 到 1
     #   ⚠️ 为什么基线版本必须是 1 而不是 0：设 0 时非空库会被记为「V0 已应用」，
     #     但 Flyway 仍会去执行 V1 ⇒ 在已有表的库上重复 CREATE TABLE 直接报错。
     baseline-on-migrate: true
@@ -87,6 +120,10 @@ jwt:
     # 生产/远程环境用环境变量 JWT_ADMIN_SECRET 注入，严禁入库。
     # 本地开发在 application-local.yml 中覆盖（该文件被 gitignore 忽略）。
     secret: ${JWT_ADMIN_SECRET}
+    # 访问令牌有效期：2 小时。与 AdminJwtProperties#ttlSeconds 的类默认值同值。
+    ttl-seconds: 7200
+    # 刷新令牌有效期：7 天。access token过期前前端凭它静默换新（POST /auth/refresh）
+    refresh-ttl-seconds: 604800
 
 manzhan:
   storage:
@@ -106,9 +143,17 @@ manzhan:
     #   生成一个名为 "F:" 的诡异目录。故本地走 local profile 的显式绝对路径，
     #   生产走环境变量，两边共用同一个 STORAGE_DIR 键。
     dir: ${STORAGE_DIR:uploads}
-    ttl-seconds: 7200
-    # 刷新令牌有效期：7 天。access token 过期前前端凭它静默换新（POST /auth/refresh）
-    refresh-ttl-seconds: 604800
+    # 【2026-10-12 修正】原先 ttl-seconds / refresh-ttl-seconds 被误写在本块下。
+    #   它们绑定的类是 {@code AdminJwtProperties}（前缀 jwt.admin），挂在 manzhan.storage
+    #   下时 {@code @ConfigurationProperties} 找不到对应字段，**静默忽略**
+    #   （默认 ignoreUnknownFields = true，不报错也不告警）——
+    #   于是「改 yml 里的令牌有效期」这件事看起来改了、实际一点作用都没有。
+    #   今天两值恰好与类默认值相同（7200 / 604800），所以线上行为无差异；
+    #   但这是随时会被踩的坑，已随本次存储配置整理一并移回 jwt.admin 块（见上）。
+    #
+    #   本块只保留真正属于存储的键：dir（落盘根目录）、signKey（HMAC 密钥，
+    #   生产必须由 STORAGE_SIGN_KEY 注入，否则启动失败）、
+    #   max-size-mb / max-count / url-ttl-seconds / dedupe-enabled / gc-retention-days。
 
 # 开发态默认打印 SQL（与原 dev.yml 一致）；remote / prod 各自覆盖为 NoLogging
 mybatis-plus:

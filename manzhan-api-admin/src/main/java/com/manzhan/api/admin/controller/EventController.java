@@ -46,7 +46,7 @@ import java.util.stream.Collectors;
  *
  * <p>EVT-14（活动复制，P2）随后续批次落地；当前的上架校验见 {@link EventService} 类注释。
  * EVT-12/13 为内部审核链路：`submit-review`（运营发起）→ `review`（超级管理员审批，
- * `adm:event:review` 仅超管持有，见 {@code docs/schema.sql} 的「6.2 OPERATOR」授权注释
+ * `adm:event:review` 仅超管持有，见 {@code V1__baseline.sql} 的「6.2 OPERATOR」授权注释
  * （原 V3 裁决；V1–V14 逐版本迁移已于 2026-10-09 压缩为 {@code V1__baseline.sql}）。
  */
 @RestController

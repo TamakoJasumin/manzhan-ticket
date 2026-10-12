@@ -49,7 +49,7 @@ public class User extends BaseEntity {
     /**
      * 最近登录时间。
      *
-     * <p>注意：本表实际列名是 {@code last_login_at}（见 {@code docs/schema.sql} 与 V1 迁移，
+     * <p>注意：本表实际列名是 {@code last_login_at}（见 {@code V1__baseline.sql} 与 V1 迁移，
      * 第 57 行），而 {@code admin_user} 表的同名列才是 {@code last_login_time}。
      * 此前误写成 {@code lastLoginTime}，MyBatis-Plus 的下划线映射会去找 {@code last_login_time}，
      * 导致任何走全列 SELECT 的查询抛 SQL 错误 1054（例如用户列表接口）。

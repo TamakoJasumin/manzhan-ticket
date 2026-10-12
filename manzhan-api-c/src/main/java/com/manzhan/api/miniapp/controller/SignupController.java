@@ -16,9 +16,12 @@ import com.manzhan.domain.signup.model.SignupRecordView;
 import com.manzhan.domain.signup.model.SignupSubmitCommand;
 import com.manzhan.domain.signup.model.SignupSummaryView;
 import com.manzhan.domain.signup.service.SignupSubmitService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,7 +31,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 报名接口（契约 §5.6 API-C-023 ~ 027）。
@@ -41,6 +47,10 @@ import java.util.List;
 @RequestMapping("/api")
 @Tag(name = "报名", description = "报名项目 / 提交报名 / 我的报名 / 统计 / 详情")
 public class SignupController {
+
+    private static final Logger log = LoggerFactory.getLogger(SignupController.class);
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final SignupSubmitService signupSubmitService;
 
@@ -140,7 +150,80 @@ public class SignupController {
         return new SignupItemVo(v.signupItemId(), v.eventId(), v.name(), v.coverUrl(),
                 v.description(), v.requireRealname(), v.requireMaterial(), v.materialDesc(),
                 v.quota(), v.approvedCount(), v.remainingQuota(), v.signupStartTime(),
-                v.signupEndTime(), v.status(), v.signing());
+                v.signupEndTime(), v.status(), v.signing(), parseFormSchema(v.formSchema()));
+    }
+
+    // ==================== formSchema 解析与归一化（契约 §5.6） ====================
+
+    /**
+     * 库内原始 form_schema JSON → 契约 §5.6 的字段定义数组。
+     *
+     * <p>归一化规则：
+     * <ul>
+     *   <li>存量/管理端旧约定 {@code {"field":"x","type":"input"}} 归一为
+     *       {@code {"fieldKey":"x","fieldType":"TEXT"}}，其余键（label/required/options/
+     *       placeholder/maxLength/maxCount）原样保留；</li>
+     *   <li>已含 {@code fieldKey} 的新约定元素原样透传，不做改写；</li>
+     *   <li>type 值映射：input/text→TEXT、textarea→TEXTAREA、number→NUMBER、
+     *       date→DATE、select→SELECT、multi_select/multiselect→MULTI_SELECT、
+     *       image→IMAGE、file→FILE，未知类型按 TEXT 兜底。</li>
+     * </ul>
+     *
+     * <p>空/空白/非法 JSON 一律返回空数组——schema 缺失只影响动态字段渲染，
+     * 绝不能让报名列表接口整体失败。
+     */
+    private static List<Map<String, Object>> parseFormSchema(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<Map<String, Object>> parsed;
+        try {
+            parsed = OBJECT_MAPPER.readValue(raw,
+                    OBJECT_MAPPER.getTypeFactory().constructCollectionType(List.class, Map.class));
+        } catch (Exception ex) {
+            log.warn("[signup] form_schema 解析失败，按空表单下发：{}", ex.getMessage());
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>(parsed.size());
+        for (Map<String, Object> element : parsed) {
+            if (element == null) {
+                continue;
+            }
+            if (element.get("fieldKey") != null) {
+                // 新约定：原样透传，保持管理端配置语义
+                result.add(element);
+                continue;
+            }
+            Map<String, Object> normalized = new LinkedHashMap<>(element);
+            normalized.remove("field");
+            normalized.remove("type");
+            Object key = element.get("field");
+            if (key instanceof String s && !s.isBlank()) {
+                normalized.put("fieldKey", s);
+            } else {
+                continue; // 无键名的字段前端无法渲染，直接丢弃
+            }
+            Object type = element.get("type");
+            normalized.put("fieldType",
+                    type instanceof String t ? normalizeFieldType(t) : "TEXT");
+            result.add(normalized);
+        }
+        return result;
+    }
+
+    /** 旧约定 type 值 → 契约 fieldType 值。 */
+    private static String normalizeFieldType(String type) {
+        return switch (type.toLowerCase()) {
+            case "textarea" -> "TEXTAREA";
+            case "number" -> "NUMBER";
+            case "date" -> "DATE";
+            case "select" -> "SELECT";
+            case "multi_select", "multiselect" -> "MULTI_SELECT";
+            case "image" -> "IMAGE";
+            case "file" -> "FILE";
+            // input / text / checkbox 等未知类型一律按 TEXT 兜底
+            default -> "TEXT";
+        };
     }
 
     private static SignupSubmitCommand.MaterialCommand toCommand(MaterialDto dto) {

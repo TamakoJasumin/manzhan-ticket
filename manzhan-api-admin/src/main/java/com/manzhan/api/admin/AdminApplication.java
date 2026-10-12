@@ -34,7 +34,14 @@ import org.springframework.context.annotation.ComponentScan;
         "com.manzhan.domain.marketing.mapper",
         // 共享只读域（与 marketing 同范式）：C 端读 cms_config 的只读 Mapper
         "com.manzhan.domain.cms.mapper",
+        // 2026-10-13 V2 志愿者档案：两端共享域（档案 / 出勤流水，BR-VOL-001~006）
+        "com.manzhan.domain.volunteer.mapper",
+        // 2026-10-12 文件对象台账：两端共享域。C 端与管理端各有上传入口，两边都要登记，
+        // 否则会漏掉一半文件；GC 任务（本应用的 FileObjectGcJob）也靠它捞候选。
+        "com.manzhan.domain.storage.mapper",
         // 仅管理端：RBAC、日志、字典
+        // 2026-10-12 追加 FileReferenceMapper：跨表引用扫描（要读 admin_user.avatar_url），
+        // 物理上只能由管理端发起，见该接口类注释。
         "com.manzhan.domain.admin.mapper"
 })
 public class AdminApplication {

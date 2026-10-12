@@ -11,25 +11,25 @@ import java.util.List;
 /**
  * API-C-038 通行证申请提交请求体（<b>需实名</b>）。
  *
- * <p><b>★ {@code passType} 只接受 2 值</b>：{@code COSER_FREE} /
- * {@code OFFICIAL_PHOTOGRAPHER}。其余五类（{@code STAFF} / {@code EXHIBITOR} /
- * {@code PARTNER} / {@code GUEST} / {@code PRESS}）<b>由主办方直接发放，
+ * <p><b>★ {@code passType} 接受 3 值</b>（V2 起含 VOLUNTEER）：{@code COSER_FREE} /
+ * {@code OFFICIAL_PHOTOGRAPHER} / {@code VOLUNTEER}。其余四类（{@code STAFF} /
+ * {@code EXHIBITOR} / {@code PARTNER} / {@code GUEST} / {@code PRESS}）<b>由主办方直接发放，
  * 不开放自助申请</b>（BR-PASS-005 / BR-PASS-006）。
- * 用 {@code @Pattern} 限死两值，可让越界请求在<b>参数校验层</b>就得到 40002，
+ * 用 {@code @Pattern} 限死三值，可让越界请求在<b>参数校验层</b>就得到 40002，
  * 而不是在业务层才给 40905。
  *
  * @param eventId      活动 ID
- * @param passType     申请类型（仅 COSER_FREE / OFFICIAL_PHOTOGRAPHER）
+ * @param passType     申请类型（COSER_FREE / OFFICIAL_PHOTOGRAPHER / VOLUNTEER）
  * @param realnameId   申请人实名 ID（归属当前用户）
  * @param orgName      所属机构 / 社团
  * @param contactPhone 联系电话（脱敏存储）
- * @param formData     表单值（JSON 文本）
- * @param materials    材料数组（按类型要求非空）
+ * @param formData     表单值（JSON 文本；VOLUNTEER 可空）
+ * @param materials    材料数组（按类型要求非空；VOLUNTEER 可空）
  */
 public record PassApplyRequest(
         @NotNull(message = "缺少活动") Long eventId,
         @NotBlank(message = "请选择申请类型")
-        @Pattern(regexp = "^(COSER_FREE|OFFICIAL_PHOTOGRAPHER)$",
+        @Pattern(regexp = "^(COSER_FREE|OFFICIAL_PHOTOGRAPHER|VOLUNTEER)$",
                 message = "该通行证类型需由主办方发放，不支持自助申请")
         String passType,
         @NotNull(message = "缺少实名信息") Long realnameId,

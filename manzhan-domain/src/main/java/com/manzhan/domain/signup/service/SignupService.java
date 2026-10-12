@@ -18,6 +18,9 @@ import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.signup.model.SignupBatchAuditResult;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
+import com.manzhan.domain.volunteer.entity.VolunteerAttendance;
+import com.manzhan.domain.volunteer.service.VolunteerAttendanceService;
+import com.manzhan.domain.volunteer.service.VolunteerProfileService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,19 +73,25 @@ public class SignupService {
     private final SignupCheckinMapper checkinMapper;
     private final UserMapper userMapper;
     private final ObjectProvider<SignupService> selfProvider;
+    private final VolunteerProfileService volunteerProfileService;
+    private final VolunteerAttendanceService volunteerAttendanceService;
 
     public SignupService(SignupItemMapper itemMapper,
                          SignupRecordMapper recordMapper,
                          SignupMaterialMapper materialMapper,
                          SignupCheckinMapper checkinMapper,
                          UserMapper userMapper,
-                         ObjectProvider<SignupService> selfProvider) {
+                         ObjectProvider<SignupService> selfProvider,
+                         VolunteerProfileService volunteerProfileService,
+                         VolunteerAttendanceService volunteerAttendanceService) {
         this.itemMapper = itemMapper;
         this.recordMapper = recordMapper;
         this.materialMapper = materialMapper;
         this.checkinMapper = checkinMapper;
         this.userMapper = userMapper;
         this.selfProvider = selfProvider;
+        this.volunteerProfileService = volunteerProfileService;
+        this.volunteerAttendanceService = volunteerAttendanceService;
     }
 
     // ==================== 项目（SIG-01 ~ 04） ====================
@@ -213,6 +222,11 @@ public class SignupService {
             }
             item.setApprovedCount(item.getApprovedCount() + 1);
             itemMapper.updateById(item);
+            // 志愿者招募项审核通过：懒建档（BR-VOL-001，uk 兜底并发；缺实名则告警跳过）
+            if (SignupItem.isVolunteerCategory(item)) {
+                volunteerProfileService.ensureProfile(record.getUserId(), record.getRealnameId(),
+                        record.getRealnameMask(), auditorId);
+            }
         }
         record.setStatus(action);
         record.setAuditorId(auditorId);
@@ -418,6 +432,13 @@ public class SignupService {
         record.setCheckinType(SignupCheckin.TYPE_ADMIN);
         record.setUpdatedBy(adminId);
         recordMapper.updateById(record);
+
+        // 志愿者招募项：记一次有效出勤（BR-VOL-003；同事务，幂等由 uk(signup_record_id) 兜底）
+        SignupItem checkinItem = itemMapper.selectById(record.getSignupItemId());
+        if (SignupItem.isVolunteerCategory(checkinItem)) {
+            volunteerAttendanceService.recordAttendance(record,
+                    VolunteerAttendance.SOURCE_CHECKIN_MANUAL, adminId);
+        }
         return checkin;
     }
 

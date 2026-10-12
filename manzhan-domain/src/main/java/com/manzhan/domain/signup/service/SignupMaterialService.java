@@ -9,6 +9,7 @@ import com.manzhan.domain.signup.entity.SignupMaterial;
 import com.manzhan.domain.signup.entity.SignupRecord;
 import com.manzhan.domain.signup.mapper.SignupMaterialMapper;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
+import com.manzhan.domain.storage.service.FileObjectService;
 import com.manzhan.domain.signup.model.MaterialAccessTrace;
 import com.manzhan.domain.signup.model.MaterialDownloadView;
 import com.manzhan.domain.signup.model.SignupMaterialView;
@@ -56,17 +57,23 @@ public class SignupMaterialService {
     private final SignupMaterialMapper signupMaterialMapper;
     private final FileStorage fileStorage;
     private final StorageProperties storageProperties;
+
+    /** 文件台账（V3）：签发签名 URL 时刷新 last_access_at，供 GC 判断「近期是否仍被查阅」。 */
+    private final FileObjectService fileObjectService;
+
     private final ObjectProvider<MaterialAccessTracer> tracerProvider;
 
     public SignupMaterialService(SignupRecordMapper signupRecordMapper,
                                  SignupMaterialMapper signupMaterialMapper,
                                  FileStorage fileStorage,
                                  StorageProperties storageProperties,
+                                 FileObjectService fileObjectService,
                                  ObjectProvider<MaterialAccessTracer> tracerProvider) {
         this.signupRecordMapper = signupRecordMapper;
         this.signupMaterialMapper = signupMaterialMapper;
         this.fileStorage = fileStorage;
         this.storageProperties = storageProperties;
+        this.fileObjectService = fileObjectService;
         this.tracerProvider = tracerProvider;
     }
 
@@ -92,11 +99,27 @@ public class SignupMaterialService {
                         material.getId(),
                         material.getMaterialType(),
                         material.getMaterialName(),
-                        fileStorage.presignedUrl(material.getFileUrl(), ttl),
+                        presign(material.getFileUrl(), ttl),
                         material.getFileName(),
                         material.getFileSize(),
                         material.getFileType()))
                 .toList();
+    }
+
+    /**
+     * 签发签名 URL 并刷新台账访问时间。
+     *
+     * <p><b>为什么两处签发都要过这里</b>：材料列表（SIG-08）与材料下载（SIG-09）
+     * 是「有人正在查阅这份证件」的两个观测点。GC 的保留判据之一是
+     * 「近 90 天是否仍被访问」，若只在下载时记录，会漏掉
+     * 「管理端反复打开材料列表比对」这种真实使用形态。
+     *
+     * <p>刷新失败不影响签发（{@code touchAccess} 内部只记日志）：
+     * 漏记一次访问的后果只是文件多留 90 天，而让台账故障阻断审核是不可接受的。
+     */
+    private String presign(String objectKey, long ttl) {
+        fileObjectService.touchAccess(objectKey);
+        return fileStorage.presignedUrl(objectKey, ttl);
     }
 
     // ==================== API-SIG-09 材料下载（签名 URL + 留痕） ====================
@@ -127,7 +150,7 @@ public class SignupMaterialService {
             throw new BizException(CommonErrorCode.NOT_FOUND);
         }
         long ttl = signTtl();
-        String url = fileStorage.presignedUrl(material.getFileUrl(), ttl);
+        String url = presign(material.getFileUrl(), ttl);
         trace(material, operatorId, operatorName, ip);
         return new MaterialDownloadView(url, ttl);
     }

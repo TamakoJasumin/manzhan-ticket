@@ -142,7 +142,7 @@ public class WxProperties {
     /** 真实实现档位（资质到位后启用） */
     public static final String PROVIDER_REAL = "real";
 
-    /** 允许在「生产类profile」下运行的档位白名单（见 {@code WxPayProviderStartupVerifier}）。 */
+    /** 允许在「生产类profile」下运行的档位白名单（闸门见 api-c 的 {@code WxPayProviderStartupGuard}）。 */
     public static final String PROD_SAFE_PROVIDERS = PROVIDER_REAL;
 
     // ==================== 判定方法 ====================

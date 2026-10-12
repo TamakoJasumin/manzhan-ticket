@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
  * <p><b>只承载票券转让</b>：通行证（`pass`）不可转让，故本表没有对应入口，
  * 与契约 §9.1 API-TKT-05 的口径一致。
  *
- * <p>字段严格对齐 {@code docs/schema.sql} 第 720 ~ 752 行的 DDL；
+ * <p>字段严格对齐 {@code V1__baseline.sql} 第 720 ~ 752 行的 DDL；
  * 管理端仅读取，不参与写入链路。
  */
 @Getter

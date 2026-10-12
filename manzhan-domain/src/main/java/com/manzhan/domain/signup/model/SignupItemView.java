@@ -5,8 +5,8 @@ import java.time.LocalDateTime;
 /**
  * C 端报名项目项（API-C-023 {@code list[]} 元素）。
  *
- * <p>免登录接口，故<b>只返回公示信息</b>：不含 {@code form_schema} 之外的内部字段，
- * {@code requireMaterial} 也不外泄具体材料要求（那属于项目配置细节）。
+ * <p>免登录接口，故<b>只返回公示信息</b>：不含项目配置细节
+ * （如 {@code requireMaterial} 对应的具体材料审核要求）。
  *
  * @param signupItemId    报名项目 id
  * @param eventId         活动 id
@@ -24,6 +24,8 @@ import java.time.LocalDateTime;
  * @param status          项目状态（DRAFT / SIGNING / CLOSED）
  * @param signing         当前是否可报名（SIGNING 且在窗口内且有名额）
  * @param sort            展示顺序
+ * @param formSchema      报名表单字段定义原始 JSON（契约 §5.6 API-C-023，
+ *                        C 端据此动态渲染；原始字符串，归一化在 api-c 控制器层做）
  */
 public record SignupItemView(
         Long signupItemId,
@@ -41,5 +43,6 @@ public record SignupItemView(
         LocalDateTime signupEndTime,
         String status,
         boolean signing,
-        Integer sort) {
+        Integer sort,
+        String formSchema) {
 }

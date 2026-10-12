@@ -10,6 +10,7 @@ import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.model.RealnameAuditItem;
+import com.manzhan.domain.user.model.RealnameRevealView;
 import com.manzhan.domain.admin.service.ExportTaskService;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.entity.User;
@@ -38,7 +39,7 @@ import java.util.function.Function;
  * C 端用户管理（契约 §5.10 USER-01 ~ USER-04 / USER-06 / USER-07，ADM-J01 ~ J04 / J06）。
  *
  * <p>所有出参均为脱敏形态（phone_mask / real_name_mask / id_card_mask）；
- * 明文查看（USER-03）为「二次授权 + 强审计」接口，解密服务待 AES 密钥落地。
+ * 明文查看（USER-03）为「二次授权 + 强审计」接口，解密由 domain 层 SensitiveCrypto 完成。
  * 用户导出（USER-05，P2）后续批次。
  *
  * <p><b>端点共 6 个</b>：USER-01 列表、USER-02 详情概览、USER-03 实名明文查看、
@@ -89,16 +90,17 @@ public class UserAdminController {
         return R.ok(userAdminService.realnamesOf(id));
     }
 
-    /** USER-03 实名明文查看（二次授权 + 强审计；解密服务未接入前返回明确提示）。 */
+    /** USER-03 实名明文查看（二次授权 + 强审计，解密走 SensitiveCrypto）。 */
     @PostMapping("/{id}/realname/reveal")
     @PreAuthorize("@admAuth.has('adm:user:realname:reveal')")
     @OperationLog(module = "用户管理", action = "实名明文查看", targetType = "realname",
             recordParams = false)
-    @Operation(summary = "实名明文查看", description = "二次授权 + 审计留痕；解密服务待 AES 密钥配置")
-    public R<Map<String, Object>> reveal(@PathVariable Long id,
-                                         @RequestParam Long realnameId) {
-        userAdminService.revealRealname(SecurityUtils.currentPrincipal().adminId(), id, realnameId);
-        return R.ok(Map.of());
+    @Operation(summary = "实名明文查看",
+            description = "二次授权 + 审计留痕；返回明文姓名/证件号，前端按 revealExpireSeconds 自动遮蔽")
+    public R<RealnameRevealView> reveal(@PathVariable Long id,
+                                        @RequestParam Long realnameId) {
+        return R.ok(userAdminService.revealRealname(
+                SecurityUtils.currentPrincipal().adminId(), id, realnameId));
     }
 
     /** USER-04 封禁 / 解封（幂等）。 */

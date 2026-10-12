@@ -26,6 +26,36 @@ spring:
     # 因此「启动失败」在这里是预期行为，不是配置写错了。
     import: classpath:application-shared.yml
 
+  # ===== 上传体积上限（框架层）=====
+  # 【为什么必须显式写，而不能写 max-file-size: ${manzhan.storage.max-size-mb:10}MB】
+  #   {@code StorageProperties} 上的字段默认值**不会进入 Spring Environment**，
+  #   占位符取到的永远是冒号后的 10 —— 于是「改了类里的默认值但 yml 不动」形成隐性双源，
+  #   而双源的必然结局是两个上限悄悄漂移。故这里写字面量，并让注释指向唯一的业务口径来源。
+  #
+  # 【10MB = 与业务层同值，不是提前截断】
+  #   {@code manzhan.storage.max-size-mb}（§10.1 第 34 项冻结值 10）与
+  #   {@code CommonProperties.C.Upload#maxSizeMb} 同为 10；业务层的
+  #   {@code FileController} 会先按 10MB 判并返回 40712 的友好文案，
+  #   框架层只在业务层判不到的情况下兜底，两层同值 ⇒ 正常路径先命中业务层，
+  #   用户看到的是「文件大小不得超过 10MB」而不是 HTTP 500。
+  #
+  # 【为什么以前是 1MB —— 一个持续很久的隐性缺陷】
+  #   本项此前**完全没有配置**，Spring Boot 3.5 的默认值是单文件 1MB，
+  #   于是业务层写死的 10MB 校验永远走不到（请求在进入 Controller 前就被拒绝），
+  #   且超限抛出的 MaxUploadSizeExceededException 没有专门分支 → 落进兜底 500
+  #   「系统错误」。对外表现是「传大图报系统错误」，很容易被误判成后端故障。
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      # 单请求 20MB：现存两个上传端点（/api/files/upload、/api/admin/common/upload）
+      # 都是**单文件**上传，20MB 足以容纳单文件 + 表单开销并留一倍余量。
+      # 将来若支持一次多文件，只调此项即可 —— 业务层还有 maxCount 二次把关。
+      max-request-size: 20MB
+      # 落盘阈值 0B：文件分片一律写入临时文件，**绝不在内存里缓冲整个请求体**。
+      # 与两个上传端点改流式落盘（FileGuard + DigestInputStream）配套：
+      # 容器不缓冲 + 控制器不 getBytes()，大并发上传时堆内存不随并发线性增长。
+      file-size-threshold: 0B
+
   # C 端不引入 Flyway 依赖，数据库迁移由 manzhan-api-admin 独占执行。
   # 这里显式写出 false 是为了让「谁负责迁移」这件事在代码里有据可查。
   flyway:
@@ -79,9 +109,13 @@ jwt:
 
 manzhan:
   wx:
-    # ⚠️ provider 只决定【支付侧】实现（WxPayProvider）：stub 本地桩（默认）/ demo 演示 / real 真实。
+    # ⚠️ provider 只决定【支付侧】实现（WxPayProvider）：stub 本地桩 / demo 演示 / real 真实。
     #   登录侧无档位：唯一实现 WxAuthProviderReal 恒为真实 jscode2session（2026-10-10 已删除假登录）。
-    provider: ${MANZHAN_WX_PROVIDER:stub}
+    # 【刻意不设默认值】（2026-10-12 P0-2 落地）：未显式声明 provider 时启动即失败
+    #   （WxPayProviderStartupGuard 闸 0），杜绝「忘配 → 静默退化为桩」——
+    #   桩的 verifyNotify 恒 true，等于任何人可伪造支付回调。各 profile 必须显式声明：
+    #   local=stub（local.yml）/ demo=demo（demo.yml）/ prod、remote=real（各自 profile 文件）。
+    provider: ${MANZHAN_WX_PROVIDER:}
     # 微信小程序凭据：登录（jscode2session）必需，任何 profile 缺一即启动失败（fail-fast）。
     # 前端必须发真实 wx.login() code（绑定该 appId 的小程序），否则微信返回 invalid code。
     app-id: ${WX_APP_ID}

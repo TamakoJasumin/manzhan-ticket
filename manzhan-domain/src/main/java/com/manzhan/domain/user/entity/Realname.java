@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
  * 用户实名（表 {@code realname}，写入方：C 端；管理端只读 + 明文查看留痕）。
  *
  * <p>明文仅存密文（AES-GCM），解密密钥独立管理；管理端明文查看必须留审计
- * （ADM-J03/J06，解密服务未接入前接口返回明确提示）。
+ * （ADM-J03/J06，解密走 {@code SensitiveCrypto}，密钥缺失时 fail-fast）。
  */
 @Getter
 @Setter

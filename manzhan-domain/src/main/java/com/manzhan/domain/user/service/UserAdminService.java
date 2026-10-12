@@ -8,6 +8,7 @@ import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.admin.entity.AdminOperationLog;
 import com.manzhan.domain.admin.mapper.AdminOperationLogMapper;
 import com.manzhan.domain.admin.model.RealnameAuditItem;
+import com.manzhan.domain.crypto.SensitiveCrypto;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.mapper.OrderMapper;
 import com.manzhan.domain.signup.entity.SignupRecord;
@@ -19,6 +20,7 @@ import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.RealnameMapper;
 import com.manzhan.domain.user.mapper.UserMapper;
 import com.manzhan.domain.user.model.RealnameMaskView;
+import com.manzhan.domain.user.model.RealnameRevealView;
 import com.manzhan.domain.user.model.UserProfileDetail;
 import com.manzhan.domain.user.model.UserStatsView;
 import org.springframework.stereotype.Service;
@@ -33,8 +35,8 @@ import java.util.List;
  * C 端用户管理领域服务（USER-01 ~ USER-04 / USER-06 / USER-07，ADM-J01 ~ J04 / J06）。
  *
  * <p><b>实名明文查看（USER-03）</b>：设计为「二次授权 + 强审计」接口；
- * 明文解密依赖 AES 密钥（未配置），当前实现：写审计操作日志（由切面记录）后
- * 抛出明确提示——密钥配置与解密服务落地后改为返回明文。
+ * 明文解密由 {@link SensitiveCrypto}（AES-256-GCM，密钥 {@code manzhan.crypto.aes-key}）
+ * 完成，解密失败（密钥缺失 / 密文损坏）一律 fail-fast。
  *
  * <p><b>封禁（USER-04）</b>：NORMAL ↔ BANNED；封禁即时生效（C 端 JWT 短有效期，
  * 长期拦截依赖登录时 status 校验，见 C 端鉴权）。
@@ -82,17 +84,20 @@ public class UserAdminService {
     private final TicketMapper ticketMapper;
     private final SignupRecordMapper signupRecordMapper;
     private final AdminOperationLogMapper operationLogMapper;
+    private final SensitiveCrypto sensitiveCrypto;
 
     public UserAdminService(UserMapper userMapper, RealnameMapper realnameMapper,
                             OrderMapper orderMapper, TicketMapper ticketMapper,
                             SignupRecordMapper signupRecordMapper,
-                            AdminOperationLogMapper operationLogMapper) {
+                            AdminOperationLogMapper operationLogMapper,
+                            SensitiveCrypto sensitiveCrypto) {
         this.userMapper = userMapper;
         this.realnameMapper = realnameMapper;
         this.orderMapper = orderMapper;
         this.ticketMapper = ticketMapper;
         this.signupRecordMapper = signupRecordMapper;
         this.operationLogMapper = operationLogMapper;
+        this.sensitiveCrypto = sensitiveCrypto;
     }
 
     /** USER-01：用户分页（keyword 匹配 userNo/nickname；status 精确）。 */
@@ -214,19 +219,28 @@ public class UserAdminService {
         return user;
     }
 
+    /** USER-03 明文可见时长（契约默认 60 秒，前端到时自动遮蔽）。 */
+    private static final int REVEAL_EXPIRE_SECONDS = 60;
+
     /**
      * USER-03：实名明文查看（二次授权 + 审计由 @OperationLog 记录）。
-     * 解密服务未接入（AES 密钥未配置），当前明确提示；落地后返回明文。
+     * 用 {@link SensitiveCrypto#decrypt} 还原姓名 / 证件号密文；
+     * 密钥缺失或密文损坏时解密内部 fail-fast（40002），绝不静默返回部分明文。
      */
-    public Realname revealRealname(Long operatorId, Long userId, Long realnameId) {
+    public RealnameRevealView revealRealname(Long operatorId, Long userId, Long realnameId) {
         requireUser(userId);
         Realname realname = realnameMapper.selectById(realnameId);
         if (realname == null || !realname.getUserId().equals(userId)) {
             throw new BizException(CommonErrorCode.NOT_FOUND);
         }
-        // 审计留痕：@OperationLog 已记录（recordParams=false，不含明文）；
-        // 解密密钥落地前无法还原明文，明确告知而非静默失败。
-        throw new BizException(40002, "实名解密服务尚未接入（AES 密钥未配置），本次查看已留审计记录");
+        // 审计留痕：@OperationLog 已记录（recordParams=false，不含明文）。
+        return new RealnameRevealView(
+                realname.getId(),
+                sensitiveCrypto.decrypt(realname.getRealNameCipher()),
+                realname.getIdType(),
+                sensitiveCrypto.decrypt(realname.getIdCardCipher()),
+                realname.getVerifyStatus(),
+                REVEAL_EXPIRE_SECONDS);
     }
 
     /**

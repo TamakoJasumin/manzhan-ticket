@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 /**
  * 首页推广位（表 {@code banner}，schema.sql 已存在；CMS-01 ~ CMS-05，ADM-C06 / ADM-L01）。
  *
- * <p>字段与 docs/schema.sql 中 {@code banner} 的 DDL 严格一一对应。
+ * <p>字段与 manzhan-common/src/main/resources/db/migration/V1__baseline.sql 中 {@code banner} 的 DDL 严格一一对应。
  * 与 {@link CmsConfig} 同放在 admin 域：两者都是「唯一写入方为管理端」的内容配置。
  */
 @Getter

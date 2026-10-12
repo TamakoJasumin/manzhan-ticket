@@ -195,7 +195,7 @@ public class ExportTaskService {
                 writer.newLine();
                 for (List<String> row : rows) {
                     writer.write(String.join(",", row.stream()
-                            .map(v -> v == null ? "" : v.replace(",", "，").replace("\n", " "))
+                            .map(ExportTaskService::csvCell)
                             .toList()));
                     writer.newLine();
                 }
@@ -213,5 +213,45 @@ public class ExportTaskService {
             task.setFinishedAt(LocalDateTime.now());
             exportTaskMapper.updateById(task);
         }
+    }
+
+    /**
+     * CSV 单元格标准转义（RFC 4180）。
+     *
+     * <p><b>★ 2026-10-12 修正：原实现是 {@code v.replace(",", "，")}</b>。
+     * 把逗号换成中文逗号确实能防止错列，但它只处理了<b>分隔符</b>一种危险字符，
+     * 漏掉了更隐蔽的两种：
+     * <ul>
+     *   <li><b>半角双引号</b>：备注、审核意见里出现英文引号很常见。
+     *       RFC 4180 规定字段内的引号必须成对写两次并整体用引号包裹；
+     *       不做这步，Excel 会把后面的列吞进当前单元格，表现为「列错位且少了几列」，
+     *       而服务端日志完全正常 —— 又是一类只在用户侧暴露的静默缺陷。</li>
+     *   <li><b>换行</b>：原实现把换行符换成空格，但只处理了一种，
+     *       Windows 风格的另一段（CR）会残留，某些解析器会据此提前断行。</li>
+     * </ul>
+     *
+     * <p><b>规则</b>：① 所有 CR / LF 统一压成单个空格（换行不是数据，保留只会破坏行结构）；
+     * ② 含逗号、引号、空格或制表符的值整体用引号包裹，内部引号成对转义；
+     * ③ 其余值原样输出（不加多余引号，避免管理端表格里看到满屏引号）。
+     *
+     * <p><b>注意水印行不走这里</b>：首行以井号开头且整行是一个字段，
+     * 它不是 CSV 数据列，也不该被引号包裹。
+     *
+     * @param value 原始值（可为 null）
+     * @return 可安全拼进 CSV 的单元格文本
+     */
+    private static String csvCell(String value) {
+        if (value == null) {
+            return "";
+        }
+        String cell = value.replaceAll("\\R", " ");
+        boolean needQuote = cell.indexOf(',') >= 0
+                || cell.indexOf('"') >= 0
+                || cell.indexOf(' ') >= 0
+                || cell.indexOf('\t') >= 0;
+        if (!needQuote) {
+            return cell;
+        }
+        return '"' + cell.replace("\"", "\"\"") + '"';
     }
 }

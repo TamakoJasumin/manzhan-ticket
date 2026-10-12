@@ -1,14 +1,17 @@
 package com.manzhan.api.admin.controller;
 
+import com.manzhan.api.admin.security.SecurityUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
+import com.manzhan.common.storage.FileGuard;
 import com.manzhan.common.storage.ImagePolicy;
 import com.manzhan.common.storage.StorageProperties;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.model.AdminTodoBadge;
 import com.manzhan.domain.admin.service.AdminTodoService;
 import com.manzhan.domain.admin.service.ExportTaskService;
+import com.manzhan.domain.storage.service.FileObjectService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.core.io.FileSystemResource;
@@ -21,9 +24,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
@@ -47,6 +54,9 @@ import java.util.UUID;
  * 于是 C 端写进去的文件管理端根本读不到，表现为「C 端传图成功、管理端永远裂图」。
  * 现统一到 {@code StorageProperties#getDir()} 这一个旋钮，物理上不再可能分叉。
  * <b>白名单</b>：jpg/jpeg/png/pdf；富文本图片额外 gif/webp。<b>大小</b> ≤ 10MB。
+ * <b>2026-10-12 补齐魔数校验</b>：白名单此前只按扩展名判，「把 exe 改名成 .png 即可上传」，
+ * 而产物经 {@code /api/public/file/**} 是匿名可读的。现与 C 端共用
+ * {@link FileGuard} 的魔数表（gif/webp 的魔数一并补上）。
  * <b>下载</b>：/common/download/** 默认需登录鉴权；<b>图片扩展名</b>（jpg/jpeg/png/gif/webp）
  * 在 Security 白名单内可匿名访问 —— 浏览器的 {@code <img>} 不会携带 Authorization 头，
  * 头像/封面若要求鉴权则必然 401 显示为破图。pdf 与导出文件仍要求登录。
@@ -56,8 +66,7 @@ import java.util.UUID;
 @Tag(name = "通用支撑", description = "文件上传、文件下载（鉴权）、站内待办角标、导出任务中心")
 public class CommonController {
 
-    private static final Set<String> ALLOWED_EXT =
-            Set.of("jpg", "jpeg", "png", "pdf", "gif", "webp");
+    private static final Set<String> ALLOWED_EXT = FileGuard.ADMIN_IMAGE_EXTENSIONS;
 
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -73,43 +82,79 @@ public class CommonController {
     private final AdminTodoService adminTodoService;
     private final ExportTaskService exportTaskService;
 
+    /** 文件台账（V3）。管理端上传也要登记，否则管理端产出的文件不进 GC 候选。 */
+    private final FileObjectService fileObjectService;
+
     public CommonController(StorageProperties storageProperties,
                             AdminTodoService adminTodoService,
-                            ExportTaskService exportTaskService) {
+                            ExportTaskService exportTaskService,
+                            FileObjectService fileObjectService) {
         this.storageProperties = storageProperties;
         this.adminTodoService = adminTodoService;
         this.exportTaskService = exportTaskService;
+        this.fileObjectService = fileObjectService;
     }
 
     /** COM-01 通用文件上传。 */
     @PostMapping("/upload")
     @Operation(summary = "通用文件上传",
-            description = "白名单 jpg/jpeg/png/pdf/gif/webp；≤10MB；返回 /api/public/file/{yyyyMM}/{name}"
+            description = "白名单 jpg/jpeg/png/pdf/gif/webp（含魔数校验）；≤10MB；返回 /api/public/file/{yyyyMM}/{name}"
                     + "（该前缀在 C 端与管理端都可用，故小程序也能直接显示管理端上传的图片）")
     public R<Map<String, Object>> upload(@RequestParam("file") MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
             return R.fail(40002, "请选择文件");
         }
         String original = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
-        String ext = original.contains(".")
-                ? original.substring(original.lastIndexOf('.') + 1).toLowerCase() : "";
+        String ext = FileGuard.extensionOf(original);
         if (!ALLOWED_EXT.contains(ext)) {
             return R.fail(40002, "不支持的文件格式，仅允许 jpg/jpeg/png/pdf/gif/webp");
         }
         if (file.getSize() > 10L * 1024 * 1024) {
             return R.fail(40002, "文件大小不能超过 10MB");
         }
+
         String month = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
         String stored = UUID.randomUUID().toString().replace("-", "") + "." + ext;
         Path root = storageRoot();
         Path dir = root.resolve(month);
         Files.createDirectories(dir);
         Path target = dir.resolve(stored);
-        file.transferTo(target);
+
+        // === 读头 → 判魔数 → 回推 → 边落盘边算指纹（全流程流式）===
+        // 【2026-10-12 补上魔数校验】此前本方法只校验扩展名，等于「把 exe 改名成 .png
+        //   即可上传」，而产物经 /api/public/file/** 是**匿名可读**的 ——
+        //   绕过成本几乎为零。现与 C 端共用 FileGuard#magicMatches，
+        //   gif / webp 的魔数也一并补齐（此前连 C 端都没有 gif/webp）。
+        byte[] head = new byte[FileGuard.HEAD_BYTES];
+        String sha256;
+        try (InputStream raw = file.getInputStream();
+             PushbackInputStream in = FileGuard.pushback(raw)) {
+            int read = FileGuard.readHead(in, head);
+            if (!FileGuard.magicMatches(ext, head, read)) {
+                return R.fail(40002, "文件内容与扩展名不符，仅允许 jpg/jpeg/png/pdf/gif/webp");
+            }
+            FileGuard.unreadHead(in, head, read);
+            // ★ 落盘形状刻意保持 {yyyyMM}/{name} **两段**：管理端产物不走 FileStorage，
+            //   因为 FileStorage 会加 bizType 段产出三段键，而 ImagePolicy 的
+            //   ADMIN_OBJECT_KEY_PATTERN（两段）会把它判为不合法 → 公开图 404。
+            DigestInputStream digesting = FileGuard.digesting(in);
+            // 不变量：Files.copy(InputStream, Path) 读到 -1，返回时摘要已覆盖全部字节。
+            Files.copy(digesting, target, StandardCopyOption.REPLACE_EXISTING);
+            sha256 = FileGuard.hexDigest(digesting.getMessageDigest());
+        }
         // 返回值用 /api/public/file/**（两个应用都有）而不是本类的
         // /api/admin/common/download/**：小程序连 C 端 :8080，那里没有 /api/admin/** 路由。
         // 管理端自己上传的封面/Banner 在小程序首页也要能显示，路径若绑死在本应用的端口上就必然裂图。
         String url = "/api/public/file/" + month + "/" + stored;
+
+        // 登记文件台账（V3 新增，失败只记日志、不影响上传结果）。
+        // objectKey 是**两段**形状「{yyyyMM}/{name}」—— 与 C 端三段不同，
+        // 但 FileReferenceChecker 的 contains 判定对两种形状一视同仁，不需要额外分支。
+        // ⚠️ 响应体刻意**不新增字段**（COM-01 契约不变）：指纹只写台账，不外发。
+        fileObjectService.register(new FileObjectService.RegisterCommand(
+                month + "/" + stored, sha256, url, FileObjectService.BIZ_ADMIN_UPLOAD,
+                original, file.getSize(), file.getContentType(), SecurityUtils.currentAdminId()));
+
         return R.ok(Map.of(
                 "url", url,
                 "fileName", original,
@@ -158,9 +203,17 @@ public class CommonController {
     /**
      * 存储根目录（绝对 + 规范化），upload 与 download 共用同一基准。
      *
-     * <p>必须绝对化：{@code MultipartFile#transferTo} 会把相对 File 解析到 Tomcat 的临时
-     * work 目录下（{@code {java.io.tmpdir}/tomcat.NNN/work/...}），该目录并不存在 →
-     * {@code FileNotFoundException}；且下载的防穿越 {@code startsWith} 也只有在两边都是绝对路径时才成立。
+     * <p>必须绝对化，两个原因（缺一不可）：
+     * <ol>
+     *   <li><b>下载侧</b>：防穿越的 {@code startsWith} 只有在两边都是绝对路径时才成立 ——
+     *       相对基准与相对子路径的 {@code startsWith} 结果没有意义；</li>
+     *   <li><b>上传侧</b>：{@code MultipartFile#transferTo}（2026-10-12 已改为
+     *       {@code Files.copy(InputStream, Path)}，但两者同属「相对路径由各自解析」的坑）
+     *       会把相对目标解析到 Tomcat 临时 work 目录下，该目录并不存在 →
+     *       {@code FileNotFoundException}。</li>
+     * </ol>
+     * 另注：本方法<b>只做绝对化，不 mkdirs</b>。目录创建由上传分支在
+     * {@code Files.createDirectories} 处显式完成 —— 让「谁负责建目录」只有一个答案。
      */
     private Path storageRoot() {
         return Paths.get(storageProperties.getDir()).toAbsolutePath().normalize();

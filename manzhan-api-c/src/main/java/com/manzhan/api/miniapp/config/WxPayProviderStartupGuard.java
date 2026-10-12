@@ -4,16 +4,17 @@ import com.manzhan.domain.config.WxProperties;
 import com.manzhan.domain.integration.wx.WxPayProviderDemo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
+import org.springframework.context.EnvironmentAware;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
 
 /**
  * 启动守门：把「演示 / 桩档位绝不能上生产」从<b>约定</b>变成<b>启动期硬失败</b>
- * （DEMO-LOOP-DESIGN §4.3 闸 2 与 §6.1移交清单第 7 项）。
+ * （DEMO-LOOP-DESIGN §4.3 闸 2 与 §6.1 移交清单第 7 项）。
  *
  * <h3>为什么必须有这道闸（背景）</h3>
  * <p>{@code WxPayProviderStub} 的
@@ -23,14 +24,27 @@ import java.util.Arrays;
  * <b>危险方向的默认值</b>—— 桩的 {@code verifyNotify} 恒 true，
  * 一旦生产跑成桩，<b>任何人都能伪造支付成功回调 → 订单置 PAID → 免费出票</b>。
  *
- * <p>{@code application-prod.yml} 已预设 {@code provider: real} 作为补偿，
- * 但那只是「当前如此」；若将来有人复制粘贴 profile 配置、或误用
- * {@code local} profile 部��，就可能踩中。本类把这条安全底线<b>代码化</b>。
+ * <p>2026-10-12（P0-2 落地）后，{@code application.yml} 已去掉
+ * {@code ${MANZHAN_WX_PROVIDER:stub}} 的隐式默认，改为<b>不配置即失败</b>；
+ * 本类是它的清晰报错层与生产闸门。
  *
- * <h3>三档处理策略</h3>
+ * <h3>为什么必须是 {@link BeanFactoryPostProcessor}（2026-10-12 教训）</h3>
+ * <p>第一版用 {@code ApplicationRunner}，它在上下文刷新<b>之后</b>才跑 ——
+ * 而 {@code PayService} 的构造器注入 {@code WxPayProvider} 发生在刷新期间：
+ * provider 为空时三个实现 Bean 都不会创建，
+ * 启动日志里只会看到一句笼统的
+ * {@code No qualifying bean of type 'WxPayProvider'}，守门的清晰提示根本没机会出现。
+ * BFPP 在 refresh 的<b>第一个阶段</b>（任何业务 Bean 实例化之前）执行，
+ * 能把「为什么失败」讲清楚，而不是让人对着依赖注入报错猜。
+ *
+ * <h3>闸门一览（provider × profile 的启动行为）</h3>
  * <table border="1">
  *   <caption>provider 档位 × profile 的启动行为</caption>
  *   <tr><th>provider</th><th>激活 profile</th><th>行为</th></tr>
+ *   <tr><td><b>未配置 / 空白</b></td><td>任意</td>
+ *       <td>🔴 <b>拒绝启动（闸 0）</b>—— 档位必须显式三选一</td></tr>
+ *   <tr><td><b>非法取值</b>（非 stub/demo/real）</td><td>任意</td>
+ *       <td>🔴 <b>拒绝启动（闸 0.5）</b>—— 拼写错误不该等到 NoSuchBean 才暴露</td></tr>
  *   <tr><td>{@code real}</td><td>任意（含 prod）</td>
  *       <td>✅ 正常放行；凭据完整性由 {@code WxPayProviderReal} 构造器自检负责</td></tr>
  *   <tr><td>{@code stub}</td><td><b>生产类</b>（prod / remote）</td>
@@ -43,12 +57,6 @@ import java.util.Arrays;
  *       <td>🟡 打印醒目告警后放行</td></tr>
  * </table>
  *
- * <h3>为什么用 {@link ApplicationRunner} 而不是 Bean 构造器</h3>
- * <p>本类要在<b>所有 profile 配置合并完成之后</b>才拿得到最终的
- * {@code spring.profiles.active}。放在构造器里虽然也能注入该值，
- * 但 ApplicationRunner 保证「配置层已完全就绪」，且不会与
- * {@code @PostConstruct} 阶段的属性绑定顺序耦合。
- *
  * <h3>⚠️ 残余风险（诚实说明）</h3>
  * <p>本闸门能防「配置层误开」，<b>防不住</b>「有人主动用
  * {@code SPRING_PROFILES_ACTIVE=local} 部署一个对外服务」——
@@ -57,7 +65,7 @@ import java.util.Arrays;
  * 已登记为 DEMO-LOOP-DESIGN §9 U4，待用户拍板是否需要。
  */
 @Component
-public class WxPayProviderStartupGuard implements ApplicationRunner {
+public class WxPayProviderStartupGuard implements BeanFactoryPostProcessor, EnvironmentAware {
 
     private static final Logger log = LoggerFactory.getLogger(WxPayProviderStartupGuard.class);
 
@@ -70,22 +78,47 @@ public class WxPayProviderStartupGuard implements ApplicationRunner {
      */
     private static final String[] PROD_LIKE_PROFILES = {"prod", "remote"};
 
-    private final WxProperties properties;
-    private final String activeProfiles;
+    /** 合法档位全集（大小写不敏感）。 */
+    private static final String[] VALID_PROVIDERS = {
+            WxProperties.PROVIDER_STUB, WxProperties.PROVIDER_DEMO, WxProperties.PROVIDER_REAL};
 
-    public WxPayProviderStartupGuard(WxProperties properties,
-                                     @Value("${spring.profiles.active:}") String activeProfiles) {
-        this.properties = properties;
-        this.activeProfiles = activeProfiles == null ? "" : activeProfiles;
+    private Environment environment;
+
+    @Override
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
     }
 
     @Override
-    public void run(ApplicationArguments args) {
-        String provider = properties == null || properties.getProvider() == null
-                ? WxProperties.PROVIDER_STUB
-                : properties.getProvider().trim();
+    public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
+        String activeProfiles = String.join(",", environment.getActiveProfiles());
+        String raw = environment.getProperty("manzhan.wx.provider");
+        String provider = raw == null ? null : raw.trim();
 
-        boolean prodLike = isProdLike(this.activeProfiles);
+        // ---- 闸 0：未显式声明 provider 一律拒绝启动（2026-10-12 P0-2 落地）----
+        // application.yml 已去掉 ${MANZHAN_WX_PROVIDER:stub} 隐式默认；此处兜底拦截
+        // 「环境里仍是空白」的任何路径（漏配 profile、手滑清空等）。
+        if (provider == null || provider.isBlank()) {
+            throw new IllegalStateException(String.format(
+                    "🔴 manzhan.wx.provider 未配置（当前 profile=[%s]）—— 拒绝启动。"
+                            + "provider 不允许隐式默认：stub 的 verifyNotify 恒返回 true（不验签），"
+                            + "静默退化等于任何人都能伪造支付成功回调 → 订单置 PAID → 免费出票。"
+                            + "请在当前 profile 配置中显式声明 provider: stub|demo|real"
+                            + "（local 用本地桩 stub；prod、remote 必须 real 并注入真实凭据），"
+                            + "或通过环境变量 MANZHAN_WX_PROVIDER 注入。",
+                    activeProfiles));
+        }
+
+        // ---- 闸 0.5：非法取值（拼写错误）提前暴露，不等 NoSuchBeanDefinition ----
+        boolean valid = Arrays.stream(VALID_PROVIDERS).anyMatch(provider::equalsIgnoreCase);
+        if (!valid) {
+            throw new IllegalStateException(String.format(
+                    "🔴 manzhan.wx.provider=%s 非法（当前 profile=[%s]）—— 拒绝启动。"
+                            + "合法取值：stub（本地桩）/ demo（演示）/ real（真实实现）。",
+                    provider, activeProfiles));
+        }
+
+        boolean prodLike = isProdLike(activeProfiles);
 
         // ---- 闸 1：生产类 profile 下不允许桩 ----
         if (WxProperties.PROVIDER_STUB.equalsIgnoreCase(provider) && prodLike) {
@@ -96,17 +129,17 @@ public class WxPayProviderStartupGuard implements ApplicationRunner {
                             + "在生产等于「任何人都能伪造支付成功回调 → 订单置 PAID → 免费出票」。"
                             + "请改为 provider: real 并通过环境变量注入真实凭据"
                             + "（mch-id / app-id / api-v3-key / private-key-path / api-v3-serial-no）。",
-                    this.activeProfiles));
+                    activeProfiles));
         }
 
         // ---- 闸 2：演示档位的 profile 复核（构造器已拦一道，这里复核防止漏配）----
         if (WxProperties.PROVIDER_DEMO.equalsIgnoreCase(provider)) {
-            if (!isProfileActive(this.activeProfiles, WxPayProviderDemo.REQUIRED_PROFILE)) {
+            if (!isProfileActive(activeProfiles, WxPayProviderDemo.REQUIRED_PROFILE)) {
                 throw new IllegalStateException(String.format(
                         "🔴 manzhan.wx.provider=demo 但 spring.profiles.active=[%s] "
                                 + "不包含 '%s' —— 拒绝启动。演示档位跳过支付回调验签，"
                                 + "禁止在非演示环境启用。",
-                        this.activeProfiles, WxPayProviderDemo.REQUIRED_PROFILE));
+                        activeProfiles, WxPayProviderDemo.REQUIRED_PROFILE));
             }
             log.warn(banner("微信支付【演示档位】已启用",
                     "支付网关一步为模拟，回调【不验签】，出票与状态机为真实代码。",
@@ -123,8 +156,10 @@ public class WxPayProviderStartupGuard implements ApplicationRunner {
         }
 
         // ---- 真实实现：把脱敏后的配置快照打出来，便于运维核对占位符是否注入 ----
-        log.info("微信支付档位：provider={}，当前 profile=[{}]，配置快照：{}",
-                provider, this.activeProfiles, properties);
+        // 说明：此处不再直接注入 WxProperties（BFPP 阶段过早，会引发提前初始化），
+        // 脱敏快照由 WxPayProviderReal 启动日志兜底输出。
+        log.info("微信支付档位：provider={}，当前 profile=[{}]（真实实现，凭据快照见 WxPayProviderReal 启动日志）",
+                provider, activeProfiles);
     }
 
     // ==================== 内部 ====================

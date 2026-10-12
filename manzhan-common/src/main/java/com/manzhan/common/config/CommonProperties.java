@@ -66,6 +66,8 @@ public class CommonProperties {
 
         private Pass pass = new Pass();
 
+        private Volunteer volunteer = new Volunteer();
+
         @Getter
         @Setter
         public static class Event {
@@ -117,6 +119,23 @@ public class CommonProperties {
              * <p>消费时点：检查点 3 / 4（通行证核验）。
              */
             private boolean exemptTicket = true;
+        }
+
+        /**
+         * 志愿者档案参数（BR-VOL-002 / 004，2026-10-13 裁决）。
+         */
+        @Getter
+        @Setter
+        public static class Volunteer {
+
+            /**
+             * 老志愿者门槛 = 累计有效出勤次数（BR-VOL-002，冻结值 3）。
+             *
+             * <p>同时是「专属资格」自动点亮的出勤门槛（BR-VOL-004）：
+             * {@code attendance_count >= eliteThreshold && violation_count == 0 && status = ACTIVE}。
+             * 等级制只有两档（新 / 老），无更高档。
+             */
+            private int eliteThreshold = 3;
         }
     }
 

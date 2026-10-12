@@ -13,7 +13,7 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 业务表审计基类，与 docs/schema.sql 中各业务表统一的审计列一一对应。
+ * 业务表审计基类，与 manzhan-common/src/main/resources/db/migration/V1__baseline.sql 中各业务表统一的审计列一一对应。
  *
  * <p><b>类型对应关系</b>（务必与 schema.sql 保持一致）：
  * <ul>

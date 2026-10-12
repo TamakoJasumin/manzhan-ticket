@@ -10,15 +10,15 @@ import java.time.LocalDateTime;
 /**
  * 通行证申请（表 {@code pass_apply}）。
  *
- * <p><b>★ 最易写错的一条口径（架构师交接第 2 条）</b>：
- * <b>{@code pass_type} 只接受 2 值</b> —— {@link #PASS_TYPE_COSER_FREE} /
- * {@link #PASS_TYPE_OFFICIAL_PHOTOGRAPHER}。
- * 其余 5 类（{@code STAFF} / {@code EXHIBITOR} / {@code PARTNER} / {@code GUEST} / {@code PRESS}）
+ * <p><b>★ 最易写错的一条口径（架构师交接第 2 条，V2 修订）</b>：
+ * <b>{@code pass_type} 接受 3 值</b> —— {@link #PASS_TYPE_COSER_FREE} /
+ * {@link #PASS_TYPE_OFFICIAL_PHOTOGRAPHER} / {@link #PASS_TYPE_VOLUNTEER}（V2 新增，BR-VOL-006）。
+ * 其余 4 类（{@code STAFF} / {@code EXHIBITOR} / {@code PARTNER} / {@code GUEST} / {@code PRESS}）
  * <b>由主办方直接发放，不产生 {@code pass_apply} 记录</b>（BR-PASS-005 / BR-PASS-006）。
  * 因此：
  * <ul>
- *   <li>{@link Pass#getType()} 是<b>七值</b>；</li>
- *   <li>本表 {@code pass_type} 是<b>两值</b>；</li>
+ *   <li>{@link Pass#getType()} 是<b>八值</b>；</li>
+ *   <li>本表 {@code pass_type} 是<b>三值</b>；</li>
  *   <li>{@link #APPLYABLE_TYPES} 与 {@link Pass#ALL_TYPES} <b>不是同一个集合</b>。</li>
  * </ul>
  *
@@ -83,7 +83,7 @@ public class PassApply extends BaseEntity {
     /** 审核通过后生成的通行证 pass.id */
     private Long passId;
 
-    // ==================== pass_type 两值常量 ====================
+    // ==================== pass_type 三值常量（V2：+VOLUNTEER） ====================
 
     /** COSER 自由行（需 cos 照 / 角色名 / 社交主页，BR-PASS-003） */
     public static final String PASS_TYPE_COSER_FREE = "COSER_FREE";
@@ -91,14 +91,17 @@ public class PassApply extends BaseEntity {
     /** 官方摄影师（需作品集，BR-PASS-004） */
     public static final String PASS_TYPE_OFFICIAL_PHOTOGRAPHER = "OFFICIAL_PHOTOGRAPHER";
 
+    /** 志愿者（V2 新增：C 端档案页逐届申证，需有 ACTIVE 志愿者档案，BR-VOL-006） */
+    public static final String PASS_TYPE_VOLUNTEER = "VOLUNTEER";
+
     /**
-     * C 端可自助申请的<b>两值</b>白名单。
+     * C 端可自助申请的<b>三值</b>白名单。
      *
-     * <p>⚠️ 与 {@link Pass#ALL_TYPES}（七值）严格区分：另外 5 类由主办方直接发放，
+     * <p>⚠️ 与 {@link Pass#ALL_TYPES}（八值）严格区分：另外 5 类由主办方直接发放，
      * 不走申请流程（BR-PASS-005 / BR-PASS-006）。
      */
     public static final java.util.List<String> APPLYABLE_TYPES = java.util.List.of(
-            PASS_TYPE_COSER_FREE, PASS_TYPE_OFFICIAL_PHOTOGRAPHER);
+            PASS_TYPE_COSER_FREE, PASS_TYPE_OFFICIAL_PHOTOGRAPHER, PASS_TYPE_VOLUNTEER);
 
     /** 是否为可自助申请的两种类型之一。 */
     public static boolean applyableType(String passType) {

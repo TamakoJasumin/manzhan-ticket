@@ -102,7 +102,7 @@ manzhan-ticket/                       (parent pom · Java 21 · Spring Boot 3.5.
 │       ├── application-shared.yml                    两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
 │       └── db/migration/V1__baseline.sql             全量基线：40 张表 + 全部种子数据
-│                                                     （由 docs/schema.sql 派生；15 目录 / 35 菜单 /
+│                                                     （原 schema.sql 与 V14/V15/V16 已并入；15 目录 / 35 菜单 /
 │                                                      95 权限点 + 6 角色 + 超管 + C 端演示种子）
 ├── manzhan-domain/                   ✅ BaseEntity、MyBatis-Plus 拦截器、8 个域包（enforcer 依赖闸门）
 ├── manzhan-api-c/                    ✅ 小程序端  :8080 ｜ com.manzhan.api.miniapp
@@ -140,10 +140,10 @@ domain/
 
 | 检查点 | 内容 | 状态 |
 |---|---|---|
-| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 33 张表与 RBAC 种子数据） | ✅ 已完成 |
-| 2 | **先落 `manzhan-api-admin` 的 RBAC 与活动/票种管理** —— 小程序端依赖其产出活动与票种数据，否则无法联调 | 🔄 进行中 —— **P0 需求全部闭环（79 接口 + 11 页面）**：auth / 系统管理 / 活动 / 票种 / 订单 / 退款审批 / 票券 / 核销 / 报名 / 留言 / 用户；剩余 P1/P2（看板、营销、内容、报表、导出类、活动审核流、文件上传）⬜ |
-| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | ⬜ 未开始 |
-| 4 | 管理端增强（退款审批、核销、报名审核、报表对账） | ⬜ 未开始 |
+| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 40 张表与 RBAC 种子数据） | ✅ 已完成 |
+| 2 | **先落 `manzhan-api-admin` 的 RBAC 与活动/票种管理** —— 小程序端依赖其产出活动与票种数据，否则无法联调 | ✅ **基本完成**：152 端点 / 37 页业务页全部真实调 API（零 UI 壳子）；收口批次 D0~D2 已交付，**剩余 13 条 UI 缺口**见 [`docs/ADMIN-WEB-CLOSURE-ROADMAP.md`](docs/ADMIN-WEB-CLOSURE-ROADMAP.md) D3~D8 |
+| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | 🔄 **进行中**：C 端 64 端点 + 小程序 19 页壳子 100%（含二维码）；**逐域真实回归未跑、61 处 mock 未回收**（见 [`docs/MINIAPP-LAUNCH-ROADMAP.md`](docs/MINIAPP-LAUNCH-ROADMAP.md)）；支付外部阻塞（商户号） |
+| 4 | 管理端增强（退款审批、核销、报名审核、报表对账） | 🔄 **部分完成**：核销台 / 退款审批 / 报名审核 / 留言已上线；**对账 RPT-03/04 阻塞于微信支付** |
 
 ### 本地启动
 

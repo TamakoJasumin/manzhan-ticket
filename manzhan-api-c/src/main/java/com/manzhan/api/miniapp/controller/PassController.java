@@ -119,8 +119,10 @@ public class PassController {
     @Operation(summary = "我的通行证申请列表",
             description = "auditStatus 可选；canResubmit 仅 RETURNED 且未超 3 次为 true")
     public R<PageVo<PassApplyVo>> myApplies(@RequestParam(required = false) String auditStatus,
+                                            @RequestParam(required = false) String passType,
                                             PageQuery query) {
-        var page = passService.pageApplies(CSecurityUtils.currentUserId(), auditStatus, query);
+        var page = passService.pageApplies(CSecurityUtils.currentUserId(), auditStatus,
+                passType, query);
         return R.ok(PageVo.of(page.getRecords().stream()
                 .map(PassController::toApplyVo).toList(),
                 page.getTotal(), page.getCurrent(), page.getSize()));
