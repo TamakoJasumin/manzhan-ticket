@@ -65,6 +65,22 @@
       <groupId>org.springframework.security</groupId>
       <artifactId>spring-security-crypto</artifactId>
     </dependency>
+
+    <!--
+      微信支付 APIv3 SDK。
+      为什么在 domain 而不是 api 层：WxPayProviderReal 在本模块，且它的两个使用场景
+      —— C 端「收款 + 回调验签」与管理端「审批通过后执行退款」—— 分属两个应用。
+      实现若下沉到 api 层，管理端就得再写一份或跨模块引用，反而更复杂。
+
+      这是对 ARCHITECTURE.md「domain 层零外部 SDK 依赖」原则的**有意放宽**（已在文档记偏离）。
+      本 SDK 传递依赖 okhttp / gson / slf4j，不含 spring-web / servlet，故不触发下方 enforcer 闸门。
+      验证：mvn -pl manzhan-domain -am dependency:tree -Dincludes=org.springframework:spring-web*,jakarta.servlet:*
+      （期望为空）
+    -->
+    <dependency>
+      <groupId>com.github.wechatpay-apiv3</groupId>
+      <artifactId>wechatpay-java</artifactId>
+    </dependency>
   </dependencies>
 
   <build>

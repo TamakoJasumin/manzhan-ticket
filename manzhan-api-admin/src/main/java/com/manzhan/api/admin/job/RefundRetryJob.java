@@ -1,39 +1,46 @@
 package com.manzhan.api.admin.job;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.redis.JobLockGuard;
 import com.manzhan.common.redis.JobStats;
 import com.manzhan.domain.order.entity.RefundApply;
 import com.manzhan.domain.order.mapper.RefundApplyMapper;
+import com.manzhan.domain.order.service.RefundExecuteService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 /**
- * 定时任务 {@code refund-retry}：退款重试的<b>调度壳</b>（BUSINESS-RULES §9 第 8 项，每 5 分钟）。
+ * 定时任务 {@code refund-retry}：退款执行与重试（BUSINESS-RULES §9 第 8 项，每 5 分钟）。
  *
- * <h3>🚫 本类只做「扫描 + 分类 + 日志」，不执行任何退款动作</h3>
- * <p>真正的重试动作需要调用微信退款接口，而<b>微信支付 SDK 尚未接入</b>
- * （{@code manzhan.wx.provider} 默认 {@code stub}，pom 中 wechatpay 依赖 0 命中）。
- * 因此本轮工作<b>只把调度框架与状态扫描落地</b>，业务体留空：
- * <ul>
- *   <li>不调用真实退款接口；</li>
- *   <li>不把 {@code REFUNDING} 置为 {@code FAILED} —— 该流转的判定依据是
- *       「重试已耗尽」，同样依赖真实退款结果，留待支付接入时一并实现；</li>
- *   <li>只输出「可重试 / 已耗尽」两个计数，让支付接入前就能观察到积压规模。</li>
- * </ul>
+ * <h3>★ 2026-10-14：从「调度壳」变为<b>真实执行体</b></h3>
+ * <p>此前本类只扫描计数、不执行任何动作（因为微信支付 SDK 未接入）。
+ * 现已接入 SDK 并补上 {@link RefundExecuteService}，本任务负责两件事：
  *
- * <h3>TODO（支付接入后补齐，勿在本轮顺手实现）</h3>
  * <ol>
- *   <li>对 {@code retryable} 的单据调用微信退款（以 {@code out_refund_no} 幂等），
- *       成功后置 {@code REFUNDED} 并回滚库存；失败 {@code retry_count += 1} 并写 {@code fail_reason}；
- *       退避间隔 5 / 15 / 60 分钟（BR-REF-020）。</li>
- *   <li>对 {@code exhausted}（{@code retry_count >= refund.max_retry}，默认 3）的单据
- *       用条件更新 {@code WHERE status='REFUNDING'} 置 {@code FAILED}，
- *       使其进入管理端「退款失败待处理」视图并告警。</li>
+ *   <li><b>兜底执行</b> {@code APPROVED}：终审通过后的快路径是 afterCommit 立即执行，
+ *       但若进程崩溃、线程池拒绝等导致漏跑，单据会停在 APPROVED。本任务扫到后补执行，
+ *       保证「审批通过 = 一定会退款」。</li>
+ *   <li><b>重试</b> {@code REFUNDING}：上次执行失败（网络抖动、微信报错）或微信异步
+ *       受理中（PROCESSING），都由本任务再次驱动。</li>
  * </ol>
+ *
+ * <h3>重试耗尽 → FAILED</h3>
+ * <p>{@code REFUNDING} 且 {@code retry_count >= refund.max_retry}（默认 3）的单据，
+ * 用<b>条件更新</b> {@code WHERE status='REFUNDING'} 置为 {@code FAILED}，
+ * 使其进入管理端「退款失败待处理」视图，由财务人工处置（{@code REF06 failTerminate}）。
+ * 条件更新是必要的：并发场景下 {@link RefundExecuteService} 可能刚把它推到 REFUNDED，
+ * 无条件更新会把一笔已成功的退款改写成失败。
+ *
+ * <p><b>退避策略</b>：当前按任务固定节奏（5 分钟）重试，未实现 5/15/60 分钟的阶梯退避
+ * （BR-REF-020）。理由是退款接口本身幂等且微信侧有频率保护，阶梯退避属于优化而非正确性需求；
+ * 待真实退款量上来后再评估。
  */
 @Component
 public class RefundRetryJob {
@@ -53,10 +60,14 @@ public class RefundRetryJob {
 
     private final JobLockGuard jobLockGuard;
     private final RefundApplyMapper refundApplyMapper;
+    private final RefundExecuteService refundExecuteService;
 
-    public RefundRetryJob(JobLockGuard jobLockGuard, RefundApplyMapper refundApplyMapper) {
+    public RefundRetryJob(JobLockGuard jobLockGuard,
+                          RefundApplyMapper refundApplyMapper,
+                          RefundExecuteService refundExecuteService) {
         this.jobLockGuard = jobLockGuard;
         this.refundApplyMapper = refundApplyMapper;
+        this.refundExecuteService = refundExecuteService;
     }
 
     @Scheduled(initialDelayString = "PT30S", fixedRateString = "PT5M")
@@ -65,31 +76,66 @@ public class RefundRetryJob {
     }
 
     private JobStats scan() {
-        // ★ 只查 id 与 retry_count，状态过滤下推到 SQL
+        // 只取判定所需字段（状态过滤下推到 SQL）。
+        // 按 updated_at 升序：优先处理积压最久的单据，避免新单插队导致老单饿死。
         Page<RefundApply> page = refundApplyMapper.selectPage(
                 new Page<>(1, BATCH_SIZE, false),
                 new LambdaQueryWrapper<RefundApply>()
-                        .select(RefundApply::getId, RefundApply::getRetryCount)
-                        .eq(RefundApply::getStatus, RefundApply.STATUS_REFUNDING));
+                        .select(RefundApply::getId, RefundApply::getStatus, RefundApply::getRetryCount)
+                        .in(RefundApply::getStatus, List.of(
+                                RefundApply.STATUS_APPROVED,
+                                RefundApply.STATUS_REFUNDING))
+                        .orderByAsc(RefundApply::getUpdatedAt));
 
-        int retryable = 0;
+        int executed = 0;
         int exhausted = 0;
+        int failed = 0;
         for (RefundApply apply : page.getRecords()) {
             int used = apply.getRetryCount() == null ? 0 : apply.getRetryCount();
-            if (used < DEFAULT_MAX_RETRY) {
-                retryable++;
-            } else {
+
+            // 重试耗尽：只有已经在执行中（REFUNDING）的单才判耗尽；
+            // APPROVED 是「待执行」不是「重试过」，不该被计入。
+            if (RefundApply.STATUS_REFUNDING.equals(apply.getStatus()) && used >= DEFAULT_MAX_RETRY) {
                 exhausted++;
+                if (markFailed(apply.getId())) {
+                    failed++;
+                }
+                continue;
+            }
+
+            try {
+                refundExecuteService.execute(apply.getId());
+                executed++;
+            } catch (Exception ex) {
+                // 单个单据异常不能中断整批：记录后继续
+                log.error("退款重试执行异常，跳过该单：refundId={}", apply.getId(), ex);
             }
         }
 
-        if (retryable == 0 && exhausted == 0) {
+        if (executed == 0 && exhausted == 0) {
             return JobStats.empty();
         }
-        // ★ 明确记录「扫描到但未执行」，避免日志看起来像任务跑过了、实际什么都没做
-        log.info("refund-retry 扫描：可重试 {} 条、重试已耗尽 {} 条 —— "
-                        + "因微信支付未接入，本轮不执行实际退款，也不置 FAILED（见类注释 TODO）",
-                retryable, exhausted);
-        return JobStats.of(retryable + exhausted, 0);
+        log.info("refund-retry 完成：驱动执行 {} 条、重试耗尽 {} 条（其中置 FAILED {} 条）",
+                executed, exhausted, failed);
+        return JobStats.of(executed + exhausted, failed);
+    }
+
+    /**
+     * 重试耗尽 → 条件更新置 {@code FAILED}。
+     *
+     * @return 是否真的更新成功（影响行数 &gt; 0）
+     */
+    private boolean markFailed(Long refundId) {
+        int rows = refundApplyMapper.update(null, new LambdaUpdateWrapper<RefundApply>()
+                .eq(RefundApply::getId, refundId)
+                // 条件更新：并发下可能已被 RefundExecuteService 推到 REFUNDED，不能覆盖
+                .eq(RefundApply::getStatus, RefundApply.STATUS_REFUNDING)
+                .set(RefundApply::getStatus, RefundApply.STATUS_FAILED)
+                .set(RefundApply::getUpdatedAt, LocalDateTime.now()));
+        if (rows > 0) {
+            log.error("退款重试耗尽，置为 FAILED 待人工处置：refundId={}", refundId);
+            return true;
+        }
+        return false;
     }
 }

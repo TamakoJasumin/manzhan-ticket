@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,7 +51,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <h3>回调处理的五道防线（§D.3 时序图）</h3>
  * <ol>
- *   <li><b>验签 + 交易状态</b>（{@link WxPayProvider#verifyNotify} 与
+ *   <li><b>验签 + 交易状态</b>（{@link WxPayProvider#verifyAndDecrypt} 与
  *       {@code payload.tradeState()}）：验签失败 → 40402，Controller 返回
  *       {@code {"code":"FAIL"}} 触发微信重推；{@code trade_state} 非
  *       {@link PayNotifyPayload#TRADE_STATE_SUCCESS} 时<b>静默返回</b>
@@ -230,8 +231,17 @@ public class PayService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void handleNotify(Map<String, String> headers, String body, PayNotifyPayload payload) {
-        // ---- 防线 1：验签 ----
-        if (!wxPayProvider.verifyNotify(headers, body)) {
+        // ---- 防线 1：验签 + 解密 ----
+        // 2026-10-14：由 verifyNotify(返回 boolean) 改为 verifyAndDecrypt(返回 WxNotifyResult)。
+        // 真实实现下回调 body 是 {"resource":{"ciphertext":...}} 的密文信封，
+        // 「验签」与「AES-256-GCM 解密」必须成对发生，布尔返回值无法承载解密后的明文。
+        //
+        // 本方法是资金安全的**最终关口**，因此即便 PayNotifyController 已在 HTTP 层
+        // 做过一次验签解密（那次是为了拿到明文去解析 payload），这里仍独立再验一次：
+        // 不能假设所有调用方都已验签（DemoPayConfirmController 就直接调用本方法）。
+        // 重复的代价是一次 RSA 验签 + AES 解密（微秒级），换来「防线不依赖调用方」。
+        WxPayProvider.WxNotifyResult notifyResult = wxPayProvider.verifyAndDecrypt(headers, body);
+        if (notifyResult == null || !notifyResult.verified()) {
             log.error("支付回调验签失败：outTradeNo={}",
                     payload == null ? null : payload.outTradeNo());
             throw new BizException(COrderErrorCode.NOTIFY_VERIFY_FAILED);
@@ -627,7 +637,14 @@ public class PayService {
         void put(Order order, PrepayView view);
     }
 
-    /** 注入预支付缓存（可选；不注入时每次统一下单）。 */
+    /**
+     * 注入预支付缓存（<b>可选</b>；不注入时每次统一下单，功能正确、只是多消耗一次微信配额）。
+     *
+     * <p>{@code required = false} 是刻意的：domain 层不持有 Redis，
+     * 缓存实现由 Web 层提供（api-c 的 {@code RedisPrepayCache}）。
+     * 管理端与测试环境没有该 Bean，必须仍能正常启动。
+     */
+    @Autowired(required = false)
     public void setPrepayCache(PrepayCache prepayCache) {
         this.prepayCache = prepayCache;
     }

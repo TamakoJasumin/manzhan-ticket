@@ -12,8 +12,12 @@ import com.manzhan.domain.order.mapper.OrderMapper;
 import com.manzhan.domain.order.mapper.RefundApplyMapper;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -29,13 +33,18 @@ import java.util.concurrent.TimeUnit;
  * <p><b>并发</b>：审批对 {@code biz:lock:refund:review:{refundId}} 加 Redisson 锁防双批
  * （BR-REF-010）；叠加 version 乐观锁。
  *
- * <p><b>边界</b>：本服务只推进到 APPROVED / REJECTED；APPROVED 之后的微信退款调用
- * 在 wxpay 集成落地后由支付模块驱动（REFUNDING/REFUNDED/FAILED 由此产生）。
- * REF-05 retry 与 REF-06 fail-terminate 处理 FAILED 态：fail-terminate 本轮落地
- * （纯状态 + 留痕）；retry 需真实调微信退款，待 wxpay 集成后补。
+ * <p><b>边界</b>：本服务负责推进到 APPROVED / REJECTED，并在<b>终审通过后</b>触发
+ * {@link RefundExecuteService} 完成真实退款 —— 触发时机是事务提交之后（afterCommit），
+ * 因为微信退款是一次外部 HTTP 调用，放进审批事务会长时间持有行锁与连接。
+ * 即便 afterCommit 未能执行（进程崩溃等），也不会漏退：{@code RefundRetryJob}
+ * 会兜底扫描 APPROVED 与 REFUNDING 两种状态。
+ * REF-05 retry（重试）与 REF-06 fail-terminate（失败终止）分别由
+ * {@code RefundRetryJob} 与 {@link #failTerminate} 承担。
  */
 @Service
 public class RefundReviewService {
+
+    private static final Logger log = LoggerFactory.getLogger(RefundReviewService.class);
 
     /** 审批防双批锁前缀（BR-REF-010） */
     private static final String REVIEW_LOCK_KEY = "biz:lock:refund:review:";
@@ -43,13 +52,16 @@ public class RefundReviewService {
     private final RefundApplyMapper refundApplyMapper;
     private final OrderMapper orderMapper;
     private final RedissonClient redissonClient;
+    private final RefundExecuteService refundExecuteService;
 
     public RefundReviewService(RefundApplyMapper refundApplyMapper,
                                OrderMapper orderMapper,
-                               RedissonClient redissonClient) {
+                               RedissonClient redissonClient,
+                               RefundExecuteService refundExecuteService) {
         this.refundApplyMapper = refundApplyMapper;
         this.orderMapper = orderMapper;
         this.redissonClient = redissonClient;
+        this.refundExecuteService = refundExecuteService;
     }
 
     /** REF-01：退款单分页（todoType 映射：FIRST_REVIEW→APPLIED 等）。 */
@@ -156,7 +168,45 @@ public class RefundReviewService {
             }
             // 同步订单状态：进入退款流程 / 驳回归位
             syncOrderStatus(refund);
+            // 终审通过 → 提交后触发真实退款（初审通过只是进入待复核，不触发）
+            if (!isFirst && approved) {
+                triggerExecuteAfterCommit(refund.getId());
+            }
             return refund;
+        });
+    }
+
+    /**
+     * 终审通过后，在<b>事务提交之后</b>触发退款执行。
+     *
+     * <p><b>为什么必须等到提交后</b>：微信退款是一次外部 HTTP 调用（可能数百毫秒乃至超时）。
+     * 若在审批事务内同步调用，会在这段时间里一直持有 {@code refund_apply} 的行锁与数据库连接，
+     * 高峰期足以拖垮连接池。改到 afterCommit 后，HTTP 调用发生在事务边界之外。
+     *
+     * <p><b>为什么不会漏</b>：即便 afterCommit 没跑到（进程崩溃、线程池拒绝等），
+     * 退款单仍停在 {@code APPROVED}，{@code RefundRetryJob} 会扫到并补执行。
+     * afterCommit 只是「快路径」，不是唯一路径。
+     */
+    private void triggerExecuteAfterCommit(Long refundId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            // 理论上不会走到（调用方 finalReview 标注了 @Transactional），
+            // 但缺了这层兜底会在「注解被误删」时表现为「静默不退款」
+            log.warn("退款审批不在事务上下文中，改为立即执行：refundId={}", refundId);
+            refundExecuteService.execute(refundId);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    refundExecuteService.execute(refundId);
+                } catch (Exception ex) {
+                    // 不向上抛：事务已提交，抛也回滚不了，只会污染调用栈掩盖真实业务结果。
+                    // 失败会停留在 APPROVED/REFUNDING，由 refund-retry 任务兜底。
+                    log.error("退款执行触发失败（将由 refund-retry 任务兜底）：refundId={}",
+                            refundId, ex);
+                }
+            }
         });
     }
 

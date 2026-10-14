@@ -1,6 +1,22 @@
 package com.manzhan.domain.integration.wx;
 
 import com.manzhan.domain.config.WxProperties;
+import com.wechat.pay.java.core.RSAAutoCertificateConfig;
+import com.wechat.pay.java.core.exception.ValidationException;
+import com.wechat.pay.java.core.notification.NotificationParser;
+import com.wechat.pay.java.core.notification.RequestParam;
+import com.wechat.pay.java.core.util.GsonUtil;
+import com.wechat.pay.java.service.payments.jsapi.JsapiServiceExtension;
+import com.wechat.pay.java.service.payments.jsapi.model.Amount;
+import com.wechat.pay.java.service.payments.jsapi.model.Payer;
+import com.wechat.pay.java.service.payments.jsapi.model.PrepayRequest;
+import com.wechat.pay.java.service.payments.jsapi.model.PrepayWithRequestPaymentResponse;
+import com.wechat.pay.java.service.payments.jsapi.model.QueryOrderByOutTradeNoRequest;
+import com.wechat.pay.java.service.payments.model.Transaction;
+import com.wechat.pay.java.service.refund.RefundService;
+import com.wechat.pay.java.service.refund.model.AmountReq;
+import com.wechat.pay.java.service.refund.model.CreateRequest;
+import com.wechat.pay.java.service.refund.model.QueryByOutRefundNoRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,72 +25,38 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.Map;
 
 /**
  * 微信支付<b>真实实现</b>（{@code manzhan.wx.provider=real} 时启用）。
  *
- * <h3>★ 当前状态：<b>「显式失败」骨架</b>，尚未接入微信支付 SDK</h3>
- * <p>本类的 4 个方法<b>仍全部抛 {@link WxPayNotImplementedException}</b>，
- * 这是<b>刻意保留</b>的，不是遗漏。理由见 {@link #NOT_IMPLEMENTED} 的说明。
+ * <h3>★ 2026-10-14：已接入微信支付 APIv3 官方 SDK</h3>
+ * <p>本类此前是「显式失败骨架」，四个方法全抛 {@link WxPayNotImplementedException}。
+ * 现已接入 {@code com.github.wechatpay-apiv3:wechatpay-java:0.2.17} 并完成全部实现。
  *
- * <p>本轮相比原版<b>只做了零风险的部分</b>（DEMO-LOOP-DESIGN §6.1 移交清单里
- * 「<b>零资质依赖</b>」的那几项）：
+ * <h3>三个刻意的设计取舍</h3>
  * <ol>
- *   <li>{@link WxProperties} 补齐 {@code apiV3Key / privateKeyPath / apiV3SerialNo}
- *       三个占位字段，且带<b>脱敏 toString</b>；</li>
- *   <li>{@link #missingConfig()} 从「只查 mchId」<b>补齐为 6 项</b>检查；</li>
- *   <li>构造时做 <b>fail-fast 自检</b>：{@code provider=real} 却缺配置 → 启动即失败
- *       （而不是等到用户点了支付才发现）；</li>
- *   <li>新增 {@link #readPrivateKey()}，把「读 PEM 文件」这一步真正跑通
- *       （文件不存在 / 不可读 → fail-fast），使「配了路径但文件没挂载」这类事故
- *       从运行时提前到启动时。</li>
+ *   <li><b>构造期 fail-fast + 一次性建连</b>：SDK 配置在构造器里建立，
+ *       它包含一次<b>联网下载微信支付平台证书</b>的动作，失败即抛异常让服务起不来。
+ *       理由：把「密钥配错 / 网络不通 / 商户号无效」这类事故从
+ *       「用户点了支付才发现」提前到「部署时立即可见」。
+ *       代价是本类<b>不能在没有真实凭据的环境被实例化</b> —— 但它由
+ *       {@code provider=real} 条件装配，本地 stub / 演示档位不会走到这里。</li>
+ *   <li><b>用 {@code RSAAutoCertificateConfig} 而非手工加载平台证书</b>：
+ *       它会自动下载并按 60 分钟周期<b>轮换</b>平台证书。
+ *       平台证书是会过期的，手工维护序列号是这类接入最常见的故障源。</li>
+ *   <li><b>验签与解密绑定在一个方法里</b>（{@link #verifyAndDecrypt}）：
+ *       不提供「只验签」或「只解密」的入口。这两个动作在资金安全上不可分割，
+ *       拆开就等于给出「验签过了但没解密」或「解密了但没验签」的错误用法。</li>
  * </ol>
  *
- * <h3>为什么 4 个方法仍是骨架（而不是「假装成功」）</h3>
- * <p>实现这 4 个方法必须引入 {@code com.github.wechatpay-apiv3:wechatpay-java}，
- * 而<b>加依赖需要先经团队确认</b>（本轮硬约束第7 条）。
- * 在没有 SDK 的前提下，只有两种写法，<b>两种都是错的</b>：
- * <table border="1">
- *   <caption>两种写法的后果对比</caption>
- *   <tr><th>写法</th><th>后果</th></tr>
- *   <tr><td>抛异常（本类现状）</td>
- *       <td>误配 real 时「支付立刻失败」。<b>吵闹但安全</b>。</td></tr>
- *   <tr><td>返回假成功（如 prepay_id 填常量、verifyNotify 返 true）</td>
- *       <td>⛔ <b>比抛异常危险得多</b>：{@code verifyNotify} 返 true 等于
- *           「任何人都能构造支付成功回调 → 订单置PAID → 免费出票」；
- *           prepay_id 填假值则会让前端调起一个必然失败的支付弹窗，
- *           而日志里一切「正常」。<b>静默的资金安全漏洞。</b></td></tr>
- * </table>
- * <p>本项目在这条上的既有先例：{@link WxPayProviderStub} 的 {@code verifyNotify}
- * 恒返回 true，但那<b>只在 stub 档位</b>生效，且类注释里逐条写明了「绝不能出现在生产」。
- * {@code real} 档位没有这层「桩」语义豁免，因此宁可显式失败。
- *
- * <h3>资质到位后的实现清单（按此顺序做，每步都可独立验证）</h3>
- * <ol>
- *   <li><b>加依赖</b>（需团队确认）：
- *       {@code com.github.wechatpay-apiv3:wechatpay-java}。当前 {@code pom.xml}
- *       <b>无任何微信支付 SDK</b>（本轮已实测grep 确认），本类因此不引用其任何类型，
- *       保持 domain 层零 SDK 依赖（ARCHITECTURE-C-EXPANSION §A.4 的原意）。</li>
- *   <li>{@link #jsapiPrepay}：调 {@code POST /v3/pay/transactions/jsapi}，
- *       用 {@link #readPrivateKey()} 读到的商户私钥做 RSA-SHA256 签名，
- *       回调 {@code prepay_id}；再用 {@code apiV3Key} 对
- *       「{@code appId}\n{时间戳}\n{随机串}\n{prepay_id}\n」生成 {@code paySign}
- *       （前端 {@code wx.requestPayment} 所需）。</li>
- *   <li>{@link #verifyNotify}：<b>本项是资金安全边界</b>。用平台证书公钥
- *       （按 {@code apiV3SerialNo} 选取）校验 {@code Wechatpay-Signature}
- *       （HMAC-SHA256，密钥为 {@code apiV3Key}），并<b>解密</b>
- *       {@code Wechatpay-Serial} 对应的 AES-256-GCM 报文。
- *       ⛔ 绝不可返回 {@code true} 蒙混：失败必须返 {@code false}，
- *       让上层抛 40402 并返回 FAIL 触发微信重推。</li>
- *   <li>{@link #queryOrder}：调 {@code GET /v3/pay/transactions/out-trade-no/{outTradeNo}}。</li>
- *   <li>{@link #refund}：调 {@code POST /v3/refund/domestic/refunds}，
- *       {@code out_refund_no} 一般 = {@code refund_apply.refund_no}。</li>
- *   <li>回归 {@link com.manzhan.domain.order.service.PayService} 的五道防线
- *       （尤其「关单后补支付」分支在 stub 档位走不到，必须用真实报文验一次）。</li>
- * </ol>
+ * <h3>⚠️ 配置项命名的一处历史遗留订正</h3>
+ * <p>{@code manzhan.wx.api-v3-serial-no} 此前在 {@link WxProperties} 中被注释为
+ * 「微信支付<b>平台</b>证书序列号」。实际 SDK 的
+ * {@code RSAAutoCertificateConfig.Builder.merchantSerialNumber()} 要的是
+ * <b>商户证书序列号</b>（商户 API 证书的序列号，在商户平台可见，用于<b>请求</b>签名）；
+ * 平台证书由 SDK 自动获取，<b>不需要也不应该手工配置</b>。
+ * 配置键名保持不变以免影响既有部署，但语义已订正。
  *
  * <p>凭据注入方式：yml 里<b>只准写 {@code ${ENV_VAR}} 占位符</b>，
  * 严禁明文（项目铁律，见 {@code application-prod.yml} 文件头）。
@@ -85,25 +67,34 @@ public class WxPayProviderReal implements WxPayProvider {
 
     private static final Logger log = LoggerFactory.getLogger(WxPayProviderReal.class);
 
-    /**
-     * 未接入 SDK 时的统一异常消息。
-     *
-     * <p>刻意写得较长：运维在生产日志里看到这条消息时，
-     * 应当<b>不需要翻代码</b>就知道「缺 SDK + 缺哪些配置 + 下一步做什么」。
-     */
-    static final String NOT_IMPLEMENTED =
-            "微信支付真实实现尚未接入：需引入 com.github.wechatpay-apiv3:wechatpay-java "
-                    + "并完成 4 个方法的实现（本类 Javadoc 有逐项清单）。"
-                    + "在此之前 provider=real 会使支付链路立即失败——"
-                    + "这是刻意的显式失败，不是缺陷；切勿用返回假成功的方式绕过。";
-
     /** 商户私钥 PEM 的最小长度（字节）：短于此值说明文件内容明显不完整 */
     private static final int PRIVATE_KEY_MIN_BYTES = 64;
 
+    /** 人民币币种代码（微信金额字段要求显式指定）。 */
+    private static final String CURRENCY_CNY = "CNY";
+
+    /** 小程序调起支付参数中 {@code package} 字段的前缀。 */
+    private static final String PACKAGE_PREPAY_PREFIX = "prepay_id=";
+
+    /** 回调签名相关请求头（与 {@code PayNotifyController} 收集的一致）。 */
+    private static final String HEADER_SERIAL = "Wechatpay-Serial";
+    private static final String HEADER_TIMESTAMP = "Wechatpay-Timestamp";
+    private static final String HEADER_NONCE = "Wechatpay-Nonce";
+    private static final String HEADER_SIGNATURE = "Wechatpay-Signature";
+
     private final WxProperties properties;
 
+    /** 验签+解密解析器（线程安全，SDK 建议全局复用）。 */
+    private final NotificationParser notificationParser;
+
+    /** JSAPI 服务：下单 + 查单，同时提供前端调起支付所需参数的生成。 */
+    private final JsapiServiceExtension jsapiService;
+
+    /** 退款服务：申请退款 + 查询退款结果。 */
+    private final RefundService refundService;
+
     /**
-     * 构造时做凭据 fail-fast 自检。
+     * 构造时做凭据 fail-fast 自检，并建立 SDK 配置（含平台证书下载）。
      *
      * <p><b>为什么在构造器里查而不在每次调用时查</b>：
      * 「切 real 后忘记配密钥」这类事故，如果留到运行时才炸，会表现为
@@ -115,7 +106,7 @@ public class WxPayProviderReal implements WxPayProvider {
      * <b>只有 provider=real 时才会被实例化</b>，故这段检查不会影响 stub / demo 档位。
      *
      * @param properties 微信配置（由 domain 扫描注入）
-     * @throws IllegalStateException 凭据缺失或私钥文件不可读时抛出（fail-fast，拒绝启动）
+     * @throws IllegalStateException 凭据缺失、私钥不可读或 SDK 初始化失败时抛出（fail-fast，拒绝启动）
      */
     public WxPayProviderReal(WxProperties properties) {
         this.properties = properties;
@@ -124,50 +115,167 @@ public class WxPayProviderReal implements WxPayProvider {
             throw new IllegalStateException(
                     "manzhan.wx.provider=real 但凭据配置不完整，缺失项：" + missing
                             + "。请在对应 profile 的 yml 中以 ${ENV_VAR} 占位符注入"
-                            + "（严禁明文入库），或把 provider 改回 stub/demo。"
-                            + "详见 WxPayProviderReal 类注释的资质到位清单。");
+                            + "（严禁明文入库），或把 provider 改回 stub/demo。");
         }
         // 文件存在性再单独确认一次：missingConfig 只看「路径配了没」，
         // 而「路径配了但容器里没挂载文件」是更常见的一类部署失误
         String privateKey = readPrivateKey();
-        log.info("微信支付真实实现已装载：mchId={}，私钥长度={} 字节（内容不打印）",
+        log.info("微信支付真实实现正在装载：mchId={}，私钥长度={} 字节（内容不打印）",
                 properties.getMchId(), privateKey.length());
+
+        // ---- SDK 配置：这一步会联网下载平台证书，失败即 fail-fast ----
+        RSAAutoCertificateConfig config;
+        try {
+            config = new RSAAutoCertificateConfig.Builder()
+                    .merchantId(properties.getMchId().trim())
+                    .privateKeyFromPath(properties.getPrivateKeyPath().trim())
+                    // 注意：这里是**商户证书序列号**（用于请求签名），不是平台证书序列号
+                    .merchantSerialNumber(properties.getApiV3SerialNo().trim())
+                    .apiV3Key(properties.getApiV3Key())
+                    .build();
+        } catch (Exception ex) {
+            throw new IllegalStateException(
+                    "微信支付 SDK 初始化失败：通常是 mchId / 商户私钥 / 商户证书序列号 / APIv3 密钥 "
+                            + "其中一项有误，或当前网络无法访问微信支付接口下载平台证书。"
+                            + "原始错误：" + ex.getMessage(), ex);
+        }
+        this.notificationParser = new NotificationParser(config);
+        this.jsapiService = new JsapiServiceExtension.Builder().config(config).build();
+        this.refundService = new RefundService.Builder().config(config).build();
+        log.info("微信支付真实实现已装载完成（平台证书已就绪，SDK 将自动轮换）。");
     }
 
+    // ==================== 下单 ====================
+
+    /**
+     * JSAPI 统一下单。
+     *
+     * <p>用 SDK 的 {@code prepayWithRequestPayment} 而非裸的 {@code prepay}：
+     * 前者直接返回小程序 {@code wx.requestPayment} 所需的<b>全部</b>参数（含 {@code paySign}），
+     * 后者只返回 {@code prepay_id}，签名串需要自行拼接
+     * （{@code appId\ntimeStamp\nnonceStr\npackage\n} + RSA-SHA256）—— 那是一处极易写错的地方。
+     */
     @Override
     public WxPrepay jsapiPrepay(String outTradeNo, long totalFee, String openid,
                                 String description, String notifyUrl) {
-        log.error("微信支付真实实现未接入，收到统一下单请求：outTradeNo={}", outTradeNo);
-        throw new WxPayNotImplementedException("jsapiPrepay（JSAPI 统一下单）", NOT_IMPLEMENTED);
+        PrepayRequest request = new PrepayRequest();
+        request.setAppid(properties.getAppId().trim());
+        request.setMchid(properties.getMchId().trim());
+        request.setDescription(description);
+        request.setOutTradeNo(outTradeNo);
+        request.setNotifyUrl(notifyUrl);
+
+        Amount amount = new Amount();
+        // 微信 amount.total 是 Integer（单位：分）。toIntExact 在金额异常巨大时抛异常，
+        // 比静默截断成一个错误金额安全。
+        amount.setTotal(Math.toIntExact(totalFee));
+        amount.setCurrency(CURRENCY_CNY);
+        request.setAmount(amount);
+
+        Payer payer = new Payer();
+        payer.setOpenid(openid);
+        request.setPayer(payer);
+
+        PrepayWithRequestPaymentResponse response = jsapiService.prepayWithRequestPayment(request);
+        String packageVal = response.getPackageVal();
+        return new WxPrepay(stripPrepayPrefix(packageVal), response.getTimeStamp(),
+                response.getNonceStr(), packageVal, response.getSignType(), response.getPaySign());
     }
 
+    // ==================== 回调验签 + 解密 ====================
+
     /**
-     * 支付回调验签。
+     * 支付回调<b>验签 + 解密</b>。
      *
-     * <p><b>⚠️ 这里必须真实验签</b>：当前实现「直接抛异常」而非「返回 false」，
-     * 是为了让误配 real 时的故障表现为「立即失败」，
-     * 而不是被上层当成「验签通过」继续出票。
+     * <p>SDK 的 {@code NotificationParser.parse} 一步完成两件事：
+     * 用 {@code Wechatpay-Serial} 对应的<b>平台证书公钥</b>做 RSA-SHA256 验签，
+     * 再用 APIv3 密钥对 {@code resource} 做 AES-256-GCM 解密并反序列化。
+     * 任一环节失败都会抛 {@link ValidationException}（验签不过）
+     * 或 {@code MalformedMessageException}（报文/密文异常）。
      *
-     * <p>⚠️ 接入 SDK 后，此方法的<b>返回值</b>是资金安全边界：
-     * 只有「签名匹配 <b>且</b> 密文解密成功 <b>且</b> 平台证书序列号对得上」
-     * 三者同时成立才可返回 true。
+     * <p><b>返回值把 SDK 对象转回明文 JSON</b>：下游
+     * （{@code PayNotifyController#parsePayload} 与 {@code PayService}）消费的是
+     * 微信原生字段格式的 JSON 字符串。用 SDK 自带的 {@code GsonUtil.toJson}
+     * 序列化 {@code Transaction} 得到的正是该格式（字段名带下划线、{@code amount} 为嵌套对象），
+     * 且不会把 gson 类型暴露到本模块的编译期。
+     *
+     * <p>⚠️ 验证的是「微信给的报文」，因此 {@code body} 必须是<b>原始字符串</b>，
+     * 不能是反序列化后再序列化的结果（字段顺序与空白会变，签名对不上）。
      */
     @Override
-    public boolean verifyNotify(Map<String, String> headers, String body) {
-        log.error("微信支付真实实现未接入，收到支付回调；绝不能在未验签的情况下放行");
-        throw new WxPayNotImplementedException("verifyNotify（回调验签）", NOT_IMPLEMENTED);
+    public WxNotifyResult verifyAndDecrypt(Map<String, String> headers, String body) {
+        if (headers == null || body == null || body.isBlank()) {
+            log.error("支付回调缺少报文或签名头，拒绝；bodyLength={}",
+                    body == null ? 0 : body.length());
+            return WxNotifyResult.rejected();
+        }
+        RequestParam requestParam = new RequestParam.Builder()
+                .serialNumber(header(headers, HEADER_SERIAL))
+                .timestamp(header(headers, HEADER_TIMESTAMP))
+                .nonce(header(headers, HEADER_NONCE))
+                .signature(header(headers, HEADER_SIGNATURE))
+                .body(body)
+                .build();
+        try {
+            Transaction transaction = notificationParser.parse(requestParam, Transaction.class);
+            return WxNotifyResult.ok(GsonUtil.toJson(transaction));
+        } catch (ValidationException ex) {
+            // 验签不通过：不可放行。返回 rejected 让上层抛 40402 并回 FAIL 触发微信重推。
+            log.error("支付回调验签失败：{}", ex.getMessage());
+            return WxNotifyResult.rejected();
+        } catch (Exception ex) {
+            // 解密失败 / 报文结构异常 / 平台证书未就绪等，一律按「不可信」处理
+            log.error("支付回调解密或解析失败：{}", ex.getMessage(), ex);
+            return WxNotifyResult.rejected();
+        }
     }
+
+    // ==================== 查单 ====================
 
     @Override
     public WxOrder queryOrder(String outTradeNo) {
-        log.error("微信支付真实实现未接入，收到查单请求：outTradeNo={}", outTradeNo);
-        throw new WxPayNotImplementedException("queryOrder（主动查单）", NOT_IMPLEMENTED);
+        QueryOrderByOutTradeNoRequest request = new QueryOrderByOutTradeNoRequest();
+        request.setOutTradeNo(outTradeNo);
+        request.setMchid(properties.getMchId().trim());
+        Transaction transaction = jsapiService.queryOrderByOutTradeNo(request);
+        return new WxOrder(
+                transaction.getOutTradeNo(),
+                transaction.getTransactionId(),
+                transaction.getTradeState() == null ? null : transaction.getTradeState().name());
+    }
+
+    // ==================== 退款 ====================
+
+    /**
+     * 申请退款。
+     *
+     * <p>返回的是<b>受理结果</b>：微信退款多数异步完成，此处常见
+     * {@code status=PROCESSING}，需要靠 {@link #queryRefund} 轮询到终态。
+     * 调用方（退款执行链路）必须据此设计重试，不能把「受理成功」当成「退款成功」。
+     */
+    @Override
+    public WxRefundResult refund(String outTradeNo, String outRefundNo, long refundFee, long totalFee) {
+        CreateRequest request = new CreateRequest();
+        request.setOutTradeNo(outTradeNo);
+        request.setOutRefundNo(outRefundNo);
+
+        AmountReq amount = new AmountReq();
+        amount.setRefund(refundFee);
+        amount.setTotal(totalFee);
+        amount.setCurrency(CURRENCY_CNY);
+        request.setAmount(amount);
+
+        com.wechat.pay.java.service.refund.model.Refund refund = refundService.create(request);
+        return new WxRefundResult(refund.getOutRefundNo(), statusName(refund));
     }
 
     @Override
-    public WxRefundResult refund(String outTradeNo, String outRefundNo, long refundFee, long totalFee) {
-        log.error("微信支付真实实现未接入，收到退款请求：outRefundNo={}", outRefundNo);
-        throw new WxPayNotImplementedException("refund（申请退款）", NOT_IMPLEMENTED);
+    public WxRefundResult queryRefund(String outRefundNo) {
+        QueryByOutRefundNoRequest request = new QueryByOutRefundNoRequest();
+        request.setOutRefundNo(outRefundNo);
+        com.wechat.pay.java.service.refund.model.Refund refund =
+                refundService.queryByOutRefundNo(request);
+        return new WxRefundResult(refund.getOutRefundNo(), statusName(refund));
     }
 
     // ==================== 凭据自检 ====================
@@ -175,15 +283,14 @@ public class WxPayProviderReal implements WxPayProvider {
     /**
      * 凭据配置完整性自检（供启动时快速失败）。
      *
-     * <p>相比原版（只查 {@code mchId}）补齐为<b> 6 项</b>，
-     * 每项都对应「切real 后忘记配」的高频事故：
+     * <p>逐项对应「切 real 后忘记配」的高频事故：
      * <ol>
-     *   <li>{@code mchId}：商户号，漏配则所有 API 调用都404；</li>
+     *   <li>{@code mchId}：商户号，漏配则所有 API 调用都 404；</li>
      *   <li>{@code appId}：小程序 AppID，漏配则 JSAPI 下单被拒；</li>
-     *   <li>{@code apiV3Key}：漏配则既无法签名也无法验签（<b>最关键的一项</b>）；</li>
+     *   <li>{@code apiV3Key}：漏配则既无法签名也无法解密回调（<b>最关键的一项</b>）；</li>
      *   <li>{@code privateKeyPath}：漏配则无法请求签名；</li>
      *   <li>{@code privateKeyPath} 指向的文件<b>实际可读</b>：路径配了但没挂载；</li>
-     *   <li>{@code apiV3SerialNo}：漏配则无法选出平台证书解密回调。</li>
+     *   <li>{@code apiV3SerialNo}：<b>商户证书序列号</b>，漏配则 SDK 无法构造 Config。</li>
      * </ol>
      *
      * @return 首个缺失项的描述（形如 {@code "manzhan.wx.api-v3-key"}，可能附带原因）；
@@ -206,7 +313,7 @@ public class WxPayProviderReal implements WxPayProvider {
             return "manzhan.wx.private-key-path（商户私钥文件路径）";
         }
         if (isBlank(properties.getApiV3SerialNo())) {
-            return "manzhan.wx.api-v3-serial-no（平台证书序列号）";
+            return "manzhan.wx.api-v3-serial-no（商户证书序列号）";
         }
         // 路径配了但文件读不到：单独报，否则错误信息会误导去检查 yml
         try {
@@ -220,14 +327,12 @@ public class WxPayProviderReal implements WxPayProvider {
     /**
      * 读取并校验商户私钥 PEM 文件内容。
      *
-     * <p><b>为什么这一步值得单独抽出来</b>：它把「路径配了但容器里没挂载文件」
-     * 这一类<b>部署失误</b>从「首次支付时才发现」提前到「服务启动时」。
+     * <p>它把「路径配了但容器里没挂载文件」这一类<b>部署失误</b>
+     * 从「首次支付时才发现」提前到「服务启动时」。
      * 文件内容<b>绝不进日志</b>（只打长度）。
      *
-     * <p>本轮<b>刻意不解析 PEM 内容</b>（不生成 {@code PrivateKey} 对象）：
-     * 那需要 {@code KeyFactory} + PKCS#8 解码，而 SDK 到位后
-     * {@code wechatpay-java} 会自行加载并解析。此处只做「文件可读 + 长度合理」的
-     * 基础校验 —— 它已能覆盖绝大多数部署失误，且不引入任何 SDK 依赖。
+     * <p>这里只做「文件可读 + 长度合理」的基础校验，不解析 PEM 内容 ——
+     * 真正的加载与解析由 SDK 完成（{@code privateKeyFromPath}）。
      *
      * @return PEM 文件全文
      * @throws IllegalStateException 文件不存在 / 不可读 / 内容明显不完整时抛出
@@ -259,26 +364,42 @@ public class WxPayProviderReal implements WxPayProvider {
 
     // ==================== 内部工具 ====================
 
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
+    /** 从 {@code prepay_id=xxx} 中取出 {@code xxx}；格式不符时原样返回。 */
+    private static String stripPrepayPrefix(String packageVal) {
+        if (packageVal == null) {
+            return null;
+        }
+        return packageVal.startsWith(PACKAGE_PREPAY_PREFIX)
+                ? packageVal.substring(PACKAGE_PREPAY_PREFIX.length())
+                : packageVal;
+    }
+
+    /** 取退款状态名；SDK 返回 null 时给出 null（由上层判定为不可信）。 */
+    private static String statusName(com.wechat.pay.java.service.refund.model.Refund refund) {
+        return refund.getStatus() == null ? null : refund.getStatus().name();
     }
 
     /**
-     * 供未来「请求签名」实现复用的摘要工具（当前未调用，避免无用代码）。
+     * 取请求头（大小写不敏感）。
      *
-     * <p>刻意保留为私有静态方法而非删除：SDK 接入时它是必需的一环，
-     * 而现在删掉、接入时再写一遍，反而更容易写错。
-     *
-     * @param content 待摘要内容
-     * @return 十六进制小写摘要
+     * <p>Servlet 容器的 {@code getHeader} 已大小写不敏感，但本方法接收的是
+     * {@code PayNotifyController} 收集好的 Map，其 key 由该 Controller 固定书写，
+     * 故这里再做一次宽松查找以防御不同容器/代理的大小写改写。
      */
-    static String sha256Hex(String content) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(md.digest(content.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception ex) {
-            // SHA-256 是 JDK 必备算法，走到这里说明运行环境异常
-            throw new IllegalStateException("SHA-256 不可用", ex);
+    private static String header(Map<String, String> headers, String name) {
+        String direct = headers.get(name);
+        if (direct != null) {
+            return direct;
         }
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

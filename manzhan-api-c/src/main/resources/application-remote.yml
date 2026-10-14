@@ -43,11 +43,24 @@ manzhan:
     # 登录凭据（登录恒为真实 jscode2session，所有 profile 都必填）。
     app-id: ${WX_APP_ID}
     app-secret: ${WX_APP_SECRET}
+    #
+    # ---- 微信支付凭据（2026-10-14 补齐；provider=real 时构造期全量校验，缺一拒绝启动）----
+    # 商户号（非敏感）
+    mch-id: ${WX_MCH_ID}
+    # APIv3 密钥（敏感，32 字节）
+    api-v3-key: ${WX_API_V3_KEY}
+    # 商户 API 私钥 PEM 的容器内路径（敏感，挂载文件）
+    private-key-path: ${WX_PRIVATE_KEY_PATH}
+    # **商户证书序列号**（非平台证书序列号，后者由 SDK 自动轮换）
+    api-v3-serial-no: ${WX_API_V3_SERIAL_NO}
   storage:
     type: local
     # 与管理端共用同一个 STORAGE_DIR（绝对路径）；不给默认值是刻意的，
     # 理由同 application-prod.yml：漏配应启动失败，而非静默分叉到 workdir 下的 uploads/
     dir: ${STORAGE_DIR}
+  pay:
+    # 微信支付结果回调地址；远程联调通常指向内网穿透地址（HTTPS）。
+    notify-url: ${WX_NOTIFY_URL}
 
 logging:
   level:

@@ -19,8 +19,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * 微信支付<b>演示档位</b>（{@code manzhan.wx.provider=demo} 时启用）。
  *
  * <h3>⛔⛔ 本档位禁止上生产（安全底线）</h3>
- * <p>{@link #verifyNotify} 与 {@link WxPayProviderStub} 一样<b>恒返回 true</b>，
- * 即<b>不验签</b>。这意味着<b>任何人都能构造一个「支付成功」回调</b>
+ * <p>{@link #verifyAndDecrypt} 与 {@link WxPayProviderStub} 一样<b>恒返回验签通过</b>，
+ * 即<b>不验签、不解密</b>。这意味着<b>任何人都能构造一个「支付成功」回调</b>
  * ⇒ 订单被置PAID ⇒ 免费出票。这在演示/本地是<b>刻意为之</b>
  * （否则本地根本无法测试回调链路），但<b>在生产是资金漏洞</b>。
  *
@@ -87,10 +87,13 @@ public class WxPayProviderDemo implements WxPayProvider {
     /** 微信退款受理中（{@code WxRefundResult.status} 取值之一） */
     private static final String REFUND_STATUS_PROCESSING = "PROCESSING";
 
+    /** 微信退款成功（{@code WxRefundResult.status} 取值之一） */
+    private static final String REFUND_STATUS_SUCCESS = "SUCCESS";
+
     private final WxProperties properties;
 
     /**
-     * 最近一次回调报文原文（仅演示档位使用，供 Controller 解析关键字段）。
+     * 最近一次回调报文原文（仅演示档位使用，供本地排障）。
      *
      * <p>用 {@code volatile} 引用整体替换，保证读到的是完整报文。
      */
@@ -140,21 +143,21 @@ public class WxPayProviderDemo implements WxPayProvider {
     }
 
     /**
-     * 演示档位验签：<b>恒返回 true</b>。
+     * 演示档位验签解密：<b>恒返回 {@code verified=true}</b>，且不解密。
      *
      * <p>⛔ <b>这是本档位最危险的一处</b>，见类注释的「禁止上生产」。
-     * 之所以仍做成「恒 true」而非「抛异常」：演示闭环需要
+     * 之所以仍做成「恒通过」而非「抛异常」：演示闭环需要
      * 「下单 → 出票」这条链在本机跑通，若这里抛异常则演示无法进行。
      * 安全性改由<b>三重 profile 闸门</b>保障，而不是靠本方法的返回值。
      *
-     * <p>副作用：把 body 缓存下来供本地解析（与 stub 同构）。
+     * <p>副作用：把 body 缓存下来供本地排障（与 stub 同构）。
      */
     @Override
-    public boolean verifyNotify(Map<String, String> headers, String body) {
+    public WxNotifyResult verifyAndDecrypt(Map<String, String> headers, String body) {
         this.lastNotifyBody = body;
-        log.warn("演示档位 verifyNotify 恒返回 true（不验签），transactionBodyLength={}",
+        log.warn("演示档位 verifyAndDecrypt 恒返回验签通过（不验签、不解密），transactionBodyLength={}",
                 body == null ? 0 : body.length());
-        return true;
+        return WxNotifyResult.ok(body);
     }
 
     @Override
@@ -172,7 +175,23 @@ public class WxPayProviderDemo implements WxPayProvider {
         if (outRefundNo == null || outRefundNo.isBlank()) {
             return null;
         }
+        // 受理语义：与真实微信一致（异步退款只回受理结果）
         return new WxRefundResult(outRefundNo, REFUND_STATUS_PROCESSING);
+    }
+
+    /**
+     * 演示档位查退款：直接返回<b>成功</b>（与 {@link WxPayProviderStub} 同构）。
+     *
+     * <p>理由同桩：退款是异步的，若 {@code refund} 与 {@code queryRefund} 都回
+     * PROCESSING，演示态就永远走不到「票券 VOIDED / 订单 REFUNDED」的终态，
+     * 那条主路径无法被演示。这里模拟「微信很快处理完」。
+     */
+    @Override
+    public WxRefundResult queryRefund(String outRefundNo) {
+        if (outRefundNo == null || outRefundNo.isBlank()) {
+            return null;
+        }
+        return new WxRefundResult(outRefundNo, REFUND_STATUS_SUCCESS);
     }
 
     // ==================== 联调辅助（仅演示档位） ====================

@@ -14,25 +14,28 @@ import java.util.concurrent.ThreadLocalRandom;
 /**
  * 微信支付<b>本地桩</b>（默认启用：{@code manzhan.wx.provider=stub} 或缺省）。
  *
- * <p><b>让整链本地跑通的三个关键行为</b>：
+ * <p><b>让整链本地跑通的四个关键行为</b>：
  * <ol>
  *   <li>{@link #jsapiPrepay} 返回 {@code prepay_id = "stub_..."}，
  *       让前端 {@code wx.requestPayment} 有东西可传（小程序端在开发者工具里可跳过真实支付，
  *       直接用 stub prepay_id 调 {@code /api/pay/notify} 触发回调）；</li>
- *   <li>{@link #verifyNotify} <b>恒返回 true</b> —— 桩阶段无平台证书可验签；
- *       生产实现必须真实验签（否则任何人都能伪造支付成功通知，直接造成「0 元出票」）；</li>
- *   <li>{@link #queryOrder} 返回可预测状态，供超时查单任务联调。</li>
+ *   <li>{@link #verifyAndDecrypt} <b>恒返回 {@code verified=true}</b> 且<b>不做解密</b>
+ *       —— 桩阶段无平台证书可验签，也无需解密密文信封；
+ *       生产实现必须真实验签并解密（否则任何人都能伪造支付成功通知，直接造成「0 元出票」）；</li>
+ *   <li>{@link #queryOrder} 返回可预测状态，供超时查单任务联调；</li>
+ *   <li>{@link #refund} 返回 {@code PROCESSING}、{@link #queryRefund} 返回 {@code SUCCESS}
+ *       —— 刻意拆成「受理 → 完成」两阶段，让本地能完整演练异步退款的真实节奏。</li>
  * </ol>
  *
- * <p><b>⚠️ 安全提醒</b>：{@link #verifyNotify} 恒真是<b>桩特有</b>的宽松行为，
+ * <p><b>⚠️ 安全提醒</b>：{@link #verifyAndDecrypt} 恒返回验签通过是<b>桩特有</b>的宽松行为，
  * 它使「伪造回调 → 免费出票」在本地成为可能。这在本地是<b>刻意</b>的
- *（否则本地根本无法测试回调链路），但绝不能出现在生产：
+ * （否则本地根本无法测试回调链路），但绝不能出现在生产：
  * 生产由 {@link WxPayProviderReal} 承接，用微信平台证书做真实验签。
  * 两者的切换只靠 {@code manzhan.wx.provider} 一个配置项。
  *
- * <p><b>回调解析</b>：桩的 {@link #verifyNotify} 会把 body 原文缓存到
- * {@link #lastNotifyBody}，供 Controller 解析出 {@code out_trade_no} 等字段 ——
- * 这样本地联调不必额外造一份可被解析的报文。
+ * <p><b>回调解析</b>：桩<b>不解密</b>，{@link #verifyAndDecrypt} 直接把 body 原文
+ * 当作明文返回 —— 本地联调时 body 本身就是可解析的明文 JSON，不必构造密文信封。
+ * 同时仍把 body 缓存到 {@link #lastNotifyBody}，保留给本地排障使用。
  */
 @Component
 @ConditionalOnProperty(prefix = "manzhan.wx", name = "provider", havingValue = "stub",
@@ -54,14 +57,17 @@ public class WxPayProviderStub implements WxPayProvider {
     /** 微信退款受理中（{@code WxRefundResult.status} 取值之一） */
     private static final String REFUND_STATUS_PROCESSING = "PROCESSING";
 
+    /** 微信退款成功（{@code WxRefundResult.status} 取值之一） */
+    private static final String REFUND_STATUS_SUCCESS = "SUCCESS";
+
     private final WxProperties properties;
 
     /**
      * 最近一次回调报文原文。
      *
-     * <p><b>仅桩使用</b>：让本地联调可以从「微信发来的报文」拿到 {@code out_trade_no} /
-     * {@code transaction_id} / {@code amount.total}，而不必在 Controller 里为桩另写一套解析。
-     * 真实实现下该字段永远为 {@code null}，Controller 走正常的报文解密路径。
+     * <p><b>仅桩使用</b>：让本地排障可以看到「微信发来的报文」长什么样。
+     * 注意桩<b>不</b>依赖它来解析业务字段 —— 明文字段由
+     * {@link #verifyAndDecrypt} 的返回值直接交给调用方。
      *
      * <p><b>线程安全</b>：用 {@code volatile} 引用整体替换（而非拼接），
      * 保证读到的报文是完整的，不会出现「读到一半被另一请求改写」。
@@ -88,18 +94,21 @@ public class WxPayProviderStub implements WxPayProvider {
     }
 
     /**
-     * 桩验签：<b>恒返回 true</b>。
+     * 桩验签解密：<b>恒返回 {@code verified=true}</b>，且<b>不解密</b>。
      *
      * <p>真实实现必须用微信支付平台证书验 {@code Wechatpay-Signature}，
-     * 失败返回 false 让 {@code PayService} 抛 40402 并返回 FAIL 触发微信重推。
+     * 并用 APIv3 密钥做 AES-256-GCM 解密，失败返回 {@code verified=false}
+     * 让 {@code PayService} 抛 40402 并返回 FAIL 触发微信重推。
      * 详见 {@link WxPayProviderReal}。
      *
-     * <p>副作用：把 body 缓存下来供本地解析。
+     * <p>桩把 body 原文直接当作明文交出：本地联调传入的 body 就是明文 JSON。
+     *
+     * <p>副作用：把 body 缓存下来供本地排障（{@link #lastNotifyBody()}）。
      */
     @Override
-    public boolean verifyNotify(Map<String, String> headers, String body) {
+    public WxNotifyResult verifyAndDecrypt(Map<String, String> headers, String body) {
         this.lastNotifyBody = body;
-        return true;
+        return WxNotifyResult.ok(body);
     }
 
     @Override
@@ -117,22 +126,43 @@ public class WxPayProviderStub implements WxPayProvider {
         if (outRefundNo == null || outRefundNo.isBlank()) {
             return null;
         }
-        // 桩返回「处理中」而非「成功」：让管理端重试 / 查单任务在本地也有东西可跑，
-        // 且不会把本地测试数据写成「已退款」
+        // 桩返回「处理中」而非「成功」：模拟微信退款的**受理**语义
+        //（真实微信退款多为异步，下发 API 只回受理结果）。
+        // 与 queryRefund 返回 SUCCESS 组合，本地即可完整演练「受理 → 完成」两阶段。
         return new WxRefundResult(outRefundNo, REFUND_STATUS_PROCESSING);
+    }
+
+    /**
+     * 桩查退款：直接返回<b>成功</b>。
+     *
+     * <p><b>为什么与 {@link #refund} 的返回值刻意不同</b>：
+     * 退款是异步的，真实链路必然是「{@code refund} 回 PROCESSING →
+     * 重试任务轮询 {@code queryRefund} → 拿到 SUCCESS 才算完成」。
+     * 若两者都回 PROCESSING，本地就永远走不到退款终态，
+     * 「票券置 VOIDED / 订单置 REFUNDED」这条主路径<b>无法在本地验证</b>。
+     * 故桩模拟「微信很快就处理完了」这一最常见情形。
+     *
+     * <p>⚠️ 因此本地产生的 {@code REFUNDED} 订单是桩造出来的，不可当作真实退款凭据。
+     */
+    @Override
+    public WxRefundResult queryRefund(String outRefundNo) {
+        if (outRefundNo == null || outRefundNo.isBlank()) {
+            return null;
+        }
+        return new WxRefundResult(outRefundNo, REFUND_STATUS_SUCCESS);
     }
 
     /**
      * 最近一次回调报文原文（仅桩；无回调时为 {@code null}）。
      *
-     * <p>供 Controller 在桩模式下提取 {@code out_trade_no} 等字段。
-     * 真实实现下 Controller 不会调用本方法。
+     * <p>保留给本地排障：可直接看到微信（或本地构造）发来的报文原文。
+     * 桩的业务字段解析不依赖本方法。
      */
     public String lastNotifyBody() {
         return lastNotifyBody;
     }
 
-    /** 桩模式下「是否为桩实例」的判断（供 Controller 决定解析路径）。 */
+    /** 桩模式下「是否为桩实例」的判断（供本地工具决定分支）。 */
     public boolean isStub() {
         return properties == null || "stub".equals(properties.getProvider());
     }

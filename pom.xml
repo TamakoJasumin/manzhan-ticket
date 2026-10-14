@@ -40,6 +40,10 @@
          3.52.0 的 POM 绑定 redisson-spring-data-35，与 SB 3.5 精确对齐。 -->
     <redisson.version>3.52.0</redisson.version>
     <jjwt.version>0.13.0</jjwt.version>
+    <!-- 微信支付 APIv3 官方 Java SDK（官方 wechatpay-apiv3 组织维护）。
+         选它的核心理由：自带 RSAAutoCertificateConfig 可自动下载并轮换平台证书，
+         免去手工维护「平台证书序列号」这一最容易过期失效的配置项。 -->
+    <wechatpay.version>0.2.17</wechatpay.version>
     <maven-enforcer-plugin.version>3.5.0</maven-enforcer-plugin.version>
   </properties>
 
@@ -99,6 +103,17 @@
         <groupId>io.jsonwebtoken</groupId>
         <artifactId>jjwt-jackson</artifactId>
         <version>${jjwt.version}</version>
+      </dependency>
+
+      <!-- ===== 微信支付 SDK（APIv3） =====
+           放在 manzhan-domain：真实实现 WxPayProviderReal 在该模块，
+           且 C 端（收款/回调）与管理端（退款执行）都要用到它。
+           这是对「domain 零外部 SDK 依赖」原则的**有意放宽**，已在 ARCHITECTURE.md §A.4 记偏离说明。
+           注：本 SDK 传递依赖 okhttp/gson，不含 Web/Servlet，不触发 domain 的 enforcer 闸门。 -->
+      <dependency>
+        <groupId>com.github.wechatpay-apiv3</groupId>
+        <artifactId>wechatpay-java</artifactId>
+        <version>${wechatpay.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
