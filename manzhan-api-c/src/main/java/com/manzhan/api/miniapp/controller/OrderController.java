@@ -23,6 +23,7 @@ import com.manzhan.common.core.PageQuery;
 import com.manzhan.api.miniapp.error.CExtraErrorCode;
 import com.manzhan.common.core.R;
 import com.manzhan.common.error.BizException;
+import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.error.COrderErrorCode;
 import com.manzhan.domain.order.model.OrderCancelView;
@@ -33,6 +34,7 @@ import com.manzhan.domain.order.model.OrderDetailView;
 import com.manzhan.domain.order.model.OrderItemView;
 import com.manzhan.domain.order.model.OrderListItem;
 import com.manzhan.domain.order.model.OrderSummary;
+import com.manzhan.domain.order.model.OrderTab;
 import com.manzhan.domain.order.model.OrderTicketSummary;
 import com.manzhan.domain.order.model.PayStatusView;
 import com.manzhan.domain.order.model.PrepayView;
@@ -156,17 +158,42 @@ public class OrderController {
         }
     }
 
-    /** API-C-014：我的订单列表（按 Tab 筛选）。 */
+    /**
+     * API-C-014：我的订单列表（按 Tab 筛选）。
+     *
+     * <p><b>只保留 {@code tab} 一种写法</b>：历史上同时支持 {@code status} 单值、
+     * {@code status} 逗号分隔、{@code statuses} 数组三种写法，等于把一个业务概念
+     * 拆成三个入口，前端爱用哪个用哪个。而「已完成」Tab 是 {@code CLOSED + COMPLETED}
+     * 的合并组，用单值写法永远取不全 —— 这就是「角标 4、列表空」的成因。
+     * 现在分组规则收进 {@link OrderTab}，前端只需知道 {@code tab} 一个参数。
+     */
     @GetMapping
     @Operation(summary = "订单列表",
-            description = "status 可选；返回明细摘要与可用操作 actions；分页含 hasNext")
-    public R<PageVo<OrderListVo>> list(@RequestParam(required = false) String status,
+            description = "tab 为唯一筛选参数：ALL（默认，不传即此值）/ PENDING_PAY / "
+                    + "PROCESSING / COMPLETED / AFTER_SALE；非法值返回 40002。"
+                    + "返回明细摘要与可用操作 actions；分页含 hasNext")
+    public R<PageVo<OrderListVo>> list(@RequestParam(defaultValue = "ALL") String tab,
                                        PageQuery query) {
         Long userId = CSecurityUtils.currentUserId();
-        var page = orderQueryService.pageOrders(userId, status, query);
+        var page = orderQueryService.pageOrders(userId, parseTab(tab), query);
         return R.ok(PageVo.of(page.getRecords().stream()
                 .map(OrderController::toListVo).toList(),
                 page.getTotal(), page.getCurrent(), page.getSize()));
+    }
+
+    /**
+     * 解析 {@code tab} 参数为 {@link OrderTab}。
+     *
+     * <p>非法值抛 {@code 40002}（{@link CommonErrorCode#PARAM_ERROR}），
+     * <b>而非静默返回空列表</b> —— 静默返空是旧写法的另一个坑：前端传错值只会看到
+     * 一个空列表，既没有报错也没有线索，只能靠人肉比对。
+     */
+    private static OrderTab parseTab(String tab) {
+        try {
+            return OrderTab.parse(tab);
+        } catch (IllegalArgumentException ex) {
+            throw new BizException(CommonErrorCode.PARAM_ERROR, "订单 Tab 取值非法：" + tab);
+        }
     }
 
     /**
@@ -178,7 +205,9 @@ public class OrderController {
      */
     @GetMapping("/summary")
     @Operation(summary = "订单状态统计",
-            description = "四个 Tab 计数：待支付 / 处理中 / 已完成 / 售后；四者之和等于 allCount")
+            description = "四个 Tab 计数：待支付 / 处理中 / 已完成 / 售后；四者之和等于 allCount。"
+                    + "分组口径与订单列表共用 OrderTab（同一份字典），故角标数与对应 tab "
+                    + "的列表条数必然一致")
     public R<OrderSummaryVo> summary() {
         OrderSummary summary = orderQueryService.summary(CSecurityUtils.currentUserId());
         return R.ok(new OrderSummaryVo(summary.allCount(), summary.pendingPayCount(),

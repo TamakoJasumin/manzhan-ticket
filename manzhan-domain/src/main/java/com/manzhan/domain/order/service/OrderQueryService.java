@@ -20,6 +20,7 @@ import com.manzhan.domain.order.model.OrderItemSummary;
 import com.manzhan.domain.order.model.OrderItemView;
 import com.manzhan.domain.order.model.OrderListItem;
 import com.manzhan.domain.order.model.OrderSummary;
+import com.manzhan.domain.order.model.OrderTab;
 import com.manzhan.domain.order.model.OrderTicketSummary;
 import com.manzhan.domain.order.model.RefundApplySummary;
 import com.manzhan.domain.event.service.StockService;
@@ -84,15 +85,22 @@ public class OrderQueryService {
     /**
      * 我的订单列表（按 {@code created_at DESC, id DESC}）。
      *
-     * @param status 状态筛选（null = 全部）
+     * <p><b>状态筛选与 Tab 口径对齐</b>：分组规则<b>只</b>来自 {@link OrderTab}
+     * —— 契约里「已完成」Tab = {@code CLOSED + COMPLETED}、「售后」Tab =
+     * {@code REFUND_APPLYING + REFUNDED}，都是<b>多状态合并</b>的一个 Tab。
+     * 本方法与 {@link #summary(Long)} 共用同一份字典，因此角标与列表<b>不可能</b>再漂移
+     * （历史 bug：分组规则只写在 summary 里，前端自拼状态导致「角标 4、列表空」）。
+     *
+     * @param tab Tab 字典值；传 {@code null} 视同 {@link OrderTab#ALL}（不加状态条件）
      */
-    public Page<OrderListItem> pageOrders(Long userId, String status, PageQuery query) {
+    public Page<OrderListItem> pageOrders(Long userId, OrderTab tab, PageQuery query) {
+        OrderTab effective = (tab == null) ? OrderTab.ALL : tab;
         LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<Order>()
                 .eq(Order::getUserId, userId)
                 .orderByDesc(Order::getCreatedAt)
                 .orderByDesc(Order::getId);
-        if (status != null && !status.isBlank()) {
-            wrapper.eq(Order::getStatus, status.trim());
+        if (!effective.isAll()) {
+            wrapper.in(Order::getStatus, effective.statuses());
         }
         Page<Order> page = orderMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
@@ -173,18 +181,32 @@ public class OrderQueryService {
     /**
      * 订单状态统计（契约 API-C-015 的四个 Tab 计数）。
      *
-     * <p><b>分组口径按前端 Tab 归并</b>（见 {@link OrderSummary} 类注释）：
-     * 已完成 = {@code CLOSED + COMPLETED}、售后 = {@code REFUND_APPLYING + REFUNDED}。
-     * 这是<b>四个互斥且完备</b>的分组，因此 {@code allCount} 等于四者之和 —— 可作为
-     * 联调时校验分组是否漏状态的快速断言。
+     * <p><b>分组口径与 {@link #pageOrders(Long, OrderTab, PageQuery)} 同源</b>
+     * —— 两者都只读 {@link OrderTab} 这一个字典，因此「角标数」与「点进去的列表条数」
+     * 必然一致，不会再出现「角标 4、列表空」。（旧的写法是把分组规则硬编码在本方法里，
+     * 列表那边拿不到，只能由前端各拼一份，口径能漂移。）
+     *
+     * <p>四个分组<b>互斥且完备</b>，故 {@code allCount} 应等于四者之和。
+     * 这里 {@code allCount} <b>刻意独立统计</b>（而非累加四个 Tab），
+     * 使它成为一枚哨兵：若以后新增了 {@code order.status} 取值却忘了并入任何 Tab，
+     * 该状态下的订单会掉在所有 Tab 之外，本方法立刻记一条 WARN
+     * （若写成累加式，这个漏项会被悄悄掩盖）。
      */
     public OrderSummary summary(Long userId) {
-        return new OrderSummary(
-                count(userId, null),
-                count(userId, Order.STATUS_PENDING_PAY),
-                count(userId, Order.STATUS_PAID),
-                count(userId, Order.STATUS_CLOSED) + count(userId, Order.STATUS_COMPLETED),
-                count(userId, Order.STATUS_REFUND_APPLYING) + count(userId, Order.STATUS_REFUNDED));
+        long pendingPay = count(userId, OrderTab.PENDING_PAY);
+        long processing = count(userId, OrderTab.PROCESSING);
+        long completed = count(userId, OrderTab.COMPLETED);
+        long afterSale = count(userId, OrderTab.AFTER_SALE);
+        long all = count(userId, OrderTab.ALL);
+
+        long grouped = pendingPay + processing + completed + afterSale;
+        if (all != grouped) {
+            log.warn("订单 Tab 分组不完备：allCount={}，四个 Tab 之和={}，差额 {} 笔订单"
+                            + "落在所有 Tab 之外。请检查是否新增了 order.status 却未并入 OrderTab"
+                            + "（当前覆盖状态：{}）",
+                    all, grouped, all - grouped, OrderTab.coveredStatuses());
+        }
+        return new OrderSummary(all, pendingPay, processing, completed, afterSale);
     }
 
     // ==================== API-C-016 订单详情 ====================
@@ -395,11 +417,17 @@ public class OrderQueryService {
 
     // ==================== 内部工具 ====================
 
-    private long count(Long userId, String status) {
+    /**
+     * 按 Tab 统计订单数；{@link OrderTab#ALL}（或 {@code null}）不加状态条件。
+     *
+     * <p>与 {@code pageOrders} 用同一份 {@link OrderTab#statuses()} 生成条件
+     * —— 这就是「角标与列表同源」在实现层面的落点。
+     */
+    private long count(Long userId, OrderTab tab) {
         LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<Order>()
                 .eq(Order::getUserId, userId);
-        if (status != null) {
-            wrapper.eq(Order::getStatus, status);
+        if (tab != null && !tab.isAll()) {
+            wrapper.in(Order::getStatus, tab.statuses());
         }
         Long count = orderMapper.selectCount(wrapper);
         return count == null ? 0L : count;

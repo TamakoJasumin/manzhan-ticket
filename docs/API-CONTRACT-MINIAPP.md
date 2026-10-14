@@ -398,7 +398,7 @@
 | API-C-012 | DELETE | `/api/cart/items/{id}` | 删除购物车项 | TIC-008 | P0 | Y | N |
 | **D. 下单与支付** | | | | | | | |
 | API-C-013 | POST | `/api/orders` | 创建订单（库存预占 + 实名校验） | TIC-009 | P0 | Y | **Y** |
-| API-C-014 | GET | `/api/orders` | 订单列表（按状态筛选） | ME-003 / ME-006 | P0 | Y | N |
+| API-C-014 | GET | `/api/orders` | 订单列表（按 Tab 筛选） | ME-003 / ME-006 | P0 | Y | N |
 | API-C-015 | GET | `/api/orders/summary` | 订单状态统计（Tab 角标） | ME-003 | P0 | Y | N |
 | API-C-016 | GET | `/api/orders/{id}` | 订单详情 | ME-007 | P0 | Y | N |
 | API-C-017 | POST | `/api/orders/{id}/cancel` | 取消订单并释放库存 | ME-006 / TIC-009 | P0 | Y | Y |
@@ -1547,9 +1547,24 @@ X-Request-Id: 3f2b8c1a-9d4e-4a71-b2c3-5e6f7a8b9c0d
 |---|---|---|---|---|---|
 | `pageNum` | int | 否 | 1 | `1` | 页码 |
 | `pageSize` | int | 否 | 20 | `10` | 每页条数，最大 100 |
-| `status` | string | 否 | — | `PENDING_PAY` | 订单状态筛选；不传 = 全部 |
+| `tab` | string | 否 | `ALL` | `COMPLETED` | Tab 筛选，**唯一筛选写法**；不传视同 `ALL`；非法值返回 `40002` |
 
-**状态与 Tab 对应**：`PENDING_PAY`=待支付；`PAID`=处理中；`CLOSED`/`COMPLETED`=已完成；`REFUND_APPLYING`/`REFUNDED`=售后。
+**`tab` 取值**（服务端唯一事实源 `OrderTab`；前端只记 Tab 名，**不必知道内部状态合并规则**）
+
+| `tab` | 含义 | 内部状态组（服务端归并，前端不传） |
+|---|---|---|
+| `ALL` | 全部 | 不加状态条件 |
+| `PENDING_PAY` | 待支付 | `PENDING_PAY` |
+| `PROCESSING` | 处理中 | `PAID` |
+| `COMPLETED` | 已完成 | `CLOSED` + `COMPLETED` |
+| `AFTER_SALE` | 售后 | `REFUND_APPLYING` + `REFUNDED` |
+
+> ℹ️ **为何只留一个 `tab`**：此前同时支持 `status` 单值、`status` 逗号分隔、`statuses` 数组三种写法，等于把一个业务概念拆成三个入口，前端爱用哪个用哪个。而「已完成」「售后」是**多状态合并**的组，用单值写法永远取不全 —— 这正是历史上「角标 4、列表空」的根因。
+>
+> 现在分组规则收进 `OrderTab` 字典，`list` 与 `summary` **共用同一份**：
+> - 角标数与对应 `tab` 的列表条数**必然一致**，不会再漂移；
+> - 调整状态合并规则（加状态 / 挪 Tab）只改服务端一处，**前端零改动**；
+> - 非法 `tab` 走枚举解析统一返回 `40002`，比旧实现的「静默返空列表」好排查。
 
 **响应参数（`data`，分页结构）**
 
@@ -1579,7 +1594,7 @@ X-Request-Id: 3f2b8c1a-9d4e-4a71-b2c3-5e6f7a8b9c0d
 **请求示例**
 
 ```
-GET /api/orders?status=PAID&pageNum=1&pageSize=10
+GET /api/orders?tab=PROCESSING&pageNum=1&pageSize=10
 Authorization: Bearer <accessToken>
 ```
 
@@ -1621,7 +1636,7 @@ Authorization: Bearer <accessToken>
 }
 ```
 
-**错误码**：`40001`、`40002`（status 非枚举值）
+**错误码**：`40001`（未登录）、`40002`（`tab` 非枚举值）
 
 **幂等 / 并发 / 限流**：读接口；仅返回 `user_id = 当前用户` 的订单（`BR-VAL-003`）。
 
@@ -1648,6 +1663,8 @@ Authorization: Bearer <accessToken>
 | `processingCount` | int | 处理中（`PAID`） |
 | `completedCount` | int | 已完成（`CLOSED` + `COMPLETED`） |
 | `afterSaleCount` | int | 售后（`REFUND_APPLYING` + `REFUNDED`） |
+
+> ℹ️ 分组口径与 API-C-014 的 `tab` **共用同一份字典**（服务端 `OrderTab`）：每个 `xxxCount` 必然等于「`tab` 取对应值时列表的总条数」，且四者之和恒等于 `allCount`。两个接口之间不可能再出现「角标 4、列表空」这类口径漂移。
 
 **请求示例**
 

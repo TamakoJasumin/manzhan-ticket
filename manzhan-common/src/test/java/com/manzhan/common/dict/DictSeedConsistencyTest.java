@@ -1,5 +1,6 @@
 package com.manzhan.common.dict;
 
+import io.reactivex.rxjava3.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 字典种子守卫：校验 {@code V4__dict_seed.sql} 自身的一致性。
- *
  * ============================================================================
  * 为什么这组断言值得存在
  * ============================================================================
@@ -36,18 +36,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  * 前端则另有 {@code status-map.ts}（502 行 / 18 组硬编码）与小程序
  * {@code constants/enums.js}（34 组硬编码）两份，已实测到的漂移包括
- * {@code refund_apply.status.APPROVED} 三处三个说法、{@code pass.type} 字典八值而
- * {@code enums.js} 仍七值。
+ * {@code refund_apply.status.APPROVED} 三处三个说法、{@code pass.type} 字典有八个值而
+ * {@code enums.js} 仍七个值。
  *
  * <p>漂移之所以能长期存在，是因为<b>没有任何东西会失败</b>：种子写错不会报错，
  * 前端写错也不会报错，只是让用户看到 {@code PENDING_PAY} 而不是「待支付」。
  * 本类就是把那类「静默的不一致」变成<b>构建期的红灯</b>。
- *
  * ============================================================================
  * 本守卫覆盖什么、不覆盖什么
  * ============================================================================
  * <b>覆盖</b>：种子文件<b>自身</b>的一致性 —— 编码格式、(code, value) 唯一、
- * css_class 取值合法、外键自洽、pass_type 的八值齐全。
+ * css_class 取值合法、外键自洽、pass_type 的八个值齐全。
  *
  * <p><b>不覆盖</b>：种子与「业务表实际取值」是否一致。那需要连库才能验
  * （业务状态是散落在 entity 里的 {@code static final String}，没有统一 enum，
@@ -79,7 +78,6 @@ class DictSeedConsistencyTest {
 
     /**
      * Arco a-tag 的 13 个合法色相名。
-     *
      * ⚠️ 三处必须同步：此处 / {@code DictService#CSS_CLASS_WHITELIST}（后端 40072）/
      *    {@code admin-web/src/utils/status-map.ts} 的 TAG_COLOR_WHITELIST。
      */
@@ -134,6 +132,10 @@ class DictSeedConsistencyTest {
             body = body.substring(0, body.length() - 1);
         }
 
+        return createList(body);
+    }
+
+    private static @NonNull List<String> createList(String body) {
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inQuote = false;
