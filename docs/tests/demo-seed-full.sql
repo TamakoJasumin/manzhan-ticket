@@ -549,6 +549,18 @@ INSERT IGNORE INTO `event_session` (
  200, 'TIME_WINDOW', '2026-06-06 18:30:00', '2026-06-06 23:45:00',
  1, 'ENABLED', 1, 1, 1, 0, 0);
 
+-- 今日场次（演示核销正向闭环用）：session_date 取相对「今天」，脚本重跑后永远落在当天，
+-- 工作台 VER-05（session_date = today）不再为空；checkin_rule = ANY_TIME 不被 40515 挡。
+INSERT IGNORE INTO `event_session` (
+  `id`, `event_id`, `session_name`, `session_date`,
+  `start_time`, `end_time`, `capacity`,
+  `checkin_rule`, `checkin_start_time`, `checkin_end_time`, `entry_limit_default`,
+  `status`, `sort`, `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(9002000000000000050, 9001000000000000001, '演示今日场（Demo Today）', CURDATE(),
+ CONCAT(CURDATE(), ' 00:00:00'), CONCAT(CURDATE(), ' 23:59:59'),
+ 200, 'ANY_TIME', NULL, NULL, 1, 'ENABLED', 99, 1, 1, 0, 0);
+
 
 -- ---------------------------------------------------------------------
 -- 票种：覆盖 ON_SALE / SOLD_OUT / OFF_SHELF / DRAFT 四种状态
@@ -1359,6 +1371,30 @@ JOIN (
   UNION ALL SELECT 'TK20261001001043' AS `ticket_no`, 1 AS `qr_version`, '2027-08-31 23:59:59' AS `expire_time`, 'eyJ2IjoxLCJ0IjoiVEsyMDI2MTAwMTAwMTA0MyIsImsiOiJUSUNLRVQiLCJlIjoxODE5NzI3OTk5fQ.aKSdAbQ4m1ATDNygoNF4fYtapBXeYHrBRTWgsGRuaFA' AS `qr_token`
 ) s ON s.`ticket_no` = t.`ticket_no`
 SET t.`qr_token` = s.`qr_token`, t.`qr_version` = s.`qr_version`, t.`expire_time` = s.`expire_time`;
+
+-- 今日场次的可核销票（演示核销正向闭环用）：绑定上面的今日场次 9002000000000000050，
+-- qr_token 为本地盐（application-local.yml 的 qr-sign-secret）签出的真实 HMAC 串，
+-- 故核销端（local profile）扫码 / 手工输码均可走通。expire_time 远未过期。
+INSERT IGNORE INTO `ticket` (
+  `id`, `ticket_no`, `qr_token`, `qr_version`,
+  `user_id`, `order_id`, `order_item_id`, `event_id`, `session_id`, `ticket_type_id`,
+  `ticket_type_name`, `session_name`, `ticket_category`,
+  `realname_id`, `realname_mask`, `used_count`, `entry_limit`,
+  `status`, `void_reason`, `void_admin_id`, `void_time`,
+  `first_verify_time`, `used_at`, `expire_time`,
+  `transfer_id`, `transfer_count`, `source`, `remark`,
+  `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `deleted`
+) VALUES
+(9018000000000000501, 'TK20261013005001', 'eyJ2IjoxLCJ0IjoiVEsyMDI2MTAxMzAwNTAwMSIsImsiOiJUSUNLRVQiLCJlIjoxODMwMjY4Nzk5fQ.RrRdaWuf2HcXfZVGqNZaJAtazRtwYfPmRZWlCO4Yu7I', 1,
+ 9010000000000000001, 9014000000000000001, 9015000000000000001, 9001000000000000001, 9002000000000000050, 9003000000000000001,
+ '单日普通票', '演示今日场（Demo Today）', 'NORMAL', 9011000000000000001, '林*晴', 0, 1,
+ 'UNUSED', NULL, NULL, NULL, NULL, NULL, '2027-12-31 23:59:59', NULL, 0, 'PURCHASE', NULL,
+ NOW(), NOW(), 9010000000000000001, 9010000000000000001, 0, 0),
+(9018000000000000502, 'TK20261013005002', 'eyJ2IjoxLCJ0IjoiVEsyMDI2MTAxMzAwNTAwMiIsImsiOiJUSUNLRVQiLCJlIjoxODMwMjY4Nzk5fQ.y4KDkjA1D8cUDc8SMucfSQ75QkKYWr__Daydlaq7ytg', 1,
+ 9010000000000000001, 9014000000000000001, 9015000000000000001, 9001000000000000001, 9002000000000000050, 9003000000000000001,
+ '单日普通票', '演示今日场（Demo Today）', 'NORMAL', 9011000000000000002, '顾*舟', 0, 1,
+ 'UNUSED', NULL, NULL, NULL, NULL, NULL, '2027-12-31 23:59:59', NULL, 0, 'PURCHASE', NULL,
+ NOW(), NOW(), 9010000000000000001, 9010000000000000001, 0, 0);
 
 
 -- =====================================================================

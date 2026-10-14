@@ -51,10 +51,20 @@ import java.util.concurrent.TimeUnit;
  *   </ol>
  * <p><b>⛔ 绝不可降级为 {@code WHERE qr_token = ?} 精确匹配</b>（改动前的实现）：
  * 那等价于把整个签名串当明文凭证 —— 任何人转发/截图一枚二维码即可核销票券，
- * 签名（HMAC）形同虚设。验签失败一律按 {@link TicketErrorCode#CODE_INVALID} 拒绝。
+ * 签名（HMAC）形同虚设。验签失败一律按 {@link TicketErrorCode#CODE_INVALID}（40510）拒绝；二维码过期则按 {@link TicketErrorCode#PAST_EXPIRE_TIME}（40514），二者已拆分便于现场区分。
  * demo profile 用独立盐签发的演示票，其签名在生产核销端<b>必然验签失败</b>
  * （DEMO-LOOP-DESIGN §7.4 D-4「假票核销」防护）—— 该防护正是在本类接入
  * {@link QrTokenService#verify} 之后才真正生效。
+ *
+ * <p><b>★ 入场序号与有效次数是两个概念，不可混用</b>：
+ * <ul>
+ *   <li>{@code verify_record.entry_seq} —— 入场<b>尝试</b>的流水身份，
+ *       <b>撤销不回收</b>（{@code uk_verify_ticket_seq} 硬唯一键 + 撤销只打标记不删行）；
+ *   <li>{@code ticket.used_count} —— 当前<b>有效</b>入场次数，<b>撤销会减 1</b>。
+ * </ul>
+ * 二者若混为一谈（早期实现即以 {@code used_count + 1} 当序号），
+ * 撤销后重新核销会重算出已占用的序号 ⇒ 撞唯一键 ⇒ 500 且该票永久卡死。
+ * 正确算法见 {@link #nextEntrySeq}。
  *
  * <p><b>不读 SecurityContextHolder</b>：{@code adminId} / {@code adminName} 由 Controller 传入。
  */
@@ -99,6 +109,11 @@ public class VerifyService {
     public VerifyRecord verify(Long adminId, String adminName, String code, Long sessionId,
                                String verifyMethod, String verifyChannel, String deviceInfo,
                                String verifyIp) {
+        // 入参归一：后端自负其责做 trim。前端 scan/index.vue 虽已 trim，
+        // 但扫码枪 / 第三方直连 API 可能带首尾空白（尤其 \r\n），否则会误报 40510
+        if (code != null) {
+            code = code.trim();
+        }
         // 1-2. 码 → 票（两条路径：明文票号直查 → 签名串验签，见类注释「码解析的两条路径」）
         if (code == null || code.isBlank()) {
             throw new BizException(TicketErrorCode.CODE_INVALID);
@@ -139,10 +154,17 @@ public class VerifyService {
             // 事务内更新票券
             int entryLimit = ticket.getEntryLimit() == null ? 1 : ticket.getEntryLimit();
             int usedCount = ticket.getUsedCount() == null ? 0 : ticket.getUsedCount();
-            int entrySeq = usedCount + 1;
-            ticket.setUsedCount(entrySeq);
+
+            // ★ 入场序号（流水身份，永不复用）= 该票已占用的最大序号 + 1
+            //   刻意【不含】used_count + 1 —— 详见 nextEntrySeq 的注释
+            int entrySeq = nextEntrySeq(ticket.getId());
+            int afterUsed = usedCount + 1;
+            ticket.setUsedCount(afterUsed);
             ticket.setUsedAt(LocalDateTime.now());
-            if (entrySeq >= entryLimit) {
+            if (ticket.getFirstVerifyTime() == null) {
+                ticket.setFirstVerifyTime(LocalDateTime.now());
+            }
+            if (afterUsed >= entryLimit) {
                 ticket.setStatus(Ticket.STATUS_USED);
             }
             ticketMapper.updateById(ticket);
@@ -189,7 +211,9 @@ public class VerifyService {
      * 刻意不在 {@code verify()} 内做版本比对，因为 {@code version} 只有验签通过后才可信）。
      *
      * @throws BizException 40510（码无效/验签失败/版本不符）、40511（票不存在）、
-     *                      40522（扫到的是通行证）
+     *                      40514（二维码已过期）、40522（扫到的是通行证）
+     * <p><b>错误码细分</b>：明文票号直查 miss 且无 "." → 40511（区分「输错号」）；
+     * 二维码 {@code e} 过期 → 40514（区分「票过期」）；其余验签失败 → 40510。
      */
     private Ticket resolveTicket(String code) {
         // 路径一：明文票号（手工输码 / 极少数直接展示票号的场景）
@@ -198,27 +222,38 @@ public class VerifyService {
         if (ticket != null) {
             return ticket;
         }
-        // 路径二：二维码签名串 —— 必须验签（verify 失败/过期返回 null，不抛异常）
-        QrTokenService.QrPayload payload = qrTokenService.verify(code);
-        if (payload == null) {
-            throw new BizException(TicketErrorCode.CODE_INVALID);
-        }
-        // kind 分流：通行证不参与核销
-        if (!QrTokenService.KIND_TICKET.equals(payload.kind())) {
-            throw new BizException(TicketErrorCode.PASS_CODE_SCANNED);
-        }
-        Ticket verified = ticketMapper.selectOne(
-                new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketNo, payload.code()));
-        if (verified == null) {
+        // 路径二：二维码签名串 —— 含 "." 的两段结构（base64url.payload.base64url.signature）。
+        // 不含 "." 视为「明文票号但不存在」→ 40511（与二维码失败 40510 区分），
+        // 否则现场会把「输错号」和「码无效」混为一谈。
+        if (code.indexOf('.') < 0) {
             throw new BizException(TicketErrorCode.TICKET_NOT_FOUND);
         }
-        // 版本比对：补发后旧码立即失效
-        int currentVersion = verified.getQrVersion() == null
-                ? DEFAULT_QR_VERSION : verified.getQrVersion();
-        if (payload.version() != currentVersion) {
-            throw new BizException(TicketErrorCode.CODE_INVALID);
+        // 验签并区分「已过期」与「无效签名」
+        QrTokenService.VerifyOutcome outcome = qrTokenService.verifyOutcome(code);
+        if (outcome instanceof QrTokenService.VerifyOutcome.Expired) {
+            throw new BizException(TicketErrorCode.PAST_EXPIRE_TIME); // 40514 票已过期
         }
-        return verified;
+        if (outcome instanceof QrTokenService.VerifyOutcome.Valid v) {
+            QrTokenService.QrPayload payload = v.payload();
+            // kind 分流：通行证不参与核销
+            if (!QrTokenService.KIND_TICKET.equals(payload.kind())) {
+                throw new BizException(TicketErrorCode.PASS_CODE_SCANNED);
+            }
+            Ticket verified = ticketMapper.selectOne(
+                    new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketNo, payload.code()));
+            if (verified == null) {
+                throw new BizException(TicketErrorCode.TICKET_NOT_FOUND);
+            }
+            // 版本比对：补发后旧码立即失效
+            int currentVersion = verified.getQrVersion() == null
+                    ? DEFAULT_QR_VERSION : verified.getQrVersion();
+            if (payload.version() != currentVersion) {
+                throw new BizException(TicketErrorCode.CODE_INVALID);
+            }
+            return verified;
+        }
+        // 其余（Invalid：格式错 / 验签失败）→ 40510 码无效
+        throw new BizException(TicketErrorCode.CODE_INVALID);
     }
 
     /** VER-03：核销记录分页（仅成功核销，含已撤销筛选）。 */
@@ -306,14 +341,18 @@ public class VerifyService {
                     .isBefore(LocalDateTime.now())) {
                 throw new BizException(TicketErrorCode.REVOKE_WINDOW_EXCEEDED);
             }
-            // 回退票券
+            // 回退票券：只退「有效入场次数」
+            // 刻意不动 record.entry_seq —— 入场序号一经分配即永久退役，
+            // 下次核销由 nextEntrySeq() 取 MAX+1，不会复用旧槽位
             int after = usedCount - 1;
             ticket.setUsedCount(after);
             if (Ticket.STATUS_USED.equals(ticket.getStatus()) && after < ticket.getEntryLimit()) {
                 ticket.setStatus(Ticket.STATUS_UNUSED);
             }
+            // used_at 保持不变：其语义是「最近一次【有效】核销时间」，用于追溯而非判定
+            // 是否已核销（后者看 status / used_count）
             ticketMapper.updateById(ticket);
-            // 追加撤销标记（不删原记录）
+            // 追加撤销标记（不删原记录 —— BR-VER-012 审计留痕）
             record.setIsRevoked(true);
             record.setRevokeAdminId(adminId);
             record.setRevokeAdminName(adminName);
@@ -491,6 +530,41 @@ public class VerifyService {
 
     private long toLong(Object value) {
         return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    // ==================== 入场序号（与有效次数严格解耦） ====================
+
+    /**
+     * 该票本次核销应占用的入场序号 = {@code MAX(entry_seq) + 1}（<b>含已撤销行</b>）。
+     *
+     * <p><b>两个概念，边界不可混</b>：
+     * <table border="1">
+     *   <caption>入场序号 vs 有效入场次数</caption>
+     *   <tr><th></th><th>{@code verify_record.entry_seq}</th><th>{@code ticket.used_count}</th></tr>
+     *   <tr><td>含义</td><td>第 N 次入场<b>尝试</b>的流水身份</td><td>当前<b>有效</b>入场次数</td></tr>
+     *   <tr><td>撤销后</td><td><b>不回收</b>（行仍在，只标记 is_revoked）</td><td><b>减 1</b></td></tr>
+     *   <tr><td>用途</td><td>流水追溯 + {@code uk_verify_ticket_seq} 去重</td>
+     *       <td>40501 判定 + {@code remainingEntries} 展示</td></tr>
+     * </table>
+     *
+     * <p><b>为什么必须 MAX 而不是 {@code used_count + 1}</b>：
+     * 撤销只打标记不删行（{@link #revoke}，BR-VER-012 审计留痕），
+     * 旧行仍占着 {@code (ticket_id, entry_seq)} 这个槽位；
+     * 而 {@code used_count} 会被撤销减回去。
+     * 两者混用时，撤销后重新核销会重算出<b>已被占用</b>的序号，
+     * 撞 {@code uk_verify_ticket_seq} ⇒ {@code DuplicateKeyException} ⇒ 接口 500，
+     * 且事务回滚后票面看不出任何异常 ⇒ <b>该票从此永久无法核销</b>。
+     *
+     * <p><b>并发</b>：本方法必须在 {@code biz:lock:ticket:verify:{id}} 锁内调用。
+     * {@code verify} 与 {@code revoke} 用的是<b>同一把</b>锁，故同票串行，
+     * MAX+1 不会并发撞号。
+     *
+     * @param ticketId 票券 ID
+     * @return 下一个可用的入场序号；该票从未核销过时为 {@code 1}
+     */
+    private int nextEntrySeq(Long ticketId) {
+        Integer max = verifyRecordMapper.selectMaxEntrySeq(ticketId);
+        return (max == null ? 0 : max) + 1;
     }
 
     // ==================== 校验工具 ====================

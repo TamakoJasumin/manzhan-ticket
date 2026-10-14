@@ -2709,8 +2709,9 @@
 | `sessionName` | string | 场次名 |
 | `ticketCategory` | string | 票种类别（`NORMAL`/`VIP`） |
 | `realnameMask` | string | 持票人姓名脱敏（供现场核对） |
-| `entrySeq` | int | 本次入场序号（第 N 次） |
-| `usedCount` | int | 当前累计入场次数 |
+| `entrySeq` | int | 本次入场序号（第 N 次）= **本次核销后的有效入场次数 `usedCount`**（用户视角的「第几次入场」）。<br/>⚠️ 不等于 `verify_record.entry_seq` 流水原值 —— 后者含已撤销的尝试，撤销后不复用（见 BR-VER-006a） |
+| `attemptSeq` | int | 流水入场序号原值 `verify_record.entry_seq`（**含已撤销尝试**，单调不复用）。仅供对账 / 排查撤销历史用；一般业务不必消费 |
+| `usedCount` | int | 当前累计**有效**入场次数（撤销会减 1） |
 | `entryLimit` | int | 入场次数上限 |
 | `remainingEntries` | int | 剩余可入场次数（`entry_limit - used_count`） |
 | `ticketStatus` | string | 核销后票券状态（`UNUSED`/`USED`） |
@@ -2819,7 +2820,7 @@
 | `ticketId` / `ticketNo` | bigint/string | 票券 |
 | `userId` | bigint | 持票人 |
 | `eventId` / `sessionId` | bigint | 活动 / 场次 |
-| `entrySeq` | int | 第几次入场 |
+| `entrySeq` | int | 流水入场序号（第几次**尝试**；**含已撤销行**，撤销不复用 —— BR-VER-006a）。与核销响应里的 `entrySeq` 口径不同，此处为流水原值 |
 | `verifyMethod` | string | 核销方式 |
 | `verifyChannel` | string | `PC` / `MOBILE` |
 | `verifyAdminId` / `verifyAdminName` | bigint/string | 核销人 |

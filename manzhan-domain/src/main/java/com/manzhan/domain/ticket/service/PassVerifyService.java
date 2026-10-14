@@ -111,6 +111,10 @@ public class PassVerifyService {
      */
     @Transactional
     public PassScanView scan(Long adminId, String code, Long sessionId, boolean allowPlaintext) {
+        // 后端自负其责做 trim（与票券核销一致；扫码枪 / 第三方直连 API 可能带首尾空白）
+        if (code != null) {
+            code = code.trim();
+        }
         // 1. 验签（失败/过期返回 null，不抛异常）
         if (code == null || code.isBlank()) {
             throw new BizException(CTicketErrorCode.PASS_NOT_FOUND);

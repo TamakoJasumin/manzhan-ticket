@@ -37,8 +37,10 @@ import java.util.concurrent.ThreadLocalRandom;
  *       ⇒ 运维在 prod 上无法误开（要误开必须同时改 SPRING_PROFILES_ACTIVE，
  *       那是明确的越权动作、会留痕）；</li>
  *   <li><b>端点门禁</b>：{@code POST /api/pay/demo-confirm} 带
- *       {@code @Profile("demo")} ⇒ 非 demo profile 下该路径<b>直接 404</b>，
- *       不依赖「前端不调用」这种约定。</li>
+ *       {@code @Profile({"demo","local"})} ⇒ 其余 profile 下该路径<b>直接 404</b>，
+ *       不依赖「前端不调用」这种约定（2026-10-13 起 local 档也注册该端点：
+ *       本地统一以 {@code provider=stub} 起服务，那种情况下本类不参与，
+ *       详见该 Controller 的类注释）。</li>
  * </ol>
  *
  * <h3>为什么与 {@link WxPayProviderStub} 分成两个类（而非一个类加开关）</h3>

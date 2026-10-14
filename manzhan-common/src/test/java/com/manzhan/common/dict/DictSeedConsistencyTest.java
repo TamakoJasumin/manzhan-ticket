@@ -60,8 +60,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class DictSeedConsistencyTest {
 
-    /** 种子 SQL 的类路径位置（位于 manzhan-common 的 main/resources）。 */
-    private static final String SEED_RESOURCE = "db/migration/V4__dict_seed.sql";
+    /**
+     * 字典种子 SQL 的类路径（位于 manzhan-common 的 main/resources）。
+     *
+     * <p>⚠️ 为什么是<b>两个</b>文件而不是一个：V4 已提交推送，Flyway 会校验已执行迁移的
+     * checksum，改历史迁移会让所有跑过 V4 的库直接启动失败。故补种一律走新迁移（V5）。
+     */
+    private static final List<String> SEED_RESOURCES = List.of(
+            "db/migration/V4__dict_seed.sql",
+            "db/migration/V5__dict_seed_volunteer.sql");
 
     /**
      * 字典编码格式，与
@@ -88,45 +95,104 @@ class DictSeedConsistencyTest {
     // ==================== 解析 ====================
 
     private static String readSeed() throws IOException {
-        try (InputStream in = DictSeedConsistencyTest.class
-                .getClassLoader().getResourceAsStream(SEED_RESOURCE)) {
-            assertNotNull(in, "找不到种子文件：" + SEED_RESOURCE
-                    + "（它应位于 manzhan-common/src/main/resources 下）");
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder();
+        for (String resource : SEED_RESOURCES) {
+            try (InputStream in = DictSeedConsistencyTest.class
+                    .getClassLoader().getResourceAsStream(resource)) {
+                assertNotNull(in, "找不到种子文件：" + resource
+                        + "（它应位于 manzhan-common/src/main/resources 下）");
+                sb.append(new String(in.readAllBytes(), StandardCharsets.UTF_8)).append('\n');
+            }
         }
+        return sb.toString();
     }
 
     /**
-     * dict_type 行：id → (dict_code, dict_name)
+     * 按行 + 引号感知地拆出 SQL 元组的各字段。
      *
-     * <p>⚠️ 解析正则一律用 {@code \s+} 而不是单个空格：种子文件里同一列有的行做了
-     * 列对齐补空格、有的没补，按「恰好一个空格」解析会在某些行上静默漏匹配——
-     * 那正是本守卫要消灭的那类「静默不一致」，自己不能犯。
+     * <h3>为什么不用正则拆</h3>
+     * <p>本文件初版用一条大正则解析 {@code (id, 'code', 9050…, 'label', 'value', 7, 'green', …)}，
+     * 先后踩了三次：① 列对齐补了多个空格时漏匹配；② 某行漏补一个空格时又漏匹配；
+     * ③ 某条数据的字段值里恰好出现别的分支形态时匹配数从 223 掉到 120。
+     * 每次都得回头加容错，而「加容错」本身又会引入新的偏差。
+     *
+     * <p>根因是<b>用正则描述 SQL 元组的语法</b>。这里改成逐行判定前缀后，
+     * 交给一个引号感知的分隔器——它只关心一件事：逗号在不在引号外。
+     * 列对齐、空格个数、有无 NULL 全都不再是问题，因为它们<b>不参与</b>判定。
      */
+    private static List<String> splitTuple(String line) {
+        // 先剥掉整行的外层括号与行尾分号，否则第一个字段会带上前导 '('、
+        // 最后一个字段会带上 ')' / ';'，两者都会让后续按 id 的查表全部落空。
+        String body = line.trim();
+        if (body.startsWith("(")) {
+            body = body.substring(1);
+        }
+        if (body.endsWith(";")) {
+            body = body.substring(0, body.length() - 1).trim();
+        }
+        if (body.endsWith(")")) {
+            body = body.substring(0, body.length() - 1);
+        }
+
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuote = false;
+        for (int i = 0; i < body.length(); i++) {
+            char ch = body.charAt(i);
+            if (ch == '\'') {
+                inQuote = !inQuote;
+                continue;
+            }
+            if (ch == ',' && !inQuote) {
+                out.add(cur.toString().trim());
+                cur.setLength(0);
+            } else {
+                cur.append(ch);
+            }
+        }
+        out.add(cur.toString().trim());
+        return out;
+    }
+
+    /** 取形如 {@code (9050000000000000001, 'code', …)} 的元组行；无匹配返回空列表。 */
+    private static List<String> tupleLinesStartingWith(String sql, String idPrefix) {
+        List<String> out = new ArrayList<>();
+        for (String line : sql.split("\n")) {
+            String trimmed = line.trim();
+            // 元组行以左括号起头，故判定时要跳过它
+            if (trimmed.startsWith("(") && trimmed.substring(1).startsWith(idPrefix)) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
+    /** dict_type 行：id → (dict_code, dict_name) */
     private static Map<String, String[]> parseDictTypes(String sql) {
         Map<String, String[]> types = new LinkedHashMap<>();
-        Matcher m = Pattern.compile(
-                "(?m)^\\(9050(\\d{15}),\\s+'([a-z_]+)',\\s+'([^']*)'").matcher(sql);
-        while (m.find()) {
-            types.put("9050" + m.group(1), new String[]{m.group(2), m.group(3)});
+        for (String line : tupleLinesStartingWith(sql, "9050")) {
+            List<String> f = splitTuple(line);
+            if (f.size() < 3) {
+                continue;
+            }
+            types.put(f.get(0), new String[]{f.get(1), f.get(2)});
         }
         return types;
     }
 
     private static List<SeedRow> parseDictData(String sql) {
         List<SeedRow> rows = new ArrayList<>();
-        Matcher m = Pattern.compile(
-                "(?m)^\\(9051(\\d{15}),\\s+'([a-z_]+)',\\s+(9050\\d{15}),\\s+'([^']*)',"
-                        + "\\s+'([^']*)',\\s+(\\d+),\\s+(NULL|'[^']*')").matcher(sql);
-        while (m.find()) {
-            String css = "NULL".equals(m.group(7)) ? null : m.group(7).replace("'", "");
-            rows.add(new SeedRow(
-                    "9051" + m.group(1),
-                    m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), css));
+        for (String line : tupleLinesStartingWith(sql, "9051")) {
+            List<String> f = splitTuple(line);
+            // 列序：id, dict_code, dict_type_id, label, value, sort, css_class, …
+            if (f.size() < 7) {
+                continue;
+            }
+            rows.add(new SeedRow(f.get(0), f.get(1), f.get(2), f.get(3), f.get(4), f.get(5),
+                    "NULL".equals(f.get(6)) ? null : f.get(6)));
         }
         return rows;
     }
-
     // ==================== 断言 ====================
 
     @Nested
@@ -134,20 +200,35 @@ class DictSeedConsistencyTest {
     class Structure {
 
         @Test
-        @DisplayName("64 组 / 223 条新取值（pass_type 的 8 条在 V1+V2，故合计 231）")
+        @DisplayName("67 组 / 237 项（V4 种 64 组 223 项 + V5 补 3 组 6 项 + pass_type 既有 8）")
         void groupAndItemCounts() throws IOException {
             String sql = readSeed();
             Map<String, String[]> types = parseDictTypes(sql);
             List<SeedRow> data = parseDictData(sql);
 
-            assertEquals(64, types.size(),
-                    "字典组数应为 64（DATA-MODEL §6 的权威组数）；"
+            assertEquals(67, types.size(),
+                    "字典组数应为 67（64 组 + V2 志愿者模块补的 3 组）；"
                             + "增删组时必须同步改 DATA-MODEL §6 与前端 ALL_DICT_CODES");
-            assertEquals(223, data.size(),
-                    "本迁移应插入 223 条取值（pass_type 的 8 条由 V1/V2 种，故本文件不再插）");
-            // 与用户对齐过的口径：64 组 × 含 pass_type 共 231 项
-            assertEquals(231, data.size() + 8,
-                    "字典取值合计应为 231 项（223 新增 + pass_type 既有 8）");
+            assertEquals(229, data.size(),
+                    "V4 + V5 合计应插入 229 条取值（pass_type 的 8 条由 V1/V2 种，故不再插）");
+            // 总口径：229 新增 + pass_type 既有 8 = 237
+            assertEquals(237, data.size() + 8,
+                    "字典取值合计应为 237 项（229 新增 + pass_type 既有 8）");
+        }
+
+        @Test
+        @DisplayName("V2 志愿者模块引入的 3 组枚举都有种子（曾因 §6 未更新而整体缺失）")
+        void volunteerGroupsSeeded() throws IOException {
+            // 这三组是 2026-10-13 第二批盘查才发现的缺口：V2 加了 volunteer_profile /
+            // volunteer_attendance 两张表和 signup_item.category 列，但 §6 枚举表停在
+            // V11 时代的 64 组，于是它们在库里完全没有字典，管理端只能各自硬编码。
+            Set<String> codes = new LinkedHashSet<>();
+            parseDictTypes(readSeed()).values().forEach(t -> codes.add(t[0]));
+            for (String required : List.of(
+                    "volunteer_profile_status", "volunteer_attendance_source", "signup_item_category")) {
+                assertTrue(codes.contains(required),
+                        "字典缺少 " + required + " —— V2 志愿者模块引入的枚举未补种");
+            }
         }
 
         @Test

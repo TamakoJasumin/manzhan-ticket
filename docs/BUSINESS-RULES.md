@@ -592,6 +592,7 @@ stateDiagram-v2
 |---|---|---|---|
 | `BR-VER-005` | 普通票 1 次即失效 | `entry_limit = 1`（默认）→ 核销时 `used_count += 1`，`status = USED` | 二维码失效（二次扫码提示已核销） |
 | `BR-VER-006` | VIP 票累加至上限才失效 | `entry_limit = N > 1` → 核销时 `used_count += 1`；若 `used_count < entry_limit` 则 `status` **保持 `UNUSED`**，返回「核销成功（第 {used_count}/{N} 次入场）」；若 `used_count >= entry_limit` 则 `status = USED`，返回「核销成功（已达入场次数上限）」 | 每次核销均写一条 `verify_record`，`entry_seq` 记录第几次 |
+| `BR-VER-006a` | **入场序号与有效次数解耦**（2026-10-13 新增） | `entry_seq` = `MAX(verify_record.entry_seq WHERE ticket_id=?) + 1`（**含已撤销行**），是「入场**尝试**的流水身份、**撤销不回收**」；`used_count` 是「当前**有效**入场次数、**撤销减 1**」 | 撤销后再核销 → 新序号不复用旧槽位，`used_count` 从 0 重新累加，流水呈 `seq=1(已撤销) + seq=2(有效)`；若误用 `used_count + 1` 当序号则撞 `uk_verify_ticket_seq` → **500 且该票永久卡死** |
 | `BR-VER-007` | 同一自然日重复入场（可选限制） | 建议支持 `entry_limit` 附带 `entry_same_day_once`（**默认 false**）：开启后 VIP 票同一自然日只允许入场 1 次 | 拒绝 →「本票种每日限入场一次」 |
 | `BR-VER-008` | 并发安全 | 核销前加分布式锁 `biz:lock:ticket:verify:{ticketId}`（Redisson，等待 ≤ 2s）；叠加 TB 乐观锁 `version` | 锁获取失败 →「该票券正在核销中，请稍后重试」（错误码 `40517`） |
 | `BR-VER-009` | 核销落地（事务内） | ①更新 `ticket.status` / `used_count` / `used_at`；②插入 `verify_record`（票券、场次、核销人、核销方式、时间、`entry_seq`、IP） | 全部在同一事务；任一步失败整体回滚 |

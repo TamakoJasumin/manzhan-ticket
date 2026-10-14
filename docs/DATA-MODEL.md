@@ -1062,6 +1062,8 @@ erDiagram
 **约束**：
 - `uk_verify_ticket_seq`（`ticket_id`, `entry_seq`）→ 同一票券的同一入场序号只允许一条记录（防重复落库）。**本表只记成功核销**，故 `entry_seq` 严格等于「第几次入场」，该唯一键天然安全。
 - `entry_seq` 从 `1` 起递增，**仅在成功核销时生成**；VIP 票多次入场时，同一票券对应多条记录、`entry_seq` 依次递增。
+- ⚠️ **`entry_seq` 一经分配即永久退役，撤销后不复用**：撤销核销（BR-VER-012）只把 `is_revoked` 置 1、**不删原行**，旧行仍占着 `(ticket_id, entry_seq)` 槽位。故新序号一律取 `MAX(entry_seq) + 1`（含已撤销行），**绝不可用 `used_count + 1`** —— `used_count` 会被撤销减回去，两者混用会使「撤销后重新核销」重算出已占用的序号 ⇒ 撞唯一键 ⇒ 接口 500，且事务回滚后票面无异常 ⇒ **该票从此永久无法核销**。
+- **`entry_seq` ≠ `used_count`**：前者是「入场**尝试**的流水身份」（撤销不回收），后者是「当前**有效**入场次数」（撤销减 1）。管理端核销响应的 `entrySeq` 取 `used_count`（用户视角的「第几次入场」），流水原值另由 `attemptSeq` 返回。
 
 ---
 
@@ -2142,11 +2144,18 @@ GC 的引用扫描里该列走**精确等值**（敏感材料落的就是裸 obj
 | `signup_checkin.checkin_type` | `ADMIN` | 手工补签 | `checkin_admin_id` 非空、`checkin_remark` **必填**（SIG-13） | `signup_checkin.checkin_type` |
 | `signup_checkin.checkin_type` | `REVOKE` | 撤销签到 | 回滚 `signup_record.checked_in` | `signup_checkin.checkin_type` |
 | `signup_checkin.status` | `CHECKED_IN` | 已签到 | 初始态 | `signup_checkin.status` |
+
 | `signup_checkin.status` | `CANCELLED` | 已取消 | 撤销后置此态，**流水保留供审计** | `signup_checkin.status` |
+| `volunteer_profile.status` | `ACTIVE` | 在册 | 正常档案 | `volunteer_profile.status` |
+| `volunteer_profile.status` | `BLACKLISTED` | 已拉黑 | 禁报名志愿者、停累计、资格失效；购票入场不受影响 | `volunteer_profile.status` |
+| `volunteer_attendance.source` | `CHECKIN_SELF` | C 端自助签到 | — | `volunteer_attendance.source` |
+| `volunteer_attendance.source` | `CHECKIN_MANUAL` | 管理端手工补签 | 需填补签备注（SIG-13 同口径） | `volunteer_attendance.source` |
+| `signup_item.category` | `NORMAL` | 普通 | 普通报名项 | `signup_item.category` |
+| `signup_item.category` | `VOLUNTEER` | 志愿者招募 | 出勤累计与志愿者建档的判定依据 | `signup_item.category` |
 
-**枚举组小计：64 组**（2026-10-01 由 52 组增至 64 组：新增 V10/V11 的 12 组枚举 —— `export_task.export_type` / `export_task.status` / `coupon.coupon_type` / `coupon.scope_type` / `coupon_grant.grant_type` / `coupon_grant.status` / `redeem_code.status` / `notice.notice_type` / `notice.status` / `sensitive_word.level` / `signup_checkin.checkin_type` / `signup_checkin.status`；此前两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **230 项**（逐行实测，2026-10-01）。
+**枚举组小计：67 组**（2026-10-13 由 64 组增至 67 组：补 ``volunteer_profile.status`` / ``volunteer_attendance.source`` / ``signup_item.category`` —— V2 志愿者模块（2026-10-13）引入了两张新表与一个新列，但本表当时未同步更新，导致这三组**在库里完全没有字典**，管理端只能各自硬编码；由 ``V5__dict_seed_volunteer.sql`` 补种。2026-10-01 由 52 组增至 64 组：新增 V10/V11 的 12 组枚举 —— `export_task.export_type` / `export_task.status` / `coupon.coupon_type` / `coupon.scope_type` / `coupon_grant.grant_type` / `coupon_grant.status` / `redeem_code.status` / `notice.notice_type` / `notice.status` / `sensitive_word.level` / `signup_checkin.checkin_type` / `signup_checkin.status`；此前两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **230 项**（逐行实测，2026-10-01）。
 
-> **计数勘误（三轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），订正为 **230 项 / 64 组**（187 + 新增 43 项）；③**2026-10-13 字典实装**：`pass.type` 在 V2 新增 `VOLUNTEER`（七值 → 八值），实取值为 **231 项 / 64 组**，已由 `V4__dict_seed.sql` 全量落地并由 `DictSeedConsistencyTest` 在构建期断言（223 新增 + `pass_type` 既有 8）。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
+> **计数勘误（三轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），订正为 **230 项 / 64 组**（187 + 新增 43 项）；③**2026-10-13 字典实装**：`pass.type` 在 V2 新增 `VOLUNTEER`（七值 → 八值），实取值为 **237 项 / 67 组** —— `V4__dict_seed.sql` 种 64 组 223 项（+ `pass_type` 既有 8 = 231），`V5__dict_seed_volunteer.sql` 补 3 组 6 项（231 + 6 = 237）。全部由 `DictSeedConsistencyTest` 在构建期断言。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
 >
 > **本次实装同时订正了三处文案漂移**（裁决原则：**业务表 DDL 的 `COMMENT` 是最贴近运行的一层且不随前端改，故以其为准**）：
 >

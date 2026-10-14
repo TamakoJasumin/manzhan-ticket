@@ -50,8 +50,12 @@ import java.util.concurrent.TimeUnit;
  *
  * <h3>回调处理的五道防线（§D.3 时序图）</h3>
  * <ol>
- *   <li><b>验签</b>（{@code WxPayProvider#verifyNotify}）：失败 → 40402，
- *       Controller 返回 {@code {"code":"FAIL"}} 触发微信重推；</li>
+ *   <li><b>验签 + 交易状态</b>（{@link WxPayProvider#verifyNotify} 与
+ *       {@code payload.tradeState()}）：验签失败 → 40402，Controller 返回
+ *       {@code {"code":"FAIL"}} 触发微信重推；{@code trade_state} 非
+ *       {@link PayNotifyPayload#TRADE_STATE_SUCCESS} 时<b>静默返回</b>
+ *       —— 不出票、也不触发重推（2026-10-13 补：这不是「我们处理失败」，
+ *       而是「这笔支付本就不该出票」，重推同一状态毫无价值）；</li>
  *   <li><b>分布式锁</b> {@code biz:lock:order:pay-notify:{transactionId}}：
  *       按微信交易号加锁，挡掉同一笔支付的并发重推；</li>
  *   <li><b>幂等</b>：按 {@code uk_payment_transaction_id} 查 {@code payment_record}，
@@ -215,10 +219,14 @@ public class PayService {
     /**
      * 支付回调处理（含出票）。
      *
+     * <p><b>2026-10-13 补防线 1.5</b>：验签通过后还必须 {@code trade_state == SUCCESS}
+     * 才继续（非 SUCCESS 静默返回、不出票），与查单路径 {@link #queryAndSync} 的口径对齐。
+     *
      * @param headers 微信验签相关请求头
      * @param body    回调报文原文（写入 {@code payment_record.callback_content} 供排障）
      * @param payload 已解析的关键字段
-     * @throws BizException 40402（验签失败）/ 40403（金额不符）/ 40050（订单不存在）
+     * @throws BizException 40402（验签失败 / 报文缺商户订单号）/
+     *                      40403（金额不符）/ 40050（订单不存在）
      */
     @Transactional(rollbackFor = Exception.class)
     public void handleNotify(Map<String, String> headers, String body, PayNotifyPayload payload) {
@@ -230,6 +238,20 @@ public class PayService {
         }
         if (payload == null || payload.outTradeNo() == null || payload.outTradeNo().isBlank()) {
             throw new BizException(COrderErrorCode.NOTIFY_VERIFY_FAILED);
+        }
+
+        // ---- 防线 1.5：交易状态必须是 SUCCESS（2026-10-13 补）----
+        // 此前只验签、只校金额，未校 trade_state ⇒ 任何状态（NOTPAY / CLOSED / REFUND，
+        // 或报文字段缺失解析成 null）都会被当作支付成功：订单置 PAID + 出票。
+        // 查单路径 {@link #queryAndSync} 一直有这道校验（TRADE_STATE_SUCCESS.equals(...)），
+        // 回调路径漏了 —— 属实现遗漏，而非有意的宽松。
+        // 取舍：非 SUCCESS 时**静默返回**（不抛异常），语义是「这笔支付本就不该出票」，
+        //   而不是「我们处理失败」；让微信重推同一状态毫无价值，只会造成 24h 无意义重试。
+        //   但仍打 WARN 留痕。字段缺失（null）同样拒绝：宁可不确认，不可误出票。
+        if (!PayNotifyPayload.TRADE_STATE_SUCCESS.equals(payload.tradeState())) {
+            log.warn("支付回调 trade_state 非 SUCCESS，不出票：outTradeNo={}, tradeState={}",
+                    payload.outTradeNo(), payload.tradeState());
+            return;
         }
 
         // ---- 防线 2：分布式锁（按微信交易号，挡并发重推） ----
@@ -495,17 +517,35 @@ public class PayService {
     private void writePaymentRecord(Order order, PayNotifyPayload payload, String body, String status) {
         PaymentRecord record = findByTransactionId(payload.transactionId());
         if (record == null) {
+            // 兜底：按商户订单号再找一次。{@code payment_record} 上有【两个】唯一键
+            // （uk_payment_transaction_id / uk_payment_out_trade_no），只按交易号找会漏掉
+            // 「已有同 out_trade_no、但 transaction_id 尚为 NULL」的流水。该形态有两处来源：
+            //   ① 预支付 / 查单阶段预先落一条 PENDING 流水；
+            //   ② 首次回调报文的 transaction_id 缺失，被 findByTransactionId 的判空挡下后
+            //      以 NULL 插入。
+            // 漏掉的后果不是「多插一条」，而是走 insert 撞 uk_payment_out_trade_no →
+            // 被下方 catch 当成「并发幂等」静默吞掉 ⇒ 订单已 PAID、票已出，
+            // 流水却永远停在 PENDING 且 transaction_id 为 NULL
+            // （财务对账漏记这笔收款；退款/查单按交易号找不到流水）。
+            record = findByOutTradeNo(order.getOrderNo());
+        }
+        if (record == null) {
             record = new PaymentRecord();
             record.setOrderId(order.getId());
             record.setOrderNo(order.getOrderNo());
             record.setUserId(order.getUserId());
             record.setOutTradeNo(order.getOrderNo());
-            record.setTransactionId(payload.transactionId());
             record.setAmount(payload.totalAmount() == null
                     ? (order.getPayAmount() == null ? 0L : order.getPayAmount()) : payload.totalAmount());
             record.setPayType(PayType.WXPAY);
             record.setCreatedBy(order.getUserId());
             record.setUpdatedBy(order.getUserId());
+        }
+        // ★ 交易号必须在【两条分支之外】补齐：复用旧流水时它的 transaction_id 还是 NULL，
+        //   不补则「防线 3 按交易号幂等」对这条流水永远失效，微信重推会被重复处理。
+        //   仅在非空时覆盖，避免把已存在的交易号抹成 null。
+        if (payload.transactionId() != null && !payload.transactionId().isBlank()) {
+            record.setTransactionId(payload.transactionId());
         }
         record.setStatus(status);
         record.setTradeState(payload.tradeState());
@@ -523,8 +563,12 @@ public class PayService {
                 paymentRecordMapper.updateById(record);
             }
         } catch (DuplicateKeyException ex) {
-            // uk_payment_transaction_id 撞号 = 并发重复回调已插入：按幂等吞掉
-            log.info("支付流水并发插入，按幂等忽略：transactionId={}", payload.transactionId());
+            // 唯一键撞号 = 并发重复回调已插入：按幂等吞掉。
+            // 两个唯一键都可能命中（uk_payment_transaction_id / uk_payment_out_trade_no）；
+            // out_trade_no 这一维度已在上面用 findByOutTradeNo 兜底消化掉，
+            // 能走到这里应当只剩真正的并发场景。
+            log.info("支付流水并发插入，按幂等忽略：orderNo={}, transactionId={}",
+                    order.getOrderNo(), payload.transactionId());
         }
     }
 

@@ -22,9 +22,10 @@ import com.manzhan.domain.ticket.mapper.VerifyRecordMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.manzhan.common.constant.GlobalConstants;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
-import java.util.UUID;
 import java.util.UUID;
 
 /**
@@ -46,19 +47,22 @@ public class TicketService {
     private final TicketTypeMapper ticketTypeMapper;
     private final EventSessionMapper eventSessionMapper;
     private final OrderMapper orderMapper;
+    private final QrTokenService qrTokenService;
 
     public TicketService(TicketMapper ticketMapper,
                          VerifyRecordMapper verifyRecordMapper,
                          TransferRecordMapper transferRecordMapper,
                          TicketTypeMapper ticketTypeMapper,
                          EventSessionMapper eventSessionMapper,
-                         OrderMapper orderMapper) {
+                         OrderMapper orderMapper,
+                         QrTokenService qrTokenService) {
         this.ticketMapper = ticketMapper;
         this.verifyRecordMapper = verifyRecordMapper;
         this.transferRecordMapper = transferRecordMapper;
         this.ticketTypeMapper = ticketTypeMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.orderMapper = orderMapper;
+        this.qrTokenService = qrTokenService;
     }
 
     /** TKT-01：票券分页（多条件；状态筛选含 EXPIRED/VOIDED 独立项）。 */
@@ -141,8 +145,15 @@ public class TicketService {
         // ② 新建补发票
         Ticket fresh = new Ticket();
         fresh.setTicketNo(genTicketNo());
-        fresh.setQrToken(UUID.randomUUID().toString().replace("-", ""));
-        fresh.setQrVersion((old.getQrVersion() == null ? 1 : old.getQrVersion()) + 1);
+        int newQrVersion = (old.getQrVersion() == null ? 1 : old.getQrVersion()) + 1;
+        fresh.setQrVersion(newQrVersion);
+        // 补发票必须发「可验签」的二维码（与 PayService / TransferService 一致），
+        // 否则补发票二维码永远过不了 QrTokenService.verify()（无 "." 两段结构）→ 扫码 40510，
+        // 只能手工输码。qr_version 已 +1，旧票二维码自然失效。
+        long reissueExpireEpoch = old.getExpireTime() == null ? 0
+                : old.getExpireTime().atZone(ZoneId.of(GlobalConstants.ZONE_ASIA_SHANGHAI))
+                    .toEpochSecond();
+        fresh.setQrToken(qrTokenService.signTicket(fresh.getTicketNo(), newQrVersion, reissueExpireEpoch));
         fresh.setUserId(old.getUserId());
         fresh.setOrderId(old.getOrderId());
         fresh.setOrderItemId(old.getOrderItemId());

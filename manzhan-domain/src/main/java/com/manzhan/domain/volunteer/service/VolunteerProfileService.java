@@ -136,12 +136,16 @@ public class VolunteerProfileService {
                 .orderByDesc(VolunteerProfile::getId);
         Page<VolunteerProfile> page = profileMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
-        Map<Long, User> users = userMapper.selectBatchIds(
-                        page.getRecords().stream().map(VolunteerProfile::getUserId).distinct().toList())
-                .stream().collect(Collectors.toMap(User::getId, u -> u));
+        List<VolunteerProfile> records = page.getRecords();
+        // 空结果集时不能调 selectBatchIds：MyBatis-Plus 会生成 `WHERE id IN ()` 非法 SQL
+        // （MariaDB 报 1064 语法错 → 500）。空页直接给空 Map，不查用户表。
+        Map<Long, User> users = (records == null || records.isEmpty()) ? Map.of()
+                : userMapper.selectBatchIds(
+                                records.stream().map(VolunteerProfile::getUserId).distinct().toList())
+                        .stream().collect(Collectors.toMap(User::getId, u -> u));
         Page<VolunteerProfileView> result = new Page<>(page.getCurrent(), page.getSize(),
                 page.getTotal());
-        result.setRecords(page.getRecords().stream()
+        result.setRecords(records.stream()
                 .map(p -> toView(p, users.get(p.getUserId()))).toList());
         return result;
     }

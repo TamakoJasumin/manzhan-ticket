@@ -241,44 +241,71 @@ public class QrTokenService {
     // ==================== 验签 ====================
 
     /**
-     * 校验二维码签名串。
+     * 校验二维码签名串（向后兼容入口）。
      *
-     * <p><b>三道校验，缺一不可</b>：
-     * <ol>
-     *   <li>格式可解析（两段、payload 可 base64url 解码）；</li>
-     *   <li><b>签名常量时间比对通过</b>；</li>
-     *   <li>未过期。</li>
-     * </ol>
-     * <b>版本号比对不在此处做</b> —— 核销服务需要拿到 {@code version} 才能与
-     * {@code ticket.qr_version} 比对，而 {@code version} 只在验签通过后才可信。
+     * <p>返回 {@code null} 表示「验签失败」或「已过期」——历史上两者混为一谈，
+     * 调用方统一按 40510 处理。需要区分时请用 {@link #verifyOutcome}。
      *
      * @param token 二维码串
-     * @return 解析结果；验签失败或过期返回 {@code null}（调用方按 40510 处理）
+     * @return 解析结果；验签失败或过期返回 {@code null}
      */
     public QrPayload verify(String token) {
+        VerifyOutcome outcome = verifyOutcome(token);
+        return outcome instanceof VerifyOutcome.Valid v ? v.payload() : null;
+    }
+
+    /**
+     * 二维码验签结果（细分「无效签名」与「已过期」）。
+     *
+     * <p><b>为什么要有它</b>：{@link #verify} 历史返回 {@code null} 把二者混为一谈，
+     * 导致现场分不清「码输错」（40510）与「票过期」（40514）。本方法把三态拆开，
+     * 但保留 {@link #verify} 的 {@code null} 语义以兼容 {@code PassVerifyService}
+     * （通行证侧仍按「不存在」统一处理，不泄露码是否合法）。
+     */
+    public sealed interface VerifyOutcome
+            permits VerifyOutcome.Valid, VerifyOutcome.Invalid, VerifyOutcome.Expired {
+        /** 验签通过且未过期；携带可信 {@code payload}（{@code version} 等字段此时才可信）。 */
+        record Valid(QrPayload payload) implements VerifyOutcome {}
+        /** 格式不可解析 / 验签失败（= 历史 {@link #verify} 返回 {@code null} 的大部分情况）。 */
+        record Invalid() implements VerifyOutcome {}
+        /** 签名有效，但 {@code e} 过期戳已过期。 */
+        record Expired() implements VerifyOutcome {}
+    }
+
+    /**
+     * 校验二维码签名串并返回结构化结果（{@link #verify} 的精细化版本）。
+     *
+     * <p>三道校验，缺一不可：格式可解析 → 签名常量时间比对通过 → 未过期。
+     * 版本号比对不在此处做——核销服务需拿到 {@code version} 才能与
+     * {@code ticket.qr_version} 比对，而 {@code version} 只验签通过后才可信。
+     *
+     * @param token 二维码串
+     * @return 三态结果
+     */
+    public VerifyOutcome verifyOutcome(String token) {
         if (token == null || token.isBlank()) {
-            return null;
+            return new VerifyOutcome.Invalid();
         }
         String[] parts = token.split("\\.");
         if (parts.length != 2) {
-            return null;
+            return new VerifyOutcome.Invalid();
         }
         QrPayload payload = parsePayload(parts[0]);
         if (payload == null) {
-            return null;
+            return new VerifyOutcome.Invalid();
         }
         String expected = sign(signContent(payload.version(), payload.code(), payload.kind(),
                 payload.expireAtEpoch()));
         if (!SensitiveCrypto.constantTimeEquals(expected, parts[1])) {
             // 验签失败不打印 token 本身 —— 那是凭证，逐字打日志等于泄漏
             log.warn("二维码验签失败：kind={}, code={}", payload.kind(), payload.code());
-            return null;
+            return new VerifyOutcome.Invalid();
         }
         if (payload.expireAtEpoch() > 0
                 && payload.expireAtEpoch() < Instant.now().getEpochSecond()) {
-            return null;
+            return new VerifyOutcome.Expired();
         }
-        return payload;
+        return new VerifyOutcome.Valid(payload);
     }
 
     /** 仅解析不验签（排障用；<b>核销链路禁止使用</b>）。 */

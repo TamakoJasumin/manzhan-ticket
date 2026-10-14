@@ -69,6 +69,26 @@ apiclient_key*
 application-*-secret.yml
 application-secret*.yml
 
+# 本机外部配置目录：Spring Boot 从【当前工作目录】下的 ./config/ 自动加载，
+# 优先级高于 jar 内的 application-{profile}.yml。
+# 放两样东西：
+#   config/application.yml      → spring.profiles.active（local / demo 档位开关）
+#   config/application-demo.yml → demo 档各 ${ENV_VAR} 占位符的真实取值（明文密钥）
+# 与 application-local.yml 同级敏感，一律不入库（各人自留一份）。
+# 用法见 config/application.yml 文件头（含 IDEA Working directory 的坑）。
+config/
+
+# 本机启动脚本：内含 WX_APP_SECRET / DB 口令 / JWT 密钥 / 加解密密钥明文，
+# 与 application-local.yml 同级敏感，一律不入库（各人自留一份）。
+run-*.ps1
+run-*.mjs
+run-*.sh
+
+# 本机临时脚本（一次性验证用，常含明文凭据）：tmp-*.mjs / tmp-*.ps1 / tmp-*.js
+tmp-*.mjs
+tmp-*.ps1
+tmp-*.js
+
 # ===================== 日志与临时文件 =====================
 logs/
 *.log

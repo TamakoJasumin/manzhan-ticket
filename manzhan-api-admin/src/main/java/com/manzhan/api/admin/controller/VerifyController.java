@@ -193,10 +193,16 @@ public class VerifyController {
         m.put("entryLimit", limit);
         m.put("remainingEntries", Math.max(0, limit - used));
         m.put("ticketStatus", ticket.getStatus());
+        // entrySeq 取【有效入场次数】而非 record.getEntrySeq()：
+        // 后者是「入场尝试」的流水序号、撤销后不复用，撤销再核销会得到 2 而 limit 只有 1，
+        // 直接展示会出现「第 2/1 次入场」这种鬼话。用户视角要的是「第几次入场」⇒ 用 usedCount。
+        m.put("entrySeq", used);
+        // attemptSeq 保留流水原值，供需要按「尝试次数」追溯的场景（对账 / 排查撤销历史）
+        m.put("attemptSeq", record.getEntrySeq());
         m.put("verifyRecordId", record.getId());
         m.put("verifyTime", record.getVerifyTime());
         m.put("message", VerifyRecord.METHOD_MANUAL.equals(request.verifyMethod())
-                ? "核销成功（手工核销）" : "核销成功（第 " + record.getEntrySeq() + "/" + limit + " 次入场）");
+                ? "核销成功（手工核销）" : "核销成功（第 " + used + "/" + limit + " 次入场）");
         return m;
     }
 }

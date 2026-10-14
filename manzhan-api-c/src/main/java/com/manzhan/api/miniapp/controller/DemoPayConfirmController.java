@@ -29,17 +29,27 @@ import java.util.Map;
 /**
  * <b>模拟支付确认</b>（契约新增条目 <b>API-C-019D</b>，{@code POST /api/pay/demo-confirm}）。
  *
- * <h3>⛔⛔ 本端点只用于演示，绝不允许在生产存在</h3>
- * <p>两道门禁（第三道在 {@code WxPayProviderDemo} 构造器）：
+ * <h3>⛔⛔ 本端点只用于演示 / 本地联调，绝不允许在生产存在</h3>
+ * <p>两道门禁：
  * <ol>
- *   <li><b>{@link Profile}("demo")</b>：类上的 {@code @Profile} 使整个 Controller
- *       <b>只在 demo profile 下注册</b>。非 demo profile 下该路径
+ *   <li><b>{@link Profile}({"demo","local"})</b>：类上的 {@code @Profile} 使整个 Controller
+ *       <b>只在 demo / local 两个档位下注册</b>。prod / remote 及任何未列出的 profile 下该路径
  *       <b>直接 404</b>（{@code throw-exception-if-no-handler-found=true}），
  *       <b>不依赖「前端不调用」这种约定</b>；</li>
- *   <li><b>provider 门禁</b>：本类虽是 demo profile 才注册，但仍显式检查
- *       {@code manzhan.wx.provider} 必须为 {@code demo} —— 双保险，
- *       防止将来有人把 demo profile 的其他配置改成 stub 后本端点仍能造假支付。</li>
+ *   <li><b>provider 门禁</b>：仍显式检查 {@code manzhan.wx.provider} 必须为
+ *       {@code demo} 或 {@code stub} —— 双保险，
+ *       防止「profile 是 local、provider 却配成 real」时本端点仍能造假支付。</li>
  * </ol>
+ *
+ * <h3>为什么 local 档也注册（2026-10-13）</h3>
+ * <p>本项目当天收敛为<b>单一数据库</b>（{@code manzhan_ticket}，演示种子并入
+ * {@code V1__baseline.sql}）并统一以 <b>local profile</b> 起 C 端（{@code provider: stub}）
+ * ⇒ 原先只在 demo 档注册的本端点<b>不再存在</b>，而小程序在开发者工具下的支付路径是
+ * <b>恒定</b>走这里的（{@code config/env.js#simulatePay = !useMock && isDevelop}，
+ * 见 {@code pages/pay/result.js#onPay}）⇒「模拟支付」必然 404、演示闭环断在付款一步。
+ * <p>放开到 local 档<b>不新增任何风险</b>：{@code stub} 的 {@code verifyNotify}
+ * 与 {@code demo} 一样是<b>恒 true（不验签）</b> —— 「本地不验签」在 local 档本来就已成立；
+ * 而 real 档仍被上面的门禁 2 拒绝。
  *
  * <h3>鉴权：<b>要求 JWT</b>（与 {@code /api/pay/notify} 相反）</h3>
  * <p>微信支付回调之所以能免鉴权，是因为其真实性由 <b>APIv3 平台证书验签</b>担保。
@@ -72,8 +82,8 @@ import java.util.Map;
  * {@code transactionId} 用稳定派生值代替微信交易号。
  *
  * <h3>headers / body 传空的理由</h3>
- * <p>本档位下 {@code WxPayProviderDemo#verifyNotify} <b>不验签</b>，
- * 传真实微信头与密文毫无意义（也根本拿不到）。{@code body = null} 还有个附带好处：
+ * <p>本档位下 {@code WxPayProviderDemo#verifyNotify} / {@code WxPayProviderStub#verifyNotify}
+ * 都<b>不验签</b>，传真实微信头与密文毫无意义（也根本拿不到）。{@code body = null} 还有个附带好处：
  * {@code PayService#writePaymentRecord} 会<b>跳过</b> {@code callback_content} 写入，
  * 从数据上就 distinguishable「这不是真实回调」，避免排障时误判。
  *
@@ -82,9 +92,10 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/pay")
-@Profile("demo")
-@Tag(name = "模拟支付（演示专用）",
-        description = "⚠️ 仅 demo profile 存在，其他环境 404。用于无商户号时演示出票闭环")
+@Profile({"demo", "local"})
+@Tag(name = "模拟支付（演示 / 本地档专用）",
+        description = "⚠️ 仅 demo / local 档存在（provider 必须为 demo 或 stub），其他环境 404。"
+                + "用于无商户号时演示出票闭环")
 public class DemoPayConfirmController {
 
     /**
@@ -122,19 +133,23 @@ public class DemoPayConfirmController {
      * @return 支付状态视图（前端据此刷新票券）
      */
     @PostMapping("/demo-confirm")
-    @Operation(summary = "模拟支付确认（演示专用）",
-            description = "⚠️ 仅 demo profile 存在，其他环境 404。需登录 + 订单归属校验；"
+    @Operation(summary = "模拟支付确认（演示 / 本地档专用）",
+            description = "⚠️ 仅 demo / local 档存在（provider 须为 demo 或 stub），其他环境 404。"
+                    + "需登录 + 订单归属校验；"
                     + "金额从 DB 读不接受前端传参；transactionId 稳定派生故重复调用幂等；"
                     + "内部走 PayService.handleNotify 全链路（真实出票）")
     public R<PayStatusVo> demoConfirm(@RequestBody DemoConfirmRequest request) {
-        // ---- 门禁 2：provider 必须为 demo（双保险，防止 profile 被改后仍能造假支付）----
-        if (wxProperties == null || !wxProperties.isDemoProvider()) {
-            // 走到这里说明 demo profile 下provider 被改成了 stub/real：
-            // 此时本端点若继续工作，就等于在「真实支付已开启」的环境里提供造假入口。
+        // ---- 门禁 2：provider 必须为 demo / stub（双保险，防止 profile 被改后仍能造假支付）----
+        // demo = 演示档；stub = 本地桩（verifyNotify 与 demo 同为「恒 true 不验签」，风险等价）。
+        // real 一律拒绝：那时真实支付已开启，本端点若继续工作就等于提供造假支付入口。
+        String provider = wxProperties == null ? null : wxProperties.getProvider();
+        boolean simulatedProvider = WxProperties.PROVIDER_DEMO.equalsIgnoreCase(provider)
+                || WxProperties.PROVIDER_STUB.equalsIgnoreCase(provider);
+        if (!simulatedProvider) {
             throw new IllegalStateException(
-                    "模拟支付端点已注册但 manzhan.wx.provider ≠ demo（当前："
-                            + (wxProperties == null ? "null" : wxProperties.getProvider())
-                            + "）。拒绝执行：非演示档位下不得提供模拟支付入口。");
+                    "模拟支付端点已注册但 manzhan.wx.provider 既不是 demo 也不是 stub（当前："
+                            + (provider == null ? "null" : provider)
+                            + "）。拒绝执行：真实支付档位下不得提供模拟支付入口。");
         }
 
         Long orderId = request == null ? null : request.orderId();
