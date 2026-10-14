@@ -1,21 +1,21 @@
 # 漫展票务项目 管理端接口契约文档（API-CONTRACT-ADMIN）
 
 > 🔴 **本文是「契约基线」，不是现状报告。** 字段名一律取自 `DATA-MODEL.md`，校验口径引用 `BUSINESS-RULES.md`。
-> **现状（2026-10-12 实测，`942bfe5` 后）**：契约 **149** 条中 **147 条有实现**，P0 硬缺口 **3 条**（全部同源支付未接入）。
-> → 实测数据见 [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)
+> **现状（2026-10-14 复核，`942bfe5` 后）**：契约 **149** 条中 **147 条有实现**，P0 硬缺口 **2 条**（RPT-03/04 对账报表，阻塞于支付数据源；REF-05 退款重试已于 2026-10-14 解决）。
+> → 实测数据见 [`PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)（文首含 2026-10-14 复核块）
 >
-> **本文与现状的已知差异（2026-10-12 实测）**：
+> **本文与现状的已知差异（2026-10-14 复核）**：
 >
-> **① 文档有、代码无（4 条）**
+> **① 文档有、代码无（3 条）**
 >
 > | 编号 | 方法 | 路径（省略 `/api/admin`） | 优先级 | 源码核实 |
 > |---|---|---|---|---|
-> | `API-REF-05` | POST | `/refund/{id}/retry` | 🔴 **P0** | `RefundController` 仅 5 个映射（list/detail/first-review/final-review/fail-terminate）。`:31` 注释自认「REF-05 retry 待 wxpay 集成」 |
+> | `API-REF-05` | POST | `/refund/{id}/retry` | ✅ **2026-10-14 已解决** | `RefundExecuteService` 落地（APPROVED→REFUNDING→REFUNDED/FAILED，Redisson 锁在事务外，终审 afterCommit 触发）；管理端 UI 入口见 `ADMIN-WEB-CLOSURE-ROADMAP.md` |
 > | `API-RPT-03` | GET | `/report/reconcile` | 🔴 **P0** | `ReportController` 仅 6 个映射，确无。⚠️ **不可与 `/order/reconcile`（`API-ORD-05`）混为一谈** |
 > | `API-RPT-04` | POST | `/report/reconcile/trigger` | 🔴 **P0** | 同上，确无（管理端亦无对应 UI） |
 > | `API-SYS-22` | DELETE | `/system/dicts/items/{id}` | ✅ **2026-10-12 已订正** | 原写 `/{id}/items`，代码实为 `/items/{id}`（`SystemDictController:129`）；§4 与 §5 均已按代码统一，功能本就正常 |
 >
-> 📌 **3 条 P0 缺口全部同源于微信支付未接入** —— 不是三个独立缺口，是一个根因的三个出口。
+> 📌 **2 条 P0 缺口（RPT-03/04）同源于对账数据源未就绪**；REF-05 原同源于支付未接入，已于 2026-10-14 随 SDK 接入解决。
 >
 > **② 代码有、文档未登记（5 条）—— ✅ 2026-10-12 全部补登记完成**
 > | 方法 | 路径 | 登记结果 |

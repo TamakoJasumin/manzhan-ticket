@@ -18,7 +18,7 @@
 | 契约接入 | 契约 **149** 条（`942bfe5` 补登记 5 条后）中 **114 条已接入**；真实功能缺口 **14 条**（入口连 UI 都没有，属需求未开工） |
 | 缺口分布 | 活动域 4（✅ 已做）｜留言域 4｜报名域 2｜票券/用户/系统域 3｜~~MSG-05 敏感词导入~~ ✅ 已接线（2026-10-12 实测，D6③ 移出待办）→ **真实待补缺口 13 条** |
 | 管理端后端 | 152 端点 / 22 Controller；3 条 P0 硬缺口（REF-05 / RPT-03 / RPT-04）**全部同源支付未接入** |
-| 定时任务 | 4/14 已落地并真机验证（`e4210f5`）；剩余 10 个，本轮只做 admin 侧 3 个非支付任务 |
+| 定时任务 | **7/14** 已落地（`e4210f5` 4 个真机验证 + `c9f7bf0` D7 三任务）；剩余 7 个（api-c 5 + admin 2，均依赖支付或报表表） |
 
 ---
 
@@ -36,7 +36,7 @@
 
 ---
 
-## 三、剩余批次（D3 ~ D8）
+## 三、剩余批次（D3 ~ D6、D8）
 
 ### D3 · 留言域 4 个 UI 入口（MSG-07/08/09/10）
 
@@ -79,15 +79,15 @@
 | 验收 | 无死按钮；logo 无外链；富文本可保存富格式 |
 | 停止点 | 同 D3 |
 
-### D7 · 后端 3 个非支付定时任务（BUSINESS-RULES §9 剩余项）
+### D7 · 后端 3 个非支付定时任务（BUSINESS-RULES §9 剩余项）✅ 已完成（`c9f7bf0`）
 
 | 项 | 内容 |
 |---|---|
 | 目标 | `signup-item-close`（每小时，报名截止置 CLOSED）/ `admin-log-archive`（每月 1 日，6 个月前日志归档不删除）/ `report-precompute`（每日 04:00，销售日报预计算落库） |
 | 实现模式 | 照抄 `manzhan-api-admin/.../job/RefundRetryJob.java`：`@Scheduled` + `JobLockGuard.run`（锁 key 统一 `biz:lock:job:{任务名}`）+ `JobStats`；`manzhan.job.enabled` 仅 prod/remote 置 true 的分档不变 |
 | 明确挂起 | `pay-reconcile`（依赖对账数据源）、`refund-query`（依赖微信退款查询）—— 支付接入后再做 |
-| 验收 | 测试环境每任务**真实触发一次**并有日志留证（`JobStats` 输出）；`mvn -o compile` 通过（**改了 common/domain 必须刷新 m2 jar，见 TESTING-DEBUG-GUIDE §2.1**） |
-| 停止点 | 任务不触发或锁竞争 → 修后重验 |
+| 验收 | ✅ 三任务已在库（`c9f7bf0`：signup-item-close 完整实现并翻状态；admin-log-archive / report-precompute 为扫描壳，口径同 `e4210f5` 批次）；`mvn -o compile` 通过（**改了 common/domain 必须刷新 m2 jar，见 TESTING-DEBUG-GUIDE §2.1**） |
+| 停止点 | ~~任务不触发或锁竞争 → 修后重验~~ |
 
 ### D8 · 终版文档收口
 

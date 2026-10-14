@@ -25,6 +25,7 @@
 | [`MINIAPP-T03-VERIFICATION.md`](MINIAPP-T03-VERIFICATION.md) | 2026-10-08 | T03 批次复验记录，批次已完成并提交 |
 | [`QA-DOC-VERIFY-2026-10-08.md`](QA-DOC-VERIFY-2026-10-08.md) | 2026-10-08 | 文档治理复验，已并入 2026-10-12 审计 |
 | [`QA-ADMIN-RESIDUAL-VERIFY-2026-10-08.md`](QA-ADMIN-RESIDUAL-VERIFY-2026-10-08.md) | 2026-10-08 | 管理端清尾复验；其"缺口已补齐"结论被 2026-10-12 实测修正（仍有 14 条功能缺口） |
+| [`WECHAT-PAY-OPTIONS-ASSESSMENT.md`](WECHAT-PAY-OPTIONS-ASSESSMENT.md) | 2026-10-08 | 支付选型评估；结论「必须接入普通支付」**已于 2026-10-14 执行**（SDK 接入 + Real 四方法落地，真实验签待商户号）。仍有效的《营业性演出许可证》发现已补入 `../EXTERNAL-COMPLIANCE-ITEMS.md` F 项 |
 
 ---
 
@@ -54,5 +55,5 @@
 
 替代来源：
 - **现状** → [`../PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](../PROJECT-COMPLETENESS-AUDIT-2026-10-12.md)
-- **小程序现状** → [`../MINIAPP-PROGRESS-STATUS.md`](../MINIAPP-PROGRESS-STATUS.md) v3.0
+- **小程序现状** → [`../MINIAPP-PROGRESS-STATUS.md`](../MINIAPP-PROGRESS-STATUS.md) v3.1
 - **需求与契约** → `../` 下的 7 份设计基线（🔴 均带现状速查头）

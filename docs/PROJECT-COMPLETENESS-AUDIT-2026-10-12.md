@@ -36,6 +36,31 @@
 
 ---
 
+## 0.6 2026-10-14 复核块（资金链路 + 读路径批次落地后，**引用以此块为准**）
+
+> ✅ **已落地、正文未及回填的项**：
+> ① **支付 SDK 已接入**（`wechatpay-java` 0.2.17，放 domain 层）；`WxPayProviderReal` 四方法全部实现
+> （`jsapiPrepay`/`verifyAndDecrypt`/`queryOrder`/`refund`，另新增 `queryRefund`）→ **§D1 与 §P0-1 已解决**；
+> **真实验签与真实退款仍未跑过一笔**（商户号材料未到位），支付「真实起调」仍为 0。
+> ② **不安全默认值已拆除**：`WxPayProviderStartupGuard`（BFPP 前置）对空白/非法值/生产类 profile+stub 拒绝启动
+> → §D1 风险 1（伪造回调 0 元出票）已消除。
+> ③ **REF-05 退款重试已解决**（`RefundExecuteService`：APPROVED→REFUNDING→REFUNDED/FAILED，Redisson 锁在事务外；
+> 终审 afterCommit 触发）→ 管理端真实功能缺口 14 → **13 条**，契约 P0 缺口 3 → **2 条**（RPT-03/04 对账报表）。
+> ④ **D7 三个管理端定时任务已在库**（`c9f7bf0`：signup-item-close 完整实现 + admin-log-archive / report-precompute 扫描壳）
+> → 定时任务 **7/14**。
+> ⑤ **C 端 16 条 P1/P2 编译 + 冒烟已过**（全项目 compile SUCCESS；18080 health / doc.html / pay-notify 全绿）；
+> **逐域真实回归仍未跑**，不得计入可用完成度。
+> ⑥ **V2 志愿者档案批次全量落地**（档案全局一人一档 / 有效出勤流水 / 拉黑守卫 / 双端管理界面，双端启动冒烟过）。
+> ⑦ **读路径优化**：`ReportService` 13 处全表扫描 → SQL 聚合；`EventBrowseService` 缓存实读实写 + 14 处写操作接入失效。
+> ⑧ **订单 Tab 筛选收敛**为 `OrderTab` 枚举（`939b5fa`，C 端订单列表只剩 `tab` 一个筛选参数）。
+>
+> ⚠️ **仍空缺**：RPT-03/04 对账报表（阻塞于支付数据源）；api-c 5 个定时任务；小程序逐域回归 + mock 回收；
+> 商户号 / 演出许可证 / 模板 ID / 域名四类外部材料（见 `EXTERNAL-COMPLIANCE-ITEMS.md`）。
+> ⚠️ **工作区状态**：批次 1/2 与 V2 改动**尚未 commit**（含未跟踪的 `V7__perf_indexes.sql` 与 `RefundExecuteService.java`），
+> 引用提交号前先 `git status` 核对。
+
+---
+
 ## 1. 总完成度（三仓实测）
 
 | 仓库 | 规模实测 | 文档声称 | 实测完成度 | 判定 |
@@ -50,7 +75,7 @@
 |---|---:|---|
 | **管理端页面接线** | **85~90%** | 35/35 页面真实调 API；契约 133 条唯一路径接入 114 条（85.7%，`942bfe5` 补登记 5 条均已接线）；真实功能缺口 14 条 |
 | **后端接口层（admin）** | **95~98%** | 契约 149 条 → 147 条有实现（`942bfe5` 后） |
-| **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 16 条已提交待验（`63d48f8`，未验证） |
+| **后端接口层（C 端）** | **68~72%** | P0 43/43 全落地；P1/P2 16 条已落地且编译/冒烟通过（`63d48f8`，逐域回归未跑，见 §0.6⑤） |
 | **数据库 schema** | **85~90%** | 40 表 ≡ `schema.sql`，但迁移链脆弱 |
 | **业务规则落地** | **50~60%** | 定时任务 **7/14**（`e4210f5` 4 个 + 2026-10-12 下午 B2 批次 3 个：signup-item-close 完整实现并实测翻状态，admin-log-archive/report-precompute 扫描壳）→ 高危流转 3 条已激活 |
 | **支付与资金链路** | **0~10%** | **微信支付 SDK 依赖数 = 0** |
@@ -236,7 +261,7 @@ git rev-list --count origin/main..HEAD → 0  (main 是绿的)
 
 | # | 事项 | 依据 | 验收标准 |
 |---|---|---|---|
-| 1 | **接入微信支付 SDK**，`WxPayProviderReal` 真实可用 | pom 中 SDK 依赖 = 0；real档 4 方法全抛异常 | 沙箱完成一笔真实预支付 + 回调验签 + 查单 + 退款 |
+| 1 | ~~**接入微信支付 SDK**，`WxPayProviderReal` 真实可用~~ ✅ **已完成（2026-10-14，见 §0.6①）** | pom 中 SDK 依赖 = 0；real档 4 方法全抛异常 | 沙箱完成一笔真实预支付 + 回调验签 + 查单 + 退款（**待商户号材料**） |
 | 2 | ~~**改掉不安全默认值**：`manzhan.wx.provider` 从 `stub` 改为**启动期 fail-fast 校验**（未显式设置即拒绝启动）~~ ✅ **已完成（2026-10-12 下午，B1 批次）**：base yml 去 `${MANZHAN_WX_PROVIDER:stub}` 隐式默认；`WxPayProviderStartupGuard` 改为 BFPP 前置守门（闸 0 空白拒绝 / 闸 0.5 非法值拒绝 / 闸 1 生产类 profile+stub 拒绝）。实测三态：空白→拒绝并给修复指引、bogus→拒绝、local 显式 stub→放行+醒目告警 | `WxPayProviderStub.verifyNotify` 恒 true | 不设 provider 启动 → **启动失败**而非静默落到 stub |
 | 3 | ~~提交管理端 42 项改动（**优先 `scripts/verify-tag-color.mjs`**）~~ ✅ **已完成 `d33f935`** | `package.json:19` 已引用该脚本 | 干净工作区 + CI 全绿 |
 | 4 | ~~提交 api-c `SecurityConfig` 改动并对齐管理端图片白名单~~ ✅ **已完成 `60b3b4f`**（2026-10-12 复核：两端 `DEMO_IMAGE_WHITELIST` 5 条 + `PUBLIC_FILE_WHITELIST` 逐条一致） | 未提交 + 跨端一致性要求 | 两端白名单逐条 diff 一致 |

@@ -60,33 +60,17 @@
 
 ## 四、文档导航
 
-📌 **唯一入口：[`docs/README.md`](docs/README.md)** —— 文档按「设计基线 / 现状快照 / 历史归档 / 专项」四层组织，
-并标注每份能否作为现状引用。**请从那里进入，不要直接翻本节。**
+📌 **唯一入口：[`docs/README.md`](docs/README.md)** —— 全部 24 份文档按「权威基线 🔴 7 份 / 现状与待办 ✅ 5 份 /
+操作指南 📘 1 份 / 历史归档 📦 11 份」四层组织，并标注每份能否作为现状引用、快照日期。
+**请从那里进入，不要直接翻本节。**
 
-需求与设计基线 7 份（🔴 是需求/契约的权威来源，**不代表代码现状**）：
+速记（省一次跳转）：
 
-| # | 文档 | 内容 |
-|---|---|---|
-| 1 | [`docs/PRD.md`](docs/PRD.md) | C 端小程序产品需求（v1.2，Q1–Q18 决策已全部关闭，P0 29 条） |
-| 2 | [`docs/PRD-admin.md`](docs/PRD-admin.md) | 管理端产品需求（v1.1，13 个功能模块，P0 44 条） |
-| 3 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 架构设计（v1.1，部署拓扑、数据写入归属、演进路径） |
-| 4 | [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md) | 数据模型（**40 张表**字段级定义、54 组枚举、索引设计，**可直接建库**） |
-| 5 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 业务规则与状态机（7 个状态机、129 条规则、59 条校验规则；**参数权威登记册**） |
-| 6 | [`docs/API-CONTRACT-MINIAPP.md`](docs/API-CONTRACT-MINIAPP.md) | C 端接口契约（63 条：P0 43 + P1/P2 20；87 个错误码） |
-| 7 | [`docs/API-CONTRACT-ADMIN.md`](docs/API-CONTRACT-ADMIN.md) | 管理端接口契约（149 条：P0 86 + P1 56 + P2 7；113 个错误码、87 个权限标识） |
-
-**现状与待办 4 份**（✅ 唯一可汇报完成度的来源，引用前须核对快照日期）：
-
-| 文档 | 内容 |
-|---|---|
-| [`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) | 🆕 **三仓完成度实测审计**（最新、最权威） |
-| [`docs/MINIAPP-PROGRESS-STATUS.md`](docs/MINIAPP-PROGRESS-STATUS.md) | 小程序进度看板 v3.0（唯一活文档，每次提交必更） |
-| [`docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md`](docs/WECHAT-PAY-OPTIONS-ASSESSMENT.md) | 微信支付方案与资质查证（**结论：必须接入普通支付**） |
-| [`docs/EXTERNAL-COMPLIANCE-ITEMS.md`](docs/EXTERNAL-COMPLIANCE-ITEMS.md) | 外部依赖与资质材料清单 |
-
-**历史归档**：[`docs/archive/`](docs/archive/) 10 份 —— 已被后续实测推翻的快照，**仅供追溯决策依据，不可作为现状引用**。
-
-原始竞品界面截图存于 [`docs/screenshots/`](docs/screenshots/)，作为需求反推的依据留档（**第三方素材，不得对外传播**）。
+- 需求与契约 → `docs/PRD.md` / `docs/PRD-admin.md` / `docs/API-CONTRACT-{ADMIN,MINIAPP}.md`
+- 完成度只认 → `docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`（文首含 **2026-10-14 复核块**）
+- 外部材料（商户号 / 模板 ID / 域名 / 演出许可证）→ `docs/EXTERNAL-COMPLIANCE-ITEMS.md`
+- 怎么跑 / 怎么调 / 出问题看哪里 → `docs/TESTING-DEBUG-GUIDE.md`
+- 原始竞品界面截图 → `docs/screenshots/`（第三方素材，**不得对外传播**）
 
 ---
 
@@ -191,48 +175,31 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 
 ## 八、状态
 
-> 📌 **快照日期 2026-10-12**，依据[`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) 实测。
+> 📌 **快照日期 2026-10-12，2026-10-14 复核刷新**，依据 [`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) 实测。
 > ⚠️ **两套完成度口径必须分开报**：「代码完成度」= 存在性；「可用完成度」= 真实环境验证过。**严禁混用。**
 
-| 阶段 | 代码完成度 | 可用完成度 | 实测依据 |
-|---|---|---|---|
-| 需求分析（PRD） | ✅ 100% | — | C 端 18 页 + 管理端 13 模块 |
-| 架构设计 | ✅ 100% | — | 双应用隔离、共享单库均成立 |
-| 数据模型设计 | ✅ 100% | 🟢 85~90% | 40 表与 `schema.sql` 零差异；V2~V13 版本空洞 + V1 曾半途失败 |
-| 业务规则与状态机 | ✅ 100% | 🟡 50~60% | **规则代码已实现**；`e4210f5` 后 4/14 任务落地并验证，其余流转仍不触发 |
-| 接口契约 | ✅ 100% | 🟢 85~98% | 管理端 147/149（`942bfe5` 补登记 5 条，144 → 149）；C 端 P0 43/43 + P1/P2 16 条已提交待验（`63d48f8`） |
-| 工程骨架 | ✅ 100% | ✅ 可编译 | 4 模块，Java 21 + Spring Boot 3.5.16 |
-| 管理端后端 | ✅ 100% | 🟡 95~98% | **152 个端点 / 22 Controller**；缺 3 条 P0（全归因支付未接入） |
-| **C 端后端** | ✅ 100% | 🟡 68~72% | **64 个端点**（`63d48f8` 补 16 条 P1/P2，48 → 64；编译/启动未验证，不得计入可用完成度） |
-| 管理端前端 | ✅ 100% | 🟢 85~90% | 35/35 页真实接后端，**零 UI 壳子**；契约路径接入 109/128 |
-| 小程序前端 | ✅ 96% | 🔴 **62%** | 19 页四件套齐备；二维码已出（`3edcda4`）；**79 处 mock 分支未回收、逐域回归从未跑过** |
-| **支付与资金链路** | 🔴 0~10% | 🔴 **0** | **微信支付 SDK 在 pom 中 0 命中**；`WxPayProviderReal` 4 方法全抛异常 |
-| **定时任务** | 🔴 **4/14** | 🟢 **4/14** | `e4210f5` 落地 4 个并真机验证（order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳）；剩 10 个未实现（3 个非支付 admin 任务可排期） |
-| 测试 | 🔴 2~5% | 🔴 2~5% | 全项目 **11 个 `@Test`**；`domain`/`api-admin` **无 src/test 目录** |
+| 阶段 | 代码完成度 | 可用完成度 |
+|---|---|---|
+| 需求 / 架构 / 数据模型 / 契约 | ✅ 100% | 🟢 85~98% |
+| 管理端后端（152 端点） | ✅ 100% | 🟡 95~98%（缺 RPT-03/04，阻塞对账） |
+| C 端后端（64 端点） | ✅ 100% | 🟡 68~72%（编译/冒烟已过，逐域回归未跑） |
+| 管理端前端（35 页零壳子） | ✅ 100% | 🟢 85~90% |
+| 小程序前端（19 页） | ✅ 100% | 🔴 62%（61 处 mock 未回收、回归未跑） |
+| 支付与资金链路 | 🟡 SDK 已接入 | 🔴 真实起调 0（商户号材料未到位） |
+| 定时任务 | 7/14 | 🟢 7/14（4 个高危已激活） |
+| 测试 | 🔴 2~5% | 🔴 2~5% |
 
-### 上线阻断项（2026-10-12 晚复核：3 个中 1 个仍硬阻断、1 个大部分解除、1 个已解除）
+### 上线阻断项（2026-10-14 复核）
 
 | # | 阻断项 | 实测事实 |
 |---|---|---|
-| 1 | **支付默认值不安全** 🔴 仍阻断 | `manzhan.wx.provider` 默认 `stub`，而 `WxPayProviderStub.verifyNotify` **恒返回 true** → 伪造回调即可 0 元出票。同时 `prod`/`remote` 指向的 `WxPayProviderReal` 4 方法全抛异常 |
-| 2 | **定时任务 0/14** 🟡 大部分解除 | `e4210f5` 落地 4/14 并真机验证：超时关单 / 票券过期 / 库存对账已激活，退款重试为调度壳（业务体待支付）。剩 10 个：api-c 5 个（order-pay-query / event-finish / signup-notify / transfer-expire / order-completed-batch）+ admin 5 个（refund-query / pay-reconcile / report-precompute / admin-log-archive / signup-item-close） |
-| 3 | **管理端 42 项改动未入库** ✅ 已解除 | `d33f935` 全部入库（含 `scripts/verify-tag-color.mjs`），`d3053bb` 回填 admin-web README 并记教训；当前工作区干净 |
+| 1 | **商户号材料** 🔴 唯一硬阻断 | SDK 已接入、`WxPayProviderReal` 四方法已实现、fail-fast 守门已落地；缺 mchId / APIv3 密钥 / 证书，真实验签与退款未跑过一笔 |
+| 2 | **小程序逐域回归 + mock 回收** 🟡 | 顺序不可反：回归全绿 → 才回收 61 处 mock（见 `docs/MINIAPP-LAUNCH-ROADMAP.md`） |
+| 3 | 域名 / 演出许可证 / 订阅模板 ID | 外部材料，见 [`docs/EXTERNAL-COMPLIANCE-ITEMS.md`](docs/EXTERNAL-COMPLIANCE-ITEMS.md) |
 
 ### 综合完成度
 
-> **能演示约 85%｜能上线约 25~30%**（支付未接入前不会更高；`e4210f5` / `d33f935` 后自 25% 小幅上调）
+> **能演示约 85%｜能上线约 25~30%**（支付材料到位 + 回归跑完前不会更高）。
 
-📌 **禁止用以下三种口径汇报完成度**（三者都会高估）：任务勾选率、接口覆盖率、文件/方法计数
-（`StockService.reconcile()` 等**方法体已存在但无调用方**的「半落地」代码会被全额计入）。
-
-### 待办优先级
-
-| 优先级 | 事项 |
-|---|---|
-| **P0** | 接微信支付 SDK + `provider` 默认值改启动期 fail-fast（唯一剩余硬阻断；api-c `SecurityConfig` 已于 `60b3b4f` 提交，跨端图片白名单已核对逐条一致） |
-| **P1** | 4 个高危定时任务已落地（`e4210f5` ✅）；剩余：admin 侧 3 个非支付任务（`signup-item-close` / `admin-log-archive` / `report-precompute`）+ api-c 5 个 + 管理端前端 14 条契约 UI 入口 |
-| **P2** | 小程序：跑完逐域真实回归 → **才**回收 79 处 mock 分支（顺序不可反；二维码已由 `3edcda4` 落地，该前置已满足） |
-| **P3** | `domain` / `api-admin` 建 test 骨架，优先资金链路（支付验签 / 退款状态机 / 库存幂等） |
-
-📌 **参数现状**：`BUSINESS-RULES.md` §10.1（39 个参数）/ §10.2（16 个决策点）**已全量冻结**，是参数的权威登记册。
-业务参数冲突时以该文档为准。
+📌 **禁止用以下三种口径汇报完成度**（三者都会高估）：任务勾选率、接口覆盖率、文件/方法计数。
+完整待办优先级（P0~P5）与逐项实测依据见审计报告 §4。
