@@ -8,6 +8,8 @@ import com.manzhan.common.storage.StorageProperties;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.mapper.ExportTaskMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -66,6 +68,38 @@ public class ExportTaskService {
     public ExportTaskService(ExportTaskMapper exportTaskMapper, StorageProperties storageProperties) {
         this.exportTaskMapper = exportTaskMapper;
         this.storageProperties = storageProperties;
+    }
+
+    /**
+     * 启动时恢复「被进程重启打断的导出任务」（★ 2026-10-14 新增，RPT-05 可靠性）。
+     *
+     * <p><b>修复的问题</b>：原实现对进程重启零处理。重启前处于
+     * {@code QUEUED} / {@code RUNNING} 的任务会永远停在那儿 —— 用户看到的是一个
+     * 永不完成的任务；更糟的是 {@link #MAX_CONCURRENT_PER_USER} 限流
+     * 按「存在 QUEUED/RUNNING 即拒绝」判定，<b>那条僵尸记录会把该账号彻底锁死</b>，
+     * 之后再也建不了任何导出任务。
+     *
+     * <p><b>为什么标 FAILED 而不是重新入队</b>：任务的数据源是
+     * {@code Function<String, List<List<String>>>} —— 由管理端 Controller
+     * <b>每次调用时传入的 lambda</b>，它无法跨进程重启被重建（重启后没有那个对象）。
+     * 所以「重新入队」在技术上不成立；标 {@code FAILED} 并写明原因，
+     * 让用户看到「请重试」、同时释放限流名额，是唯一诚实且可用的处理。
+     */
+    @PostConstruct
+    void recoverInterruptedTasks() {
+        try {
+            int reset = exportTaskMapper.update(null, new LambdaUpdateWrapper<ExportTask>()
+                    .in(ExportTask::getStatus, List.of(ExportTask.STATUS_QUEUED, ExportTask.STATUS_RUNNING))
+                    .set(ExportTask::getStatus, ExportTask.STATUS_FAILED)
+                    .set(ExportTask::getErrorMsg, "服务重启导致任务中断，请重新发起导出")
+                    .set(ExportTask::getFinishedAt, LocalDateTime.now()));
+            if (reset > 0) {
+                log.warn("启动恢复：已把 {} 个因进程重启中断的导出任务置为 FAILED", reset);
+            }
+        } catch (Exception ex) {
+            // 恢复失败不能阻断应用启动（导出是旁路功能）
+            log.warn("启动恢复导出任务失败（不影响启动）", ex);
+        }
     }
 
     /**

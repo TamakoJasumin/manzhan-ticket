@@ -26,6 +26,39 @@ spring:
   mvc:
     # 未匹配到处理器时抛异常，交给 GlobalExceptionHandler 输出统一响应体
     throw-exception-if-no-handler-found: true
+  lifecycle:
+    # 优雅停机等待上限：收到 SIGTERM 后最多等 30s 让在途请求跑完，超时强制关闭。
+    # 与下方 server.shutdown=graceful 配对使用，缺一不可。
+    timeout-per-shutdown-phase: 30s
+
+# =====================================================================
+# 优雅停机 + 容量参数（2026-10-14 补，批次 2「读路径与容量基线」）
+#
+# 此前完全没有 server.* 配置，两个后果：
+#   1. 发版重启会直接掐断在途请求 —— 正在进行的下单/支付回调被打断，
+#      用户侧表现为「钱付了但票没出」，对资金链路是实质性风险；
+#   2. Tomcat 全部走默认值（max-connections 默认 8192 尚可，但线程数随 CPU 推导、
+#      accept-count 默认仅 100），目标峰值 QPS 500~2000 下缺乏确定性。
+#
+# 两端（api-c / api-admin）都是 Web 应用，故放公共配置。
+# =====================================================================
+server:
+  shutdown: graceful
+  tomcat:
+    # 线程数反推：400 线程 × 约 200ms/请求 ≈ 2000 QPS 的并发容量，
+    # 覆盖目标峰值（QPS 500~2000）并留有余量。
+    # min-spare 保留常驻线程，避免突发流量时集中新建线程的开销。
+    # 注：线程是懒创建的，max 只是上限，管理端低负载时不会真的占到 400。
+    threads:
+      max: 400
+      min-spare: 20
+    # 最大连接数（含 keep-alive 空闲连接）
+    max-connections: 8192
+    # 全连接队列长度：瞬时突发超过 max-connections 时先排队，队满才拒绝（默认 100 偏小）
+    accept-count: 500
+    # 与 Hikari 的配比（C 端 40 / 管理端 30）刻意保持「线程数 >> 连接数」：
+    # 多数请求不碰 DB，线程被 DB 连接数卡死的反模式要避免；
+    # 反之若连接池比线程数还大，则是纯浪费。
 
 mybatis-plus:
   configuration:

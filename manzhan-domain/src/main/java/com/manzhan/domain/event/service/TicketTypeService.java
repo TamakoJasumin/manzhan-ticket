@@ -14,6 +14,8 @@ import com.manzhan.domain.event.mapper.EventMapper;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.StockAdjustLogMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,19 +36,42 @@ import java.util.List;
 @Service
 public class TicketTypeService {
 
+    private static final Logger log = LoggerFactory.getLogger(TicketTypeService.class);
+
     private final TicketTypeMapper ticketTypeMapper;
     private final EventMapper eventMapper;
     private final EventSessionMapper eventSessionMapper;
     private final StockAdjustLogMapper stockAdjustLogMapper;
+    private final EventBrowseService eventBrowseService;
 
     public TicketTypeService(TicketTypeMapper ticketTypeMapper,
                              EventMapper eventMapper,
                              EventSessionMapper eventSessionMapper,
-                             StockAdjustLogMapper stockAdjustLogMapper) {
+                             StockAdjustLogMapper stockAdjustLogMapper,
+                             EventBrowseService eventBrowseService) {
         this.ticketTypeMapper = ticketTypeMapper;
         this.eventMapper = eventMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.stockAdjustLogMapper = stockAdjustLogMapper;
+        this.eventBrowseService = eventBrowseService;
+    }
+
+    /**
+     * 票种变更后清 C 端浏览缓存（★ 2026-10-14：接上此前全仓零调用的
+     * {@code EventBrowseService#evictCaches}）。
+     *
+     * <p>失败只记日志不抛：业务数据已写成功，不能因为清缓存失败而回滚；
+     * 5 分钟 TTL 是最终兜底。
+     */
+    private void evictBrowseCache(Long eventId) {
+        if (eventId == null) {
+            return;
+        }
+        try {
+            eventBrowseService.evictCaches(eventId);
+        } catch (Exception ex) {
+            log.warn("清活动浏览缓存失败（业务写入已成功，等 TTL 过期即可）：eventId={}", eventId, ex);
+        }
     }
 
     // ==================== 查询（TT-01/02/07） ====================
@@ -167,6 +192,7 @@ public class TicketTypeService {
         if (ticketTypeMapper.updateById(patch) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
         }
+        evictBrowseCache(tt.getEventId());
     }
 
     /** TT-05：状态变更（开售/停售/回草稿）。开售需活动已上架；幂等。 */
@@ -190,6 +216,8 @@ public class TicketTypeService {
                     ? entry : tt.getDescription() + "\n" + entry);
         }
         ticketTypeMapper.updateById(tt);
+        // 开售/停售直接影响 C 端可售票种，必须立即失效
+        evictBrowseCache(tt.getEventId());
         return tt;
     }
 
@@ -208,6 +236,8 @@ public class TicketTypeService {
         tt.setSort(sort);
         tt.setUpdatedBy(operatorId);
         ticketTypeMapper.updateById(tt);
+        // 排序即 C 端票种标签展示顺序，必须失效
+        evictBrowseCache(tt.getEventId());
         return tt;
     }
 
@@ -232,6 +262,8 @@ public class TicketTypeService {
         }
         tt.setUpdatedBy(operatorId);
         ticketTypeMapper.updateById(tt);
+        // 改价是高影响操作：C 端缓存里的旧价必须立刻失效
+        evictBrowseCache(tt.getEventId());
         return tt;
     }
 
@@ -260,6 +292,8 @@ public class TicketTypeService {
         if (ticketTypeMapper.updateById(tt) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
         }
+        // 场次绑定关系变化会影响详情页与场次列表的票种聚合，必须失效
+        evictBrowseCache(tt.getEventId());
     }
 
     // ==================== 库存调整（TT-06，★ 必写流水） ====================
@@ -340,6 +374,9 @@ public class TicketTypeService {
         log.setOperatorName(operatorName);
         log.setOperateTime(LocalDateTime.now());
         stockAdjustLogMapper.insert(log);
+        // 运营手动调库存后，C 端「可售 / 售罄」的展示必须立刻刷新
+        // （注意：此处不能写 log.warn —— 本方法内的 log 是上面那个 StockAdjustLog 局部变量）
+        evictBrowseCache(tt.getEventId());
         return log;
     }
 

@@ -14,6 +14,8 @@ import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.event.model.EventCopyResult;
 import java.util.ArrayDeque;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,16 +42,46 @@ import java.util.Map;
 @Service
 public class EventService {
 
+    private static final Logger log = LoggerFactory.getLogger(EventService.class);
+
     private final EventMapper eventMapper;
     private final EventSessionMapper eventSessionMapper;
     private final TicketTypeMapper ticketTypeMapper;
+    private final EventBrowseService eventBrowseService;
 
     public EventService(EventMapper eventMapper,
                         EventSessionMapper eventSessionMapper,
-                        TicketTypeMapper ticketTypeMapper) {
+                        TicketTypeMapper ticketTypeMapper,
+                        EventBrowseService eventBrowseService) {
         this.eventMapper = eventMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.ticketTypeMapper = ticketTypeMapper;
+        this.eventBrowseService = eventBrowseService;
+    }
+
+    /**
+     * 活动变更后清 C 端浏览缓存。
+     *
+     * <p>★ 2026-10-14：{@code EventBrowseService#evictCaches} 此前<b>全仓零调用</b>，
+     * 缓存失效链路是断的。现在由本服务的写操作接上。
+     *
+     * <p><b>为什么失败只记日志不抛</b>：业务数据已经写成功了，
+     * 此时因为「清缓存失败」而回滚整个事务是得不偿失的 ——
+     * 缓存有 5 分钟 TTL 兜底，最多脏 5 分钟，不会永久脏读。
+     *
+     * <p><b>为什么下单/支付不走这里</b>：库存高频变化（每次下单都变），
+     * 若每次都清缓存会让缓存彻底失效；且订单链路<b>刻意直查 DB</b>以保证成交价准确
+     * （见 {@code EventBrowseService} 类注释）。那部分交给 TTL 自然过期。
+     */
+    private void evictBrowseCache(Long eventId) {
+        if (eventId == null) {
+            return;
+        }
+        try {
+            eventBrowseService.evictCaches(eventId);
+        } catch (Exception ex) {
+            log.warn("清活动浏览缓存失败（业务写入已成功，等 TTL 过期即可）：eventId={}", eventId, ex);
+        }
     }
 
     // ==================== 活动（EVT-01 ~ EVT-07） ====================
@@ -115,6 +147,8 @@ public class EventService {
         if (eventMapper.updateById(patch) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
         }
+        // 标题/封面/时间/地址等都可能变了，C 端详情与列表需要立刻看到
+        evictBrowseCache(id);
     }
 
     /** EVT-05：删除活动。有票种即拒绝（订单校验待 order 模块落地后补齐）；幂等。 */
@@ -131,7 +165,11 @@ public class EventService {
         }
         // TODO order 模块落地后：存在关联订单同样拒绝（41016）
         eventMapper.deleteById(id); // 逻辑删除；场次随活动仅逻辑保留（无物理级联）
+        evictBrowseCache(id);
     }
+
+    // 说明：createEvent / copyEvent 产出的是 DRAFT 活动，不进入 C 端 ON_SALE 列表、
+    // 详情也不可见，因此**不需要**清缓存（清了也没有对应 key 可清）。
 
     // ==================== 活动复制（EVT-14，ADM-C08） ====================
 
@@ -282,6 +320,8 @@ public class EventService {
         event.setPublishTime(LocalDateTime.now());
         event.setOffShelfTime(null);
         eventMapper.updateById(event);
+        // 上架后活动立即进入 C 端 ON_SALE 列表，必须让列表缓存失效
+        evictBrowseCache(id);
         return event;
     }
 
@@ -299,6 +339,8 @@ public class EventService {
         event.setOffShelfTime(LocalDateTime.now());
         event.setRemark(appendReason(event.getRemark(), "【下架】" + reason));
         eventMapper.updateById(event);
+        // 下架后应立即从 C 端列表消失（但详情仍可见，用于已购票用户查看）
+        evictBrowseCache(id);
         return event;
     }
 
@@ -332,6 +374,8 @@ public class EventService {
         session.setCreatedBy(operatorId);
         session.setUpdatedBy(operatorId);
         eventSessionMapper.insert(session);
+        // 场次列表/详情都内嵌场次，新增后必须失效
+        evictBrowseCache(eventId);
         return session.getId();
     }
 
@@ -347,6 +391,8 @@ public class EventService {
         if (eventSessionMapper.updateById(patch) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
         }
+        // 场次时间/容量变更会影响详情页与票种 soldOut 推导，必须失效
+        evictBrowseCache(session.getEventId());
     }
 
     /** EVT-11：删除场次。有票种绑定即拒绝；无引用物理语义的逻辑删除。 */
@@ -359,6 +405,7 @@ public class EventService {
             throw new BizException(EventErrorCode.EVENT_IN_USE);
         }
         eventSessionMapper.deleteById(sessionId); // 逻辑删除
+        evictBrowseCache(session.getEventId());
     }
 
     // ==================== 活动审核（EVT-12 / EVT-13，ADM-C07） ====================
@@ -419,6 +466,8 @@ public class EventService {
         }
         event.setUpdatedBy(operatorId);
         eventMapper.updateById(event);
+        // 审核通过会直接置 ON_SALE（进入 C 端列表），驳回退回 DRAFT —— 两种都要失效
+        evictBrowseCache(id);
         return event;
     }
 

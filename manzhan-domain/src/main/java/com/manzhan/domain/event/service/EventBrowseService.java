@@ -19,6 +19,9 @@ import com.manzhan.domain.event.model.EventVenueMapView;
 import com.manzhan.domain.event.model.TicketTypeView;
 import com.manzhan.domain.signup.entity.SignupItem;
 import com.manzhan.domain.signup.mapper.SignupItemMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -49,6 +52,8 @@ import java.util.List;
 @Service
 public class EventBrowseService {
 
+    private static final Logger log = LoggerFactory.getLogger(EventBrowseService.class);
+
     /** 活动列表缓存 TTL（分钟）：读多写少、允许短暂不一致 */
     private static final int LIST_CACHE_MINUTES = 5;
 
@@ -71,6 +76,44 @@ public class EventBrowseService {
         this.ticketTypeMapper = ticketTypeMapper;
         this.signupItemMapper = signupItemMapper;
         this.redisTemplate = redisTemplate;
+    }
+
+    /**
+     * 活动浏览缓存抽象。
+     *
+     * <p><b>为什么是接口而不是直接用 Redis</b>：domain 层不持有 JSON 库
+     * （对象 ⇄ 字符串的序列化属于 Web 层职责）。把转换交给实现方
+     * （api-c 的 {@code RedisEventViewCache}），domain 只表达
+     * 「我要按 key 存取这些视图对象」这一意图。
+     * 这与 {@code PayService.PrepayCache} 的既有做法一致。
+     */
+    public interface ViewCache {
+
+        /** 读缓存并反序列化；未命中、缓存损坏或 Redis 异常时一律返回 {@code null}（降级为直查 DB）。 */
+        <T> T get(String key, Class<T> type);
+
+        /** 读缓存并反序列化为列表；语义同 {@link #get}。 */
+        <T> List<T> getList(String key, Class<T> elementType);
+
+        /** 序列化并写入缓存。 */
+        void put(String key, Object value, Duration ttl);
+
+        /** 删除若干 key。 */
+        void delete(String... keys);
+    }
+
+    /** 活动浏览缓存（可选组件；由 Web 层注入，未注入时全部直查 DB）。 */
+    private ViewCache viewCache;
+
+    /**
+     * 注入活动浏览缓存（<b>可选</b>）。
+     *
+     * <p>{@code required = false}：管理端与测试环境没有该 Bean，必须仍能启动。
+     * 未注入时退化为「每次直查 DB」—— 功能正确，只是少了读加速。
+     */
+    @Autowired(required = false)
+    public void setViewCache(ViewCache viewCache) {
+        this.viewCache = viewCache;
     }
 
     // ==================== API-C-005 活动列表 ====================
@@ -124,6 +167,26 @@ public class EventBrowseService {
      * 仍可见（契约 3.5.3「下架不阻断核销」）；完全不存在才抛 41005。
      */
     public EventDetailView detail(Long eventId) {
+        // ★ 2026-10-14：补上缓存读写。此前本类只定义了 cache key 与 evict 方法，
+        //   从未真正 set/get 过（且 evictCaches 全仓零调用）—— 活动详情是 C 端最高频的
+        //   读入口，秒杀期间所有用户都在刷它，却一直在直查 DB。
+        EventDetailView cached = cacheGet(detailCacheKey(eventId), EventDetailView.class);
+        if (cached != null) {
+            return cached;
+        }
+        EventDetailView view = buildDetail(eventId);
+        cachePut(detailCacheKey(eventId), view, detailCacheTtl());
+        return view;
+    }
+
+    /**
+     * 详情组装（不带缓存，由 {@link #detail} 包一层）。
+     *
+     * <p>拆开是为了让「缓存读写」与「业务组装」互不干扰：
+     * 组装过程还会调用 {@link #listSessions} / {@link #listTicketTypes}，
+     * 二者各自也带缓存 —— 命中时几乎零成本。
+     */
+    private EventDetailView buildDetail(Long eventId) {
         Event event = requireEvent(eventId);
         List<EventSessionView> allSessions = listSessions(eventId);
         // 契约 API-C-006：详情内嵌「仅 isEnabled = true 的场次」；停用场次由 007 单独返回
@@ -197,6 +260,20 @@ public class EventBrowseService {
 
     /** 场次列表（含已停用，但标记 {@code enabled=false} 供前端置灰）。 */
     public List<EventSessionView> listSessions(Long eventId) {
+        List<EventSessionView> cached = cacheGetList(sessionsCacheKey(eventId), EventSessionView.class);
+        if (cached != null) {
+            return cached;
+        }
+        List<EventSessionView> views = buildSessions(eventId);
+        // 空列表不写缓存：空结果是少数场景，而缓存空值还需一套额外的「空值短 TTL」策略
+        if (!views.isEmpty()) {
+            cachePut(sessionsCacheKey(eventId), views, detailCacheTtl());
+        }
+        return views;
+    }
+
+    /** 场次组装（不带缓存，由 {@link #listSessions} 包一层）。 */
+    private List<EventSessionView> buildSessions(Long eventId) {
         List<EventSession> sessions = eventSessionMapper.selectList(
                 new LambdaQueryWrapper<EventSession>()
                         .eq(EventSession::getEventId, eventId)
@@ -236,6 +313,26 @@ public class EventBrowseService {
      * @param sessionId 场次过滤（null = 全部）
      */
     public List<TicketTypeView> listTicketTypes(Long eventId, Long sessionId) {
+        // 只缓存「全量票种」这一种形态（sessionId == null）：
+        // 带 sessionId 的查询组合多、返回行数少，直查 DB 成本很低；
+        // 缓存它反而要按前缀失效，得不偿失。
+        if (sessionId != null) {
+            return buildTicketTypes(eventId, sessionId);
+        }
+        String key = ticketTypesCacheKey(eventId);
+        List<TicketTypeView> cached = cacheGetList(key, TicketTypeView.class);
+        if (cached != null) {
+            return cached;
+        }
+        List<TicketTypeView> views = buildTicketTypes(eventId, null);
+        if (!views.isEmpty()) {
+            cachePut(key, views, detailCacheTtl());
+        }
+        return views;
+    }
+
+    /** 票种组装（不带缓存，由 {@link #listTicketTypes} 包一层）。 */
+    private List<TicketTypeView> buildTicketTypes(Long eventId, Long sessionId) {
         LambdaQueryWrapper<TicketType> wrapper = new LambdaQueryWrapper<TicketType>()
                 .eq(TicketType::getEventId, eventId)
                 .ne(TicketType::getStatus, TicketType.STATUS_DRAFT)
@@ -349,6 +446,11 @@ public class EventBrowseService {
         return RedisPrefix.BIZ + "cache:event:sessions:" + eventId;
     }
 
+    /** 全量票种列表缓存 key（仅 {@code sessionId == null} 的形态使用）。 */
+    public static String ticketTypesCacheKey(Long eventId) {
+        return RedisPrefix.BIZ + "cache:event:ticket-types:" + eventId;
+    }
+
     /** 列表缓存 TTL。 */
     public static Duration listCacheTtl() {
         return Duration.ofMinutes(LIST_CACHE_MINUTES);
@@ -359,10 +461,63 @@ public class EventBrowseService {
         return Duration.ofMinutes(DETAIL_CACHE_MINUTES);
     }
 
-    /** 清空活动相关缓存（管理端改动活动 / 场次 / 票种后调用）。 */
+    /**
+     * 清空活动相关缓存（管理端改动活动 / 场次 / 票种后调用）。
+     *
+     * <p>★ 2026-10-14：本方法此前<b>全仓零调用</b>（定义了但没人接）——
+     * 也就是说缓存失效链路是断的。现已由 {@code EventService} 与
+     * {@code TicketTypeService} 的写操作接入。
+     */
     public void evictCaches(Long eventId) {
-        redisTemplate.delete(detailCacheKey(eventId));
-        redisTemplate.delete(sessionsCacheKey(eventId));
-        redisTemplate.delete(listCacheKey());
+        if (eventId == null) {
+            return;
+        }
+        cacheDelete(detailCacheKey(eventId), sessionsCacheKey(eventId),
+                ticketTypesCacheKey(eventId), listCacheKey());
+    }
+
+    // ==================== 缓存读写（全部容错；任何异常都降级为直查 DB） ====================
+
+    private <T> T cacheGet(String key, Class<T> type) {
+        if (viewCache == null) {
+            return null;
+        }
+        try {
+            return viewCache.get(key, type);
+        } catch (Exception ex) {
+            log.warn("读活动缓存失败，降级直查 DB：key={}", key, ex);
+            return null;
+        }
+    }
+
+    private <T> List<T> cacheGetList(String key, Class<T> elementType) {
+        if (viewCache == null) {
+            return null;
+        }
+        try {
+            return viewCache.getList(key, elementType);
+        } catch (Exception ex) {
+            log.warn("读活动列表缓存失败，降级直查 DB：key={}", key, ex);
+            return null;
+        }
+    }
+
+    private void cachePut(String key, Object value, Duration ttl) {
+        if (viewCache == null) {
+            return;
+        }
+        try {
+            viewCache.put(key, value, ttl);
+        } catch (Exception ex) {
+            log.warn("写活动缓存失败（不影响本次返回）：key={}", key, ex);
+        }
+    }
+
+    private void cacheDelete(String... keys) {
+        try {
+            redisTemplate.delete(java.util.Arrays.asList(keys));
+        } catch (Exception ex) {
+            log.warn("清活动缓存失败：keys={}", java.util.Arrays.toString(keys), ex);
+        }
     }
 }

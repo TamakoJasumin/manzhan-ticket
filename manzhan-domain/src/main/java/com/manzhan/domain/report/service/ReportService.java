@@ -76,6 +76,16 @@ public class ReportService {
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
+    /** SQL 字面量用的日期时间格式（{@code yyyy-MM-dd HH:mm:ss}，MySQL / MariaDB 可直接解析）。 */
+    private static final DateTimeFormatter SQL_DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** 场次维度的核销聚合（{@code verified} = 去重票数，{@code entry} = 入场人次）。 */
+    private record SessionVerifyAgg(long verified, long entry) {
+    }
+
+    /** 空聚合（场次无核销记录时的兜底值）。 */
+    private static final SessionVerifyAgg EMPTY_VERIFY_AGG = new SessionVerifyAgg(0L, 0L);
+
     /** 已支付订单状态（与 OrderService 保持一致） */
     private static final List<String> PAID_ORDER_STATUSES = List.of(
             Order.STATUS_PAID, Order.STATUS_REFUND_APPLYING,
@@ -115,28 +125,45 @@ public class ReportService {
 
     public Map<String, Object> overview(Long eventId, Long sessionId,
                                         LocalDateTime startTime, LocalDateTime endTime) {
-        LambdaQueryWrapper<Order> ow = baseOrderWrapper(eventId, startTime, endTime);
-        List<Order> orders = orderMapper.selectList(ow);
-        long salesAmount = orders.stream()
-                .mapToLong(o -> o.getPaidAmount() == null ? 0 : o.getPaidAmount()).sum();
-        long payOrderCount = orders.stream()
-                .filter(o -> o.getPayTime() != null).count();
-
-        // 票券口径
-        LambdaQueryWrapper<Ticket> tw = new LambdaQueryWrapper<>();
-        if (eventId != null) {
-            tw.eq(Ticket::getEventId, eventId);
+        // ★ 2026-10-14 改造（原实现：对 order / ticket 各做一次全量 selectList，
+        //   再在 JVM 里 stream 求和计数）。
+        //   看板每 60 秒轮询本接口，10 万级订单下等于「每分钟把整表拉进堆内存」，
+        //   是明确的容量炸点。改为 SQL 聚合后，数据库只回一行汇总值，
+        //   网络传输与堆占用从 O(行数) 降到 O(1)。
+        long salesAmount;
+        long orderCount;
+        long payOrderCount;
+        {
+            QueryWrapper<Order> ow = new QueryWrapper<>();
+            ow.select("IFNULL(SUM(paid_amount), 0) AS salesAmount",
+                    "COUNT(*) AS orderCount",
+                    "SUM(CASE WHEN pay_time IS NOT NULL THEN 1 ELSE 0 END) AS paidOrderCount");
+            applyOrderScope(ow, eventId, startTime, endTime);
+            Map<String, Object> agg = firstRow(orderMapper.selectMaps(ow));
+            salesAmount = longOf(agg.get("salesAmount"));
+            orderCount = longOf(agg.get("orderCount"));
+            payOrderCount = longOf(agg.get("paidOrderCount"));
         }
-        if (sessionId != null) {
-            tw.eq(Ticket::getSessionId, sessionId);
-        }
-        List<Ticket> tickets = ticketMapper.selectList(tw);
-        long issued = tickets.stream()
-                .filter(t -> !Ticket.STATUS_VOIDED.equals(t.getStatus())).count();
-        long voided = tickets.stream()
-                .filter(t -> Ticket.STATUS_VOIDED.equals(t.getStatus())).count();
 
-        // 核销口径
+        // 票券口径：已出票 = 全部 − 已作废（同为 SQL 侧一次算完）
+        long issued;
+        long voided;
+        {
+            QueryWrapper<Ticket> tw = new QueryWrapper<>();
+            tw.select("SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS voided",
+                    "SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS issued");
+            if (eventId != null) {
+                tw.eq("event_id", eventId);
+            }
+            if (sessionId != null) {
+                tw.eq("session_id", sessionId);
+            }
+            Map<String, Object> agg = firstRow(ticketMapper.selectMaps(tw));
+            issued = longOf(agg.get("issued"));
+            voided = longOf(agg.get("voided"));
+        }
+
+        // 核销口径（原本就是 selectCount，无需改动）
         QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
         vw.eq("is_revoked", 0);
         if (eventId != null) {
@@ -157,8 +184,8 @@ public class ReportService {
 
         Map<String, Object> m = new HashMap<>();
         m.put("salesAmount", salesAmount);
-        m.put("orderCount", orders.size());
-        m.put("paidOrderCount", payOrderCount);
+        m.put("orderCount", (int) orderCount);
+        m.put("paidOrderCount", (int) payOrderCount);
         m.put("ticketCount", issued);
         m.put("verifyRate", verifyRate);
         m.put("signupCount", signupCount == null ? 0 : signupCount);
@@ -171,90 +198,143 @@ public class ReportService {
 
     // ==================== DASH-02 销售趋势 ====================
 
-    /** 趋势：按支付成功日/时聚合（内存分组，订单量级可控；量大后可改 SQL groupBy）。 */
+    /**
+     * 趋势：按支付成功日/时聚合。
+     *
+     * <p>★ 2026-10-14 改造：原实现全量取订单后在内存用 TreeMap 分组，
+     * 改为 SQL {@code GROUP BY} 时间桶 —— 分组、求和、排序全部下沉到数据库，
+     * 返回行数从「订单总数」降到「时间桶数」（小时粒度最多几十行）。
+     */
     public List<Map<String, Object>> salesTrend(Long eventId, LocalDateTime startTime,
                                                 LocalDateTime endTime, String granularity) {
-        LambdaQueryWrapper<Order> ow = baseOrderWrapper(eventId, startTime, endTime);
-        ow.isNotNull(Order::getPayTime);
-        List<Order> orders = orderMapper.selectList(ow);
         boolean byHour = !"DAY".equals(granularity);
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern(byHour ? "yyyy-MM-dd HH:00" : "yyyy-MM-dd");
-        Map<String, long[]> grouped = new java.util.TreeMap<>();
-        for (Order o : orders) {
-            String key = o.getPayTime().format(fmt);
-            long[] agg = grouped.computeIfAbsent(key, k -> new long[2]);
-            agg[0] += o.getPaidAmount() == null ? 0 : o.getPaidAmount();
-            agg[1] += 1;
-        }
+        String bucket = byHour
+                ? "DATE_FORMAT(pay_time, '%Y-%m-%d %H:00')"
+                : "DATE_FORMAT(pay_time, '%Y-%m-%d')";
+
+        QueryWrapper<Order> ow = new QueryWrapper<>();
+        ow.select(bucket + " AS time",
+                "IFNULL(SUM(paid_amount), 0) AS salesAmount",
+                "COUNT(*) AS orderCount");
+        applyOrderScope(ow, eventId, startTime, endTime);
+        ow.isNotNull("pay_time");
+        ow.groupBy(bucket);
+        // 原实现用 TreeMap 保证按时间升序，这里用 ORDER BY 等价替代
+        ow.orderByAsc(bucket);
+
         List<Map<String, Object>> list = new ArrayList<>();
-        grouped.forEach((time, agg) -> list.add(Map.of(
-                "time", time,
-                "salesAmount", agg[0],
-                "orderCount", (int) agg[1])));
+        for (Map<String, Object> row : orderMapper.selectMaps(ow)) {
+            Object time = row.get("time");
+            list.add(Map.of(
+                    "time", time == null ? "" : time.toString(),
+                    "salesAmount", longOf(row.get("salesAmount")),
+                    "orderCount", (int) longOf(row.get("orderCount"))));
+        }
         return list;
     }
 
     // ==================== RPT-01 销售日报 ====================
 
+    /**
+     * RPT-01 销售日报。
+     *
+     * <p>★ 2026-10-14 改造：原实现取全量订单（还要再取两遍退款）后在内存分组求和；
+     * 改为 SQL 聚合 + {@code GROUP BY} 日期桶。
+     *
+     * <p><b>刻意保留的一处口径不一致</b>：退款「总额」用
+     * {@code actual_amount ?? apply_amount}，而按日分组用的是 {@code IFNULL(actual_amount, 0)}
+     * （即不退化到 apply_amount）。这是改造前就存在的差异，本次<b>原样保留</b>——
+     * 报表口径的调整应当是一次有意识的业务决策，不该混在性能重构里顺手改掉。
+     */
     public Map<String, Object> salesDaily(String startDate, String endDate, Long eventId,
                                           String granularity) {
         LocalDateTime start = java.time.LocalDate.parse(startDate).atStartOfDay();
         LocalDateTime end = java.time.LocalDate.parse(endDate).atTime(23, 59, 59);
-        // 销售侧（按支付成功日归集）
-        LambdaQueryWrapper<Order> ow = baseOrderWrapper(eventId, start, end);
-        List<Order> orders = orderMapper.selectList(ow);
-        long placeOrderCount = orders.size();
-        List<Order> paid = orders.stream().filter(o -> o.getPayTime() != null).toList();
-        long salesAmount = paid.stream()
-                .mapToLong(o -> o.getPaidAmount() == null ? 0 : o.getPaidAmount()).sum();
 
-        // 退款侧（按退款成功日归集；actual_amount 空按 apply_amount 计）
-        QueryWrapper<RefundApply> rw = new QueryWrapper<>();
-        rw.eq("status", RefundApply.STATUS_REFUNDED);
-        rw.ge("refund_time", start).le("refund_time", end);
-        if (eventId != null) {
-            rw.eq("event_id", eventId);
-        }
-        long refundAmount = refundApplyMapper.selectList(rw).stream()
-                .mapToLong(r -> r.getActualAmount() == null
-                        ? (r.getApplyAmount() == null ? 0 : r.getApplyAmount()) : r.getActualAmount())
-                .sum();
+        // ---- 销售侧（范围口径与原实现一致：按 order.created_at 圈定，再筛 pay_time 非空）----
+        QueryWrapper<Order> sumWrapper = new QueryWrapper<>();
+        sumWrapper.select(
+                "COUNT(*) AS placeOrderCount",
+                "SUM(CASE WHEN pay_time IS NOT NULL THEN 1 ELSE 0 END) AS paidOrderCount",
+                "IFNULL(SUM(CASE WHEN pay_time IS NOT NULL THEN paid_amount ELSE 0 END), 0) AS salesAmount");
+        applyOrderScope(sumWrapper, eventId, start, end);
+        Map<String, Object> orderAgg = firstRow(orderMapper.selectMaps(sumWrapper));
+        long placeOrderCount = longOf(orderAgg.get("placeOrderCount"));
+        long paidOrderCount = longOf(orderAgg.get("paidOrderCount"));
+        long salesAmount = longOf(orderAgg.get("salesAmount"));
 
         boolean byMonth = "MONTH".equals(granularity);
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern(byMonth ? "yyyy-MM" : "yyyy-MM-dd");
-        Map<String, long[]> grouped = new java.util.TreeMap<>();
-        for (Order o : paid) {
-            String key = o.getPayTime().format(fmt);
-            long[] agg = grouped.computeIfAbsent(key, k -> new long[2]);
-            agg[0] += o.getPaidAmount() == null ? 0 : o.getPaidAmount();
-            agg[1] += 1;
+        String bucket = byMonth ? "DATE_FORMAT(pay_time, '%Y-%m')" : "DATE_FORMAT(pay_time, '%Y-%m-%d')";
+
+        // ---- 按日/月聚合销售额与订单数 ----
+        QueryWrapper<Order> dailyWrapper = new QueryWrapper<>();
+        dailyWrapper.select(bucket + " AS date",
+                "IFNULL(SUM(paid_amount), 0) AS salesAmount",
+                "COUNT(*) AS orderCount");
+        applyOrderScope(dailyWrapper, eventId, start, end);
+        dailyWrapper.isNotNull("pay_time");
+        dailyWrapper.groupBy(bucket);
+        dailyWrapper.orderByAsc(bucket);
+        List<Map<String, Object>> dailyRows = orderMapper.selectMaps(dailyWrapper);
+
+        // ---- 退款侧：总额（actual ?? apply）与按日（仅 actual）分两次算，复刻原口径 ----
+        QueryWrapper<RefundApply> refundSumWrapper = new QueryWrapper<>();
+        refundSumWrapper.select("IFNULL(SUM(CASE WHEN actual_amount IS NULL "
+                + "THEN IFNULL(apply_amount, 0) ELSE actual_amount END), 0) AS refundAmount");
+        refundSumWrapper.eq("status", RefundApply.STATUS_REFUNDED);
+        refundSumWrapper.ge("refund_time", start).le("refund_time", end);
+        if (eventId != null) {
+            refundSumWrapper.eq("event_id", eventId);
         }
+        long refundAmount = longOf(firstRow(refundApplyMapper.selectMaps(refundSumWrapper))
+                .get("refundAmount"));
+
+        String refundBucket = byMonth
+                ? "DATE_FORMAT(refund_time, '%Y-%m')" : "DATE_FORMAT(refund_time, '%Y-%m-%d')";
+        QueryWrapper<RefundApply> refundDailyWrapper = new QueryWrapper<>();
+        refundDailyWrapper.select(refundBucket + " AS date",
+                "IFNULL(SUM(actual_amount), 0) AS refundAmount");
+        refundDailyWrapper.eq("status", RefundApply.STATUS_REFUNDED);
+        refundDailyWrapper.ge("refund_time", start).le("refund_time", end);
+        if (eventId != null) {
+            refundDailyWrapper.eq("event_id", eventId);
+        }
+        refundDailyWrapper.groupBy(refundBucket);
         Map<String, Long> refundByDay = new HashMap<>();
-        refundApplyMapper.selectList(rw).forEach(r -> {
-            LocalDateTime t = r.getRefundTime();
-            if (t != null) {
-                refundByDay.merge(t.format(fmt), r.getActualAmount() == null ? 0L : r.getActualAmount(), Long::sum);
+        for (Map<String, Object> row : refundApplyMapper.selectMaps(refundDailyWrapper)) {
+            Object date = row.get("date");
+            if (date != null) {
+                refundByDay.put(date.toString(), longOf(row.get("refundAmount")));
             }
-        });
+        }
+
+        // 行集合以「有支付的日期」为准（与原实现一致：有退款无支付的日期不单独出行）
         List<Map<String, Object>> list = new ArrayList<>();
-        grouped.forEach((date, agg) -> {
-            long refund = refundByDay.getOrDefault(date, 0L);
-            Map<String, Object> row = new HashMap<>();
-            row.put("date", date);
-            row.put("salesAmount", agg[0]);
-            row.put("orderCount", (int) agg[1]);
-            row.put("refundAmount", refund);
-            row.put("netIncome", agg[0] - refund);
-            list.add(row);
-        });
+        for (Map<String, Object> row : dailyRows) {
+            Object date = row.get("date");
+            if (date == null) {
+                continue;
+            }
+            String dateKey = date.toString();
+            long daySales = longOf(row.get("salesAmount"));
+            long refund = refundByDay.getOrDefault(dateKey, 0L);
+            Map<String, Object> line = new HashMap<>();
+            line.put("date", dateKey);
+            line.put("salesAmount", daySales);
+            line.put("orderCount", (int) longOf(row.get("orderCount")));
+            line.put("refundAmount", refund);
+            line.put("netIncome", daySales - refund);
+            list.add(line);
+        }
+
         long ticketCount = countSoldTickets(eventId);
         BigDecimal payRate = placeOrderCount == 0 ? null
-                : BigDecimal.valueOf(paid.size())
+                : BigDecimal.valueOf(paidOrderCount)
                 .divide(BigDecimal.valueOf(placeOrderCount), 4, java.math.RoundingMode.HALF_UP);
         Map<String, Object> summary = new HashMap<>();
         summary.put("salesAmount", salesAmount);
-        summary.put("orderCount", paid.size());
-        summary.put("placeOrderCount", placeOrderCount);
+        summary.put("orderCount", (int) paidOrderCount);
+        summary.put("placeOrderCount", (int) placeOrderCount);
         summary.put("payRate", payRate);
         summary.put("refundAmount", refundAmount);
         summary.put("netIncome", salesAmount - refundAmount);
@@ -264,82 +344,85 @@ public class ReportService {
 
     // ==================== RPT-02 核销报表 ====================
 
+    /**
+     * RPT-02 核销报表。
+     *
+     * <p>★ 2026-10-14 改造：原实现取全量核销记录 + 全量票券后在内存分组、去重、计数；
+     * 改为 SQL {@code GROUP BY} + {@code COUNT(DISTINCT ticket_id)}。
+     * 核销记录是全部业务表里行数增长最快的（VIP 多次入场一人可产生多条），
+     * 原写法在 10 万级下最危险。
+     */
     public Map<String, Object> verifyReport(Long eventId, Long sessionId,
                                             LocalDateTime startTime, LocalDateTime endTime,
                                             String groupBy, boolean abnormalOnly) {
-        QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
-        vw.eq("is_revoked", abnormalOnly ? 1 : 0);
-        if (eventId != null) {
-            vw.eq("event_id", eventId);
-        }
-        if (sessionId != null) {
-            vw.eq("session_id", sessionId);
-        }
-        if (startTime != null) {
-            vw.ge("verify_time", startTime);
-        }
-        if (endTime != null) {
-            vw.le("verify_time", endTime);
-        }
-        List<VerifyRecord> records = verifyRecordMapper.selectList(vw);
+        // ---- 汇总：四类计数全部下沉到 SQL ----
+        QueryWrapper<VerifyRecord> sumWrapper = new QueryWrapper<>();
+        sumWrapper.select("COUNT(DISTINCT ticket_id) AS verifyCount",
+                "COUNT(*) AS entryCount",
+                "IFNULL(SUM(is_revoked), 0) AS abnormalCount");
+        applyVerifyScope(sumWrapper, eventId, sessionId, startTime, endTime, abnormalOnly);
+        Map<String, Object> agg = firstRow(verifyRecordMapper.selectMaps(sumWrapper));
+        long verifyCount = longOf(agg.get("verifyCount"));
+        long entryCount = longOf(agg.get("entryCount"));
+        long abnormalCount = longOf(agg.get("abnormalCount"));
 
-        long verifyCount = records.stream()
-                .map(VerifyRecord::getTicketId).distinct().count();
-        long entryCount = records.size();
-        long abnormalCount = records.stream()
-                .filter(VerifyRecord::getIsRevoked).count();
-
-        // 核销率 = 已核销 / (已出票 − 已作废)
-        LambdaQueryWrapper<Ticket> tw = new LambdaQueryWrapper<>();
+        // ---- 核销率 = 已核销票券 / (已出票 − 已作废)；票券只按 event 圈定（与原实现一致）----
+        QueryWrapper<Ticket> tw = new QueryWrapper<>();
+        tw.select("SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS issued");
         if (eventId != null) {
-            tw.eq(Ticket::getEventId, eventId);
+            tw.eq("event_id", eventId);
         }
-        List<Ticket> tickets = ticketMapper.selectList(tw);
-        long issued = tickets.stream()
-                .filter(t -> !Ticket.STATUS_VOIDED.equals(t.getStatus())).count();
+        long issued = longOf(firstRow(ticketMapper.selectMaps(tw)).get("issued"));
         BigDecimal verifyRate = issued == 0 ? null
                 : BigDecimal.valueOf(verifyCount).divide(BigDecimal.valueOf(issued), 4,
                 java.math.RoundingMode.HALF_UP);
 
-        // 分组明细
-        Map<String, List<VerifyRecord>> groups = new java.util.LinkedHashMap<>();
-        for (VerifyRecord r : records) {
-            String key;
-            if ("VERIFIER".equals(groupBy)) {
-                key = String.valueOf(r.getVerifyAdminId());
-            } else if ("HOUR".equals(groupBy)) {
-                key = r.getVerifyTime() == null ? "unknown"
-                        : r.getVerifyTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:00"));
-            } else {
-                key = String.valueOf(r.getSessionId());
-            }
-            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+        // ---- 分组明细 ----
+        String groupExpr;
+        if ("VERIFIER".equals(groupBy)) {
+            groupExpr = "verify_admin_id";
+        } else if ("HOUR".equals(groupBy)) {
+            groupExpr = "DATE_FORMAT(verify_time, '%Y-%m-%d %H:00')";
+        } else {
+            groupExpr = "session_id";
         }
+        QueryWrapper<VerifyRecord> groupWrapper = new QueryWrapper<>();
+        // 核销人姓名取其分组内任一值（同一 admin_id 对应的姓名必然相同）
+        groupWrapper.select(groupExpr + " AS groupKey",
+                ("VERIFIER".equals(groupBy) ? "MAX(verify_admin_name)" : "NULL") + " AS groupName",
+                "COUNT(DISTINCT ticket_id) AS verifyCount",
+                "COUNT(*) AS entryCount",
+                "IFNULL(SUM(is_revoked), 0) AS abnormalCount");
+        applyVerifyScope(groupWrapper, eventId, sessionId, startTime, endTime, abnormalOnly);
+        groupWrapper.groupBy(groupExpr);
+        groupWrapper.orderByAsc(groupExpr);
+
         List<Map<String, Object>> list = new ArrayList<>();
-        groups.forEach((key, rs) -> {
+        for (Map<String, Object> row : verifyRecordMapper.selectMaps(groupWrapper)) {
+            Object keyObj = row.get("groupKey");
+            // 原实现用 String.valueOf(...)，对 null 得到字符串 "null" —— 保持一致
+            String key = keyObj == null ? "null" : keyObj.toString();
             String groupName;
             if ("VERIFIER".equals(groupBy)) {
-                groupName = rs.get(0).getVerifyAdminName();
+                Object name = row.get("groupName");
+                groupName = name == null ? key : name.toString();
             } else if ("SESSION".equals(groupBy)) {
-                Long sid = rs.get(0).getSessionId();
-                groupName = sid == null ? "通用票（未绑场次）"
-                        : String.valueOf(eventSessionMapper.selectById(sid).getSessionName());
+                groupName = keyObj == null ? "通用票（未绑场次）" : sessionNameOf(longOf(keyObj));
             } else {
                 groupName = key;
             }
-            Map<String, Object> row = new HashMap<>();
-            row.put("groupKey", key);
-            row.put("groupName", groupName);
-            row.put("verifyCount", rs.stream().map(VerifyRecord::getTicketId).distinct().count());
-            row.put("entryCount", rs.size());
-            row.put("abnormalCount", rs.stream()
-                    .filter(VerifyRecord::getIsRevoked).count());
-            list.add(row);
-        });
+            Map<String, Object> line = new HashMap<>();
+            line.put("groupKey", key);
+            line.put("groupName", groupName);
+            line.put("verifyCount", longOf(row.get("verifyCount")));
+            line.put("entryCount", (int) longOf(row.get("entryCount")));
+            line.put("abnormalCount", longOf(row.get("abnormalCount")));
+            list.add(line);
+        }
 
         Map<String, Object> summary = new HashMap<>();
         summary.put("verifyCount", verifyCount);
-        summary.put("entryCount", entryCount);
+        summary.put("entryCount", (int) entryCount);
         summary.put("verifyRate", verifyRate);
         summary.put("abnormalCount", abnormalCount);
         return Map.of("summary", summary, "list", list);
@@ -357,7 +440,7 @@ public class ReportService {
     public SessionReportVo sessionReport(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
         List<EventSession> sessions = loadSessions(eventId, startTime, endTime);
         Map<Long, Long> soldBySession = soldTicketCountBySession(eventId, startTime, endTime);
-        Map<Long, List<VerifyRecord>> verifyBySession = verifyRecordsBySession(eventId, startTime, endTime);
+        Map<Long, SessionVerifyAgg> verifyBySession = verifyAggBySession(eventId, startTime, endTime);
         Map<Long, Long> salesBySession = salesAmountBySession(eventId, startTime, endTime);
 
         List<SessionReportVo.SessionRow> rows = new ArrayList<>(sessions.size());
@@ -368,13 +451,9 @@ public class ReportService {
         for (EventSession session : sessions) {
             Long sessionId = session.getId();
             long sold = soldBySession.getOrDefault(sessionId, 0L);
-            List<VerifyRecord> records = verifyBySession.getOrDefault(sessionId, List.of());
-            long verified = records.stream()
-                    .map(VerifyRecord::getTicketId)
-                    .filter(Objects::nonNull)
-                    .distinct()
-                    .count();
-            long entry = records.size();
+            SessionVerifyAgg verifyAgg = verifyBySession.getOrDefault(sessionId, EMPTY_VERIFY_AGG);
+            long verified = verifyAgg.verified();
+            long entry = verifyAgg.entry();
             Long salesAmount = salesBySession.get(sessionId);
             long sales = salesAmount == null ? 0L : salesAmount;
 
@@ -649,19 +728,80 @@ public class ReportService {
 
     // ==================== 内部：通用工具（订单） ====================
 
-    private LambdaQueryWrapper<Order> baseOrderWrapper(Long eventId, LocalDateTime start,
-                                                       LocalDateTime end) {
-        LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<>();
+    /**
+     * 订单查询范围（与 {@link #baseOrderWrapper} 同口径）。
+     *
+     * <p>额外提供一份 {@code QueryWrapper} 版本，是因为 SQL 聚合需要
+     * {@code select("SUM(...) AS x")} 这种字符串片段，而该能力只在
+     * {@code QueryWrapper} 上有（{@code LambdaQueryWrapper} 的 select 只接受方法引用）。
+     */
+    private static void applyOrderScope(QueryWrapper<Order> wrapper, Long eventId,
+                                        LocalDateTime start, LocalDateTime end) {
         if (eventId != null) {
-            wrapper.eq(Order::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
         if (start != null) {
-            wrapper.ge(Order::getCreatedAt, start);
+            wrapper.ge("created_at", start);
         }
         if (end != null) {
-            wrapper.le(Order::getCreatedAt, end);
+            wrapper.le("created_at", end);
         }
-        return wrapper;
+    }
+
+    /** 取聚合结果的第一行；无行（空表）时返回空 Map，交由 {@link #longOf} 归零。 */
+    private static Map<String, Object> firstRow(List<Map<String, Object>> rows) {
+        return rows == null || rows.isEmpty() || rows.get(0) == null ? Map.of() : rows.get(0);
+    }
+
+    /**
+     * 把 SQL 聚合值安全转成 {@code long}。
+     *
+     * <p>必须容错：同一段 {@code SUM()} 在不同驱动/列类型下可能回
+     * {@code BigDecimal}（DECIMAL 列）、{@code Long}（COUNT）或 {@code null}（无行）。
+     */
+    private static long longOf(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(value.toString());
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 核销记录查询范围（汇总与分组两处共用，保证两次查询的条件严格一致）。
+     *
+     * <p>抽出来是刻意的：汇总与明细若各写一遍 where，任何一次修改漏改另一处，
+     * 都会造成「明细加总 ≠ 汇总」这类最难发现的报表错误。
+     */
+    private static void applyVerifyScope(QueryWrapper<VerifyRecord> wrapper, Long eventId,
+                                         Long sessionId, LocalDateTime startTime,
+                                         LocalDateTime endTime, boolean abnormalOnly) {
+        wrapper.eq("is_revoked", abnormalOnly ? 1 : 0);
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (sessionId != null) {
+            wrapper.eq("session_id", sessionId);
+        }
+        if (startTime != null) {
+            wrapper.ge("verify_time", startTime);
+        }
+        if (endTime != null) {
+            wrapper.le("verify_time", endTime);
+        }
+    }
+
+    /** 场次名（查不到时回退为 ID 字符串，顺带修掉原实现的空指针风险）。 */
+    private String sessionNameOf(long sessionId) {
+        EventSession session = eventSessionMapper.selectById(sessionId);
+        return session == null || session.getSessionName() == null
+                ? String.valueOf(sessionId) : session.getSessionName();
     }
 
     private long countSoldTickets(Long eventId) {
@@ -691,34 +831,52 @@ public class ReportService {
         return eventSessionMapper.selectList(wrapper);
     }
 
-    /** 售票量：ticket 表排除已作废（VOIDED），按场次分组；通用票（session_id 为空）不计入单场次。 */
+    /**
+     * 售票量：ticket 表排除已作废（VOIDED），按场次分组；通用票（session_id 为空）不计入单场次。
+     *
+     * <p>★ 2026-10-14 改造：由「全量取票券后内存分组」改为 SQL {@code GROUP BY session_id}。
+     */
     private Map<Long, Long> soldTicketCountBySession(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
-        LambdaQueryWrapper<Ticket> wrapper = new LambdaQueryWrapper<>();
+        QueryWrapper<Ticket> wrapper = new QueryWrapper<>();
+        wrapper.select("session_id AS sessionId", "COUNT(*) AS ticketCount");
         if (eventId != null) {
-            wrapper.eq(Ticket::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
         if (startTime != null) {
-            wrapper.ge(Ticket::getCreatedAt, startTime);
+            wrapper.ge("created_at", startTime);
         }
         if (endTime != null) {
-            wrapper.le(Ticket::getCreatedAt, endTime);
+            wrapper.le("created_at", endTime);
         }
-        wrapper.ne(Ticket::getStatus, Ticket.STATUS_VOIDED);
+        wrapper.ne("status", Ticket.STATUS_VOIDED);
+        wrapper.isNotNull("session_id");
+        wrapper.groupBy("session_id");
+
         Map<Long, Long> result = new HashMap<>();
-        for (Ticket ticket : ticketMapper.selectList(wrapper)) {
-            if (ticket.getSessionId() == null) {
-                continue;
+        for (Map<String, Object> row : ticketMapper.selectMaps(wrapper)) {
+            Object sessionId = row.get("sessionId");
+            if (sessionId != null) {
+                result.put(longOf(sessionId), longOf(row.get("ticketCount")));
             }
-            result.merge(ticket.getSessionId(), 1L, Long::sum);
         }
         return result;
     }
 
-    /** 核销记录（is_revoked = 0）按场次分组。 */
-    private Map<Long, List<VerifyRecord>> verifyRecordsBySession(Long eventId,
-                                                                 LocalDateTime startTime,
-                                                                 LocalDateTime endTime) {
+    /**
+     * 核销记录（{@code is_revoked = 0}）按场次分组的<b>聚合</b>。
+     *
+     * <p>★ 2026-10-14 改造：原实现返回 {@code Map<Long, List<VerifyRecord>>}，
+     * 调用方拿到列表后再各自做「去重票数 / 条数」两次统计 ——
+     * 等于把全部核销记录搬进堆内存。改为在 SQL 里用
+     * {@code COUNT(DISTINCT ticket_id)} 与 {@code COUNT(*)} 一次算完。
+     */
+    private Map<Long, SessionVerifyAgg> verifyAggBySession(Long eventId,
+                                                           LocalDateTime startTime,
+                                                           LocalDateTime endTime) {
         QueryWrapper<VerifyRecord> wrapper = new QueryWrapper<>();
+        wrapper.select("session_id AS sessionId",
+                "COUNT(DISTINCT ticket_id) AS verified",
+                "COUNT(*) AS entry");
         wrapper.eq("is_revoked", 0);
         if (eventId != null) {
             wrapper.eq("event_id", eventId);
@@ -729,12 +887,16 @@ public class ReportService {
         if (endTime != null) {
             wrapper.le("verify_time", endTime);
         }
-        Map<Long, List<VerifyRecord>> result = new HashMap<>();
-        for (VerifyRecord record : verifyRecordMapper.selectList(wrapper)) {
-            if (record.getSessionId() == null) {
-                continue;
+        wrapper.isNotNull("session_id");
+        wrapper.groupBy("session_id");
+
+        Map<Long, SessionVerifyAgg> result = new HashMap<>();
+        for (Map<String, Object> row : verifyRecordMapper.selectMaps(wrapper)) {
+            Object sessionId = row.get("sessionId");
+            if (sessionId != null) {
+                result.put(longOf(sessionId), new SessionVerifyAgg(
+                        longOf(row.get("verified")), longOf(row.get("entry"))));
             }
-            result.computeIfAbsent(record.getSessionId(), k -> new ArrayList<>()).add(record);
         }
         return result;
     }
@@ -742,39 +904,45 @@ public class ReportService {
     /**
      * 销售额：已支付订单的 order_item 按场次汇总（{@code total_amount}，单位「分」）。
      *
-     * <p>先取已支付订单 ID 集合（避免把订单状态判断下推到明细表），
-     * 再按 {@code eventId} 取明细并在内存过滤；通用票（{@code session_id} 为空）不计入场次。
+     * <p>★ 2026-10-14 改造：原实现先把所有已支付订单 ID 取回（可能几万个），
+     * 再全量取明细在内存里用 {@code Set.contains} 过滤 —— 典型的「把 JOIN 搬到 JVM」。
+     * 改为用 {@code IN (子查询)} 让数据库完成关联与聚合。
+     *
+     * <p>时间条件用 {@link #SQL_DT_FMT} 格式化后拼入子查询：值是
+     * {@code LocalDateTime}（服务内部参数，非用户输入），格式化结果不含引号，
+     * 不存在注入风险；{@code inSql} 本身也不支持参数占位符。
      */
     private Map<Long, Long> salesAmountBySession(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
-        LambdaQueryWrapper<Order> orderWrapper = new LambdaQueryWrapper<>();
-        orderWrapper.in(Order::getStatus, PAID_ORDER_STATUSES);
-        if (eventId != null) {
-            orderWrapper.eq(Order::getEventId, eventId);
+        StringBuilder paidOrderSql = new StringBuilder("SELECT id FROM `order` WHERE status IN (");
+        for (int i = 0; i < PAID_ORDER_STATUSES.size(); i++) {
+            if (i > 0) {
+                paidOrderSql.append(',');
+            }
+            paidOrderSql.append('\'').append(PAID_ORDER_STATUSES.get(i)).append('\'');
         }
+        paidOrderSql.append(')');
         if (startTime != null) {
-            orderWrapper.ge(Order::getPayTime, startTime);
+            paidOrderSql.append(" AND pay_time >= '").append(startTime.format(SQL_DT_FMT)).append('\'');
         }
         if (endTime != null) {
-            orderWrapper.le(Order::getPayTime, endTime);
+            paidOrderSql.append(" AND pay_time <= '").append(endTime.format(SQL_DT_FMT)).append('\'');
         }
-        Set<Long> paidOrderIds = orderMapper.selectObjs(orderWrapper.select(Order::getId)).stream()
-                .filter(Objects::nonNull)
-                .map(id -> ((Number) id).longValue())
-                .collect(Collectors.toSet());
-        if (paidOrderIds.isEmpty()) {
-            return Map.of();
-        }
-        LambdaQueryWrapper<OrderItem> itemWrapper = new LambdaQueryWrapper<>();
+
+        QueryWrapper<OrderItem> wrapper = new QueryWrapper<>();
+        wrapper.select("session_id AS sessionId", "IFNULL(SUM(total_amount), 0) AS salesAmount");
         if (eventId != null) {
-            itemWrapper.eq(OrderItem::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
+        wrapper.isNotNull("session_id");
+        wrapper.inSql("order_id", paidOrderSql.toString());
+        wrapper.groupBy("session_id");
+
         Map<Long, Long> result = new HashMap<>();
-        for (OrderItem item : orderItemMapper.selectList(itemWrapper)) {
-            if (item.getSessionId() == null || !paidOrderIds.contains(item.getOrderId())) {
-                continue;
+        for (Map<String, Object> row : orderItemMapper.selectMaps(wrapper)) {
+            Object sessionId = row.get("sessionId");
+            if (sessionId != null) {
+                result.put(longOf(sessionId), longOf(row.get("salesAmount")));
             }
-            result.merge(item.getSessionId(),
-                    item.getTotalAmount() == null ? 0L : item.getTotalAmount(), Long::sum);
         }
         return result;
     }
