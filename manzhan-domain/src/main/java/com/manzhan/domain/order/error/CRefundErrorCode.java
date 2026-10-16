@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端退款申请错误码（号段 {@code 40601~40608}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.5 逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.5 逐条对齐。
  * C 端退款仅 INSERT（{@code APPLIED} 初始行），后续流转全部由管理端负责
  * （ARCHITECTURE-C-EXPANSION §A.3），故本枚举不包含管理端审批语义的码位。
  */

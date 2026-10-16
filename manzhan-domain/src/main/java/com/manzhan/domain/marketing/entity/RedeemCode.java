@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
  * 兑换码（表 {@code redeem_code}，V11 迁移新建；MKT-06 ~ MKT-09，ADM-K03/K04）。
  *
  * <p><b>一表承载「批次 + 码」的取舍</b>：契约 MKT-06 要的是批次列表，
- * MKT-07/08/09 操作的是码。DATA-MODEL.md 未给字段级定义，本表采用
+ * MKT-07/08/09 操作的是码。ARCHITECTURE.md（数据模型篇） 未给字段级定义，本表采用
  * 「每张码一行 + 批次字段冗余」：
  * <ul>
  *   <li>优点：码的查询 / 导出 / 作废全部单表完成，无需 join，导出量大时也不放大；</li>

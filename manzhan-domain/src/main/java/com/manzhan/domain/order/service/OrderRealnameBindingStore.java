@@ -19,7 +19,7 @@ import java.util.Map;
  *
  * <h3>为什么需要它</h3>
  * 实名只落票级（{@code ticket.realname_id}），{@code order_item} 表<b>不存实名</b>
- * （DATA-MODEL.md 8.3 C3 的明确设计：订单不绑实名）。但出票时必须知道
+ * （ARCHITECTURE.md（数据模型篇） 8.3 C3 的明确设计：订单不绑实名）。但出票时必须知道
  * 「这张票绑哪个实名」—— 否则无法满足「一人一票一证」与核销时的人证一致性比对。
  *
  * <p>本批（T02）<b>不新增 Flyway 迁移</b>，故不能给 {@code order_item} 加列；

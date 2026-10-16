@@ -10,7 +10,7 @@ import java.io.Serializable;
 /**
  * 统一响应体。
  *
- * <p>结构与 docs/API-CONTRACT-ADMIN.md §2.2 一致：
+ * <p>结构与 docs/API-CONTRACTS.md（管理端篇） §2.2 一致：
  * <pre>{@code
  * { "code": 0, "message": "success", "data": {}, "traceId": "2f1a9c4e7b8d4f10" }
  * }</pre>

@@ -28,7 +28,7 @@ public final class GlobalConstants {
     /** 令牌前缀 */
     public static final String TOKEN_PREFIX = "Bearer ";
 
-    // ==================== C 端请求头（契约 API-CONTRACT-MINIAPP §2） ====================
+    // ==================== C 端请求头（契约 API-CONTRACTS.md（C 端篇）§2） ====================
 
     /** 请求链路 ID（客户端生成、服务端透传回响应头，便于两端对账同一请求） */
     public static final String REQUEST_ID_HEADER = "X-Request-Id";

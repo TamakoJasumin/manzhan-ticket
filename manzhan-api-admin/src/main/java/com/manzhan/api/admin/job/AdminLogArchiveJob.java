@@ -42,8 +42,6 @@ public class AdminLogArchiveJob {
     /** 任务名，与 BUSINESS-RULES §9 一致；锁 key = {@code biz:lock:job:admin-log-archive}。 */
     private static final String JOB_NAME = "admin-log-archive";
 
-    private static final long LEASE_SECONDS = 120L;
-
     /** 归档水位：6 个月前（BUSINESS-RULES §9）。 */
     private static final int RETAIN_MONTHS = 6;
 
@@ -65,7 +63,7 @@ public class AdminLogArchiveJob {
      */
     @Scheduled(cron = "${manzhan.job.cron.admin-log-archive:0 0 5 1 * ?}")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::scan);
+        jobLockGuard.run(JOB_NAME, this::scan);
     }
 
     private JobStats scan() {

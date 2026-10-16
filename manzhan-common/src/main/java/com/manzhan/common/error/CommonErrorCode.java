@@ -3,7 +3,7 @@ package com.manzhan.common.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * 通用错误码。取值为 docs/API-CONTRACT-ADMIN.md §3.1 中已定义的编码，不自行发明。
+ * 通用错误码。取值为 docs/API-CONTRACTS.md（管理端篇） §3.1 中已定义的编码，不自行发明。
  *
  * <p>HTTP 状态严格对齐契约 §3.1 表格的第 2 列；未列出的按契约
  * 「其余业务失败统一 HTTP 200」处理。

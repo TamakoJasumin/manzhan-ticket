@@ -18,7 +18,7 @@ spring:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
     # 刻意不设 default-property-inclusion: non_null。
-    # 契约（API-CONTRACT-ADMIN.md §2.2）的响应示例中 `"data": null` 是显式出现的，
+    # 契约（API-CONTRACTS.md（管理端篇） §2.2）的响应示例中 `"data": null` 是显式出现的，
     # 若排除 null，前端拿到的响应体将与契约不一致（缺字段）。
     serialization:
       write-dates-as-timestamps: false

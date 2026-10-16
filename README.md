@@ -46,12 +46,13 @@
 | 鉴权 | **双体系隔离** | C 端 `user`（微信登录）与 `admin_user`（账号密码）物理分离，JWT 密钥不同、互不通用 |
 | 领域层 | 共享 `manzhan-domain` | 业务规则只有一份实现；domain 内禁止引入 Web/Security 依赖 |
 | 多租户 | **不做** | 单体主办方自营，不引入 `tenant_id` |
+| 数据库迁移 | **Flyway 单一全量基线** | `db/migration/` 下只有 `V1__baseline.sql` 一个文件（43 张表 + 全部种子），仅 api-admin 执行 |
 
 ### 关键业务规则
 
 - **实名制**：购票、入场、报名通过后发放通行证，三者均需实名；限购按**身份证**累计
 - **多次入场**：VIP 票种特权。`ticket_type.entry_limit`（普通票 = 1，VIP 票 = N），普通票首次核销即失效，VIP 票累加至上限才失效
-- **通行证**：凭资质人工审核发放的**身份类凭证**（coser 自由行 / 官方摄影师 / 工作人员），**不可转让**
+- **通行证**：凭资质人工审核发放的**身份类凭证**（八类：coser 自由行 / 官方摄影师 / 志愿者 / 工作人员 / 摊位摊主 / 合作伙伴 / 嘉宾 / 媒体），**不可转让**
 - **退款**：**不支持自助退票**，用户仅可提交申请，后台「客服初审 + 财务复核」两级审批后原路退回
 - **留言板**：**纯社区展示，禁止交易类内容**（关键词拦截）；门票转让走官方「领取转让」功能，不依托留言板
 - **票券状态**：`UNUSED` / `USED` / `EXPIRED`（自然失效）/ `TRANSFERRING` / `TRANSFERRED` / `VOIDED`（作废）
@@ -60,17 +61,43 @@
 
 ## 四、文档导航
 
-📌 **唯一入口：[`docs/README.md`](docs/README.md)** —— 全部 24 份文档按「权威基线 🔴 7 份 / 现状与待办 ✅ 5 份 /
-操作指南 📘 1 份 / 历史归档 📦 11 份」四层组织，并标注每份能否作为现状引用、快照日期。
-**请从那里进入，不要直接翻本节。**
+📌 **正式文档共 6 份**（2026-10-15 由 15 份活跃文档 + 12 份历史归档合并收敛而来，原文内容逐字保留在对应篇内）：
+
+| 文档 | 性质 | 作用 |
+|---|---|---|
+| `README.md`（本文件） | 入口 | 项目总览、快速开始、维护纪律 |
+| [`docs/PRD.md`](docs/PRD.md) | 🔴 需求基线 | C 端 + 管理端产品需求（原 `PRD.md` + `PRD-admin.md`） |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 🔴 设计基线 | 架构设计 + 数据模型 43 表字段级（原 `ARCHITECTURE.md` + `DATA-MODEL.md`） |
+| [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 🔴 规则基线 | 状态机与**冻结参数权威登记册**，引用优先级最高 |
+| [`docs/API-CONTRACTS.md`](docs/API-CONTRACTS.md) | 🔴 契约基线 | 管理端 149 条 + C 端接口契约（原 `API-CONTRACT-ADMIN.md` + `API-CONTRACT-MINIAPP.md`） |
+| [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) | ✅ 现状与待办 | 两份路线图 + 进度看板 + 完整度审计 + 测试调试指南 + 外部合规事项 + 12 份历史归档 |
 
 速记（省一次跳转）：
 
-- 需求与契约 → `docs/PRD.md` / `docs/PRD-admin.md` / `docs/API-CONTRACT-{ADMIN,MINIAPP}.md`
-- 完成度只认 → `docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`（文首含 **2026-10-14 复核块**）
-- 外部材料（商户号 / 模板 ID / 域名 / 演出许可证）→ `docs/EXTERNAL-COMPLIANCE-ITEMS.md`
-- 怎么跑 / 怎么调 / 出问题看哪里 → `docs/TESTING-DEBUG-GUIDE.md`
+- 需求与契约 → `docs/PRD.md` / `docs/API-CONTRACTS.md`
+- 完成度只认 → `docs/ROADMAP-AND-STATUS.md` **第四篇**（完整度审计，文首含 2026-10-14 复核块）
+- 外部材料（商户号 / 模板 ID / 域名 / 演出许可证）→ `docs/ROADMAP-AND-STATUS.md` **第六篇**
+- 怎么跑 / 怎么调 / 出问题看哪里 → `docs/ROADMAP-AND-STATUS.md` **第五篇**
 - 原始竞品界面截图 → `docs/screenshots/`（第三方素材，**不得对外传播**）
+
+> 📌 **引用优先级**：`BUSINESS-RULES.md` §10.1（冻结参数） > `ARCHITECTURE.md` 第二篇（字段） > `API-CONTRACTS.md`（接口） > `PRD.md`（需求）。参数口径冲突时以 `BUSINESS-RULES.md` 为准。
+
+### 维护纪律（三条硬规则）
+
+1. **易变数字必须复测后落笔。** 路径、HEAD、提交数、文件数、行数、接口数、表数量 —— 全部来自实跑命令。
+2. **两套完成度口径必须分开报。** 「代码完成度」= 文件/接口存在性；「可用完成度」= 真实环境验证过。**严禁用前者冒充后者。**
+3. **「验过才算完成」。** 任何任务勾选为完成前，必须附真实环境验证证据；否则只能标🟡 部分。
+4. **施工文档在任务落地后即删除**（如两份路线图的全部批次完成后），追溯历史用 `git`。
+
+### 其他资产（非 Markdown）
+
+| 路径 | 内容 |
+|---|---|
+| `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | **唯一 SQL 初始化文件**：43 张表权威 DDL + 全部种子数据 |
+| `docs/tests/seed.sql` | 开发库种子脚本（演示数据 + 运营/核销员账号 + CMS 验证数据，**仅本地库**，严禁进生产） |
+| `reinit-db.ps1` | 一键重建本地库（DROP → CREATE → 执行基线） |
+| `docs/class-diagram-*.mermaid` / `sequence-diagram-*.mermaid` | C 端 / 管理端清尾类图与时序图 |
+| `docs/screenshots/` | 竞品界面截图（第三方，仅内部留档） |
 
 ---
 
@@ -85,21 +112,21 @@ manzhan-ticket/                       (parent pom · Java 21 · Spring Boot 3.5.
 │   └── resources/
 │       ├── application-shared.yml                    两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
-│       └── db/migration/V1__baseline.sql             全量基线：40 张表 + 全部种子数据
-│                                                     （原 schema.sql 与 V14/V15/V16 已并入；15 目录 / 35 菜单 /
-│                                                      95 权限点 + 6 角色 + 超管 + C 端演示种子）
+│       └── db/migration/V1__baseline.sql             全量基线：43 张表 + 全部种子数据
+│                                                     （schema.sql、V14/V15/V16、V2~V8 已陆续并入；
+│                                                      16 目录 / 37 菜单 / 103 权限点 + 6 角色 + 超管）
 ├── manzhan-domain/                   ✅ BaseEntity、MyBatis-Plus 拦截器、8 个域包（enforcer 依赖闸门）
 ├── manzhan-api-c/                    ✅ 小程序端  :8080 ｜ com.manzhan.api.miniapp
 ├── manzhan-api-admin/                ✅ 管理端    :8081 ｜ com.manzhan.api.admin（唯一执行 Flyway）
 ├── manzhan-admin-web/                ✅ 管理端前端：Vue3 + Vite + TypeScript + Arco Design Pro（脚手架就绪，代理 /api → :8081）
-└── docs/                             ✅ 需求与设计文档
+└── docs/                             ✅ 需求与设计文档（正式 6 份，见「文档导航」）
 ```
 
 > `manzhan-miniapp/`（微信小程序，原生工程）已于 2026-10-08 迁出为独立仓库
 > https://github.com/TamakoJasumin/manzhan-miniapp ，不再作为本仓子目录。
 > 其历史提交仍保留在本仓 git 记录中。
 
-> `manzhan-common` 中的 `db/migration` 是两个应用共享的唯一一份迁移脚本；
+> `manzhan-common` 中的 `db/migration` 是两个应用共享的唯一一份迁移脚本（单一文件 `V1__baseline.sql`）；
 > **只有 `manzhan-api-admin` 引入 Flyway 并执行迁移**，C 端不引入该依赖，从物理上杜绝双进程重复迁移。
 
 `manzhan-domain` 按域分包，为将来拆微服务预留切割线（包已建，含 `mapper` 子包）：
@@ -124,9 +151,9 @@ domain/
 
 | 检查点 | 内容 | 状态 |
 |---|---|---|
-| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 40 张表与 RBAC 种子数据） | ✅ 已完成 |
-| 2 | **先落 `manzhan-api-admin` 的 RBAC 与活动/票种管理** —— 小程序端依赖其产出活动与票种数据，否则无法联调 | ✅ **基本完成**：152 端点 / 37 页业务页全部真实调 API（零 UI 壳子）；收口批次 D0~D2 已交付，**剩余 13 条 UI 缺口**见 [`docs/ADMIN-WEB-CLOSURE-ROADMAP.md`](docs/ADMIN-WEB-CLOSURE-ROADMAP.md) D3~D8 |
-| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | 🔄 **进行中**：C 端 64 端点 + 小程序 19 页壳子 100%（含二维码）；**逐域真实回归未跑、61 处 mock 未回收**（见 [`docs/MINIAPP-LAUNCH-ROADMAP.md`](docs/MINIAPP-LAUNCH-ROADMAP.md)）；支付外部阻塞（商户号） |
+| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 43 张表与 RBAC 种子数据） | ✅ 已完成 |
+| 2 | **先落 `manzhan-api-admin` 的 RBAC 与活动/票种管理** —— 小程序端依赖其产出活动与票种数据，否则无法联调 | ✅ **基本完成**：152 端点 / 37 页业务页全部真实调 API（零 UI 壳子）；收口批次 D0~D2 已交付，**剩余 13 条 UI 缺口**见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第二篇 D3~D8 |
+| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | 🔄 **进行中**：C 端 64 端点 + 小程序 19 页壳子 100%（含二维码）；**逐域真实回归未跑、61 处 mock 未回收**（见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第一篇）；支付外部阻塞（商户号） |
 | 4 | 管理端增强（退款审批、核销、报名审核、报表对账） | 🔄 **部分完成**：核销台 / 退款审批 / 报名审核 / 留言已上线；**对账 RPT-03/04 阻塞于微信支付** |
 
 ### 本地启动
@@ -152,7 +179,12 @@ java -jar manzhan-api-c/target/manzhan-api-c-1.0.0-SNAPSHOT.jar           # :808
 curl http://127.0.0.1:8081/actuator/health   # 期望 status=UP，db / redis 均 UP
 ```
 
+> ⚠️ **增量构建不会清理 `target/classes` 里的旧资源**。2026-10-15 合并迁移时曾因增量构建导致 jar 内残留已删除的 V2~V8 文件、Flyway 重复执行报错；**迁移目录有变动时必须 `mvn clean package`**。
+
 初始超管账号：`admin` / `Manzhan@2026`（`need_change_pwd=1`，首次登录强制改密）。
+
+本地演示数据（可选）：`mariadb --default-character-set=utf8mb4 -u root -p manzhan_ticket < docs/tests/seed.sql`
+（含全功能演示数据 + 运营/核销员账号；**仅限本地库**，详见文件头三条纪律）。
 
 管理端前端（manzhan-admin-web）：
 
@@ -175,7 +207,7 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 
 ## 八、状态
 
-> 📌 **快照日期 2026-10-12，2026-10-14 复核刷新**，依据 [`docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md`](docs/PROJECT-COMPLETENESS-AUDIT-2026-10-12.md) 实测。
+> 📌 **快照日期 2026-10-12，2026-10-14 复核刷新**，依据 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第四篇实测。
 > ⚠️ **两套完成度口径必须分开报**：「代码完成度」= 存在性；「可用完成度」= 真实环境验证过。**严禁混用。**
 
 | 阶段 | 代码完成度 | 可用完成度 |
@@ -194,12 +226,12 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 | # | 阻断项 | 实测事实 |
 |---|---|---|
 | 1 | **商户号材料** 🔴 唯一硬阻断 | SDK 已接入、`WxPayProviderReal` 四方法已实现、fail-fast 守门已落地；缺 mchId / APIv3 密钥 / 证书，真实验签与退款未跑过一笔 |
-| 2 | **小程序逐域回归 + mock 回收** 🟡 | 顺序不可反：回归全绿 → 才回收 61 处 mock（见 `docs/MINIAPP-LAUNCH-ROADMAP.md`） |
-| 3 | 域名 / 演出许可证 / 订阅模板 ID | 外部材料，见 [`docs/EXTERNAL-COMPLIANCE-ITEMS.md`](docs/EXTERNAL-COMPLIANCE-ITEMS.md) |
+| 2 | **小程序逐域回归 + mock 回收** 🟡 | 顺序不可反：回归全绿 → 才回收 61 处 mock（见 `docs/ROADMAP-AND-STATUS.md` 第一篇） |
+| 3 | 域名 / 演出许可证 / 订阅模板 ID | 外部材料，见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第六篇 |
 
 ### 综合完成度
 
 > **能演示约 85%｜能上线约 25~30%**（支付材料到位 + 回归跑完前不会更高）。
 
 📌 **禁止用以下三种口径汇报完成度**（三者都会高估）：任务勾选率、接口覆盖率、文件/方法计数。
-完整待办优先级（P0~P5）与逐项实测依据见审计报告 §4。
+完整待办优先级（P0~P5）与逐项实测依据见 `docs/ROADMAP-AND-STATUS.md` 第四篇 §4。

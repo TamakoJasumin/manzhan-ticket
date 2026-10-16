@@ -56,8 +56,6 @@ public class RefundRetryJob {
     /** {@code refund.max_retry} 默认 3（BUSINESS-RULES §10 第 13 项）。 */
     private static final int DEFAULT_MAX_RETRY = 3;
 
-    private static final long LEASE_SECONDS = 120L;
-
     private final JobLockGuard jobLockGuard;
     private final RefundApplyMapper refundApplyMapper;
     private final RefundExecuteService refundExecuteService;
@@ -72,7 +70,7 @@ public class RefundRetryJob {
 
     @Scheduled(initialDelayString = "PT30S", fixedRateString = "PT5M")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::scan);
+        jobLockGuard.run(JOB_NAME, this::scan);
     }
 
     private JobStats scan() {

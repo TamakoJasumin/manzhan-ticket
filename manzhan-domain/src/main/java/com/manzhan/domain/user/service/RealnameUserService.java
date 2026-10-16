@@ -201,7 +201,7 @@ public class RealnameUserService {
      *
      * <p><b>引用校验（BR-RN-012）</b>：存在票券引用即不可删。
      * 判定口径 = {@code count(ticket where realname_id = ?)}；
-     * 订单表不绑实名（实名只落票级，见 DATA-MODEL.md 8.3 C3），故不查 {@code order}。
+     * 订单表不绑实名（实名只落票级，见 ARCHITECTURE.md（数据模型篇） 8.3 C3），故不查 {@code order}。
      *
      * @return 删除后剩余条数
      * @throws BizException 40104（已用于购票）/ 40111（不存在或无权访问）

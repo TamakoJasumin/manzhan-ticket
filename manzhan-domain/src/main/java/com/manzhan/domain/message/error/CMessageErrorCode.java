@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端留言板错误码（号段 {@code 40801~40805}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.8 的留言部分逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.8 的留言部分逐条对齐。
  * {@code 40802} 承载两种触发条件（频控 / 内容重复），对应两个枚举项。
  */
 public enum CMessageErrorCode implements ErrorCode {

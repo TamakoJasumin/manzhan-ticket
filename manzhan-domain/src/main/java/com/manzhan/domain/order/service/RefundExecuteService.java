@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -116,8 +117,8 @@ public class RefundExecuteService {
         RLock lock = redissonClient.getLock(EXECUTE_LOCK_KEY + refundId);
         boolean locked = false;
         try {
-            // 等待 3s、租期 30s：退款调用最坏情况含一次 HTTP，30s 足够覆盖
-            locked = lock.tryLock(3, 30, TimeUnit.SECONDS);
+            // 等待 3s、不指定租约：退款含外部 HTTP，由 Redisson 看门狗持续续期
+            locked = lock.tryLock(3, TimeUnit.SECONDS);
             if (!locked) {
                 log.info("退款执行未取得锁（另一执行者处理中），跳过本轮：refundId={}", refundId);
                 return;
@@ -214,6 +215,10 @@ public class RefundExecuteService {
      *
      * <p>三处写库都在同一事务内，避免出现「退款单已 REFUNDED 但票还是有效票」的中间态 ——
      * 那种状态下用户既能入场、钱又退了。
+     *
+     * <p>★ 2026-10-15（审查修复 P0-2）：作废范围按 {@code refund_apply.ticket_ids}
+     * （V8 迁移落库的申请选票范围），不再按订单全量；部分退款成功后订单回 PAID，
+     * 剩余票券仍可核销 / 转让 / 再次申请退款。
      */
     private void markRefunded(RefundApply refund, Order order, WxPayProvider.WxRefundResult result) {
         LocalDateTime now = LocalDateTime.now();
@@ -233,25 +238,47 @@ public class RefundExecuteService {
                 .set(RefundApply::getStockRollback, false)
                 .set(RefundApply::getUpdatedAt, now));
 
-        // 2) 票券作废。dedup_key 是 STORED 生成列，随 status 变 VOIDED 自动变 NULL，
+        // 2) 票券作废（按申请范围；历史数据 ticket_ids 为空时按订单全量兜底）。
+        //    dedup_key 是 STORED 生成列，随 status 变 VOIDED 自动变 NULL，
         //    从而释放「同一证件+同一场次+同一票种类别」的限购额度。
-        int voided = ticketMapper.update(null, new LambdaUpdateWrapper<Ticket>()
+        //    ★ 2026-10-15（审查修复 P0-2）：此前只按 order_id 过滤，
+        //    部分退款会把整单全部票券作废（退 1 张废 3 张）。
+        List<Long> scope = parseTicketIds(refund.getTicketIds());
+        LambdaUpdateWrapper<Ticket> voidWrapper = new LambdaUpdateWrapper<Ticket>()
                 .eq(Ticket::getOrderId, order.getId())
-                .in(Ticket::getStatus, List.of(Ticket.STATUS_UNUSED, Ticket.STATUS_USED))
+                .in(Ticket::getStatus, List.of(Ticket.STATUS_UNUSED, Ticket.STATUS_USED));
+        if (!scope.isEmpty()) {
+            voidWrapper.in(Ticket::getId, scope);
+        }
+        int voided = ticketMapper.update(null, voidWrapper
                 .set(Ticket::getStatus, Ticket.STATUS_VOIDED)
                 .set(Ticket::getVoidReason, Ticket.VOID_REFUND)
                 .set(Ticket::getVoidTime, now)
                 .set(Ticket::getUpdatedAt, now));
 
-        // 3) 订单联动：累计已退金额；全额退完才置 REFUNDED（支撑部分退款场景）
-        long paid = order.getPaidAmount() == null ? 0L : order.getPaidAmount();
-        long already = order.getRefundedAmount() == null ? 0L : order.getRefundedAmount();
-        long totalRefunded = already + refunded;
-        order.setRefundedAmount(totalRefunded);
-        if (paid > 0 && totalRefunded >= paid) {
-            order.setStatus(Order.STATUS_REFUNDED);
+        // 3) 订单联动：累计已退金额（原子条件更新）；全额退完置 REFUNDED，部分退款回 PAID
+        //    ★ 2026-10-15（审查修复 P1-5 + B9，并与 P0-2 的状态还原合并）：
+        //    旧实现「事务外旧读 order → 内存累加 → updateById 全量写回」有两个问题：
+        //    ① 同一订单多笔退款并发执行时（不同 refundId 各持各的锁，互不排斥），
+        //       后写覆盖先写 → refunded_amount 丢失更新 → 订单永远到不了 REFUNDED 或提前误判；
+        //    ② 部分退款成功后订单停留在 REFUND_APPLYING，后续支付/取消/退款全被拒，只能改库。
+        //    现形态全部下沉 SQL：
+        //      - refunded_amount = refunded_amount + delta（原子累加，无丢失更新）；
+        //      - WHERE refunded_amount + delta <= paid_amount（超额退款断言，并发安全）；
+        //      - status：退清置 REFUNDED，否则回 PAID（剩余票仍有效，订单必须回到 PAID
+        //        才能再次发起退款 / 核销 / 转让）。
+        //    MySQL SET 从左到右求值：先累加再用新值判定是否退清。
+        int orderAffected = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .setSql("refunded_amount = refunded_amount + " + refunded)
+                .setSql("status = IF(refunded_amount + " + refunded + " >= paid_amount, '"
+                        + Order.STATUS_REFUNDED + "', '" + Order.STATUS_PAID + "')")
+                .apply("paid_amount > 0 AND refunded_amount + {0} <= paid_amount", refunded));
+        if (orderAffected == 0) {
+            // 累计退款超过实付（或订单数据异常）：整笔执行回滚，不出款、不作废票、不推进终态
+            throw new BizException(CommonErrorCode.SYSTEM_ERROR,
+                    "累计退款金额超过实付金额，已阻止出款");
         }
-        orderMapper.updateById(order);
 
         log.info("退款执行成功：refundNo={}, orderNo={}, 退款 {} 分，作废票券 {} 张",
                 refund.getRefundNo(), order.getOrderNo(), refunded, voided);
@@ -303,6 +330,31 @@ public class RefundExecuteService {
             return refund.getActualAmount();
         }
         return refund.getApplyAmount() == null ? 0L : refund.getApplyAmount();
+    }
+
+    /**
+     * 解析退票范围 {@code refund_apply.ticket_ids}（JSON 数字数组）。
+     *
+     * <p>空列表 = 无范围信息（历史数据或异常数据），调用方按「订单全量」兜底，
+     * 与 V8 迁移前的行为一致。
+     */
+    private static List<Long> parseTicketIds(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        List<Long> result = new ArrayList<>();
+        for (String part : json.replace("[", "").replace("]", "").split(",")) {
+            String trimmed = part.trim().replace("\"", "");
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                result.add(Long.valueOf(trimmed));
+            } catch (NumberFormatException ex) {
+                // 单条坏数据跳过，不让整份范围失效
+            }
+        }
+        return result;
     }
 
     /** 原订单总额：用实付金额（微信要求 {@code amount.total} 与原支付单一致）。 */

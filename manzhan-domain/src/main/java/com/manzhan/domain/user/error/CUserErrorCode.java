@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端鉴权与用户错误码（号段 {@code 40011~40015}、{@code 401xx}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.2 / §3.7 逐条对齐；
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.2 / §3.7 逐条对齐；
  * {@code 400xx} 管理端语义的码位（如 {@code 40015} 会话失效）与 C 端重号，
  * 语义以各自契约为准（ARCHITECTURE-C-EXPANSION Part G）。
  */

@@ -1,6 +1,7 @@
 package com.manzhan.domain.order.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.manzhan.common.constant.RedisPrefix;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.event.entity.Event;
@@ -85,17 +86,17 @@ public class PayService {
     /** 下单支付锁前缀（防并发重复下单） */
     private static final String PAY_LOCK_PREFIX = RedisPrefix.BIZ_LOCK + "order:pay:";
 
-    /** 分布式锁等待时长（秒） */
+    /** 分布式锁等待时长（秒）；不指定租约，交给 Redisson 看门狗自动续期 */
     private static final long LOCK_WAIT_SECONDS = 3L;
-
-    /** 分布式锁持有时长（秒）：出票为单事务，10 秒足够 */
-    private static final long LOCK_LEASE_SECONDS = 10L;
 
     /** 统一时区（与 GlobalConstants 一致） */
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     /** 票券码前缀 */
     private static final String TICKET_NO_PREFIX = "TK";
+
+    /** 关单后补支付无法履约时的原路退款单号前缀（幂等键） */
+    private static final String CLOSED_PAY_REFUND_PREFIX = "RF";
 
     private final OrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
@@ -319,6 +320,27 @@ public class PayService {
             throw new BizException(COrderErrorCode.ORDER_STATUS_NOT_ALLOWED);
         }
 
+        List<OrderItem> items = orderItemsOf(order.getId());
+
+        if (afterClosed) {
+            // ★ 2026-10-15（审查修复 P0-1）：BR-PAY-005「关单后补支付以支付为准」的库存断链。
+            // 关单/取消时库存已释放（StockService.release），此时直接 sell 会撞
+            // sellStock 的 WHERE locked_stock >= qty：
+            //   a) 无其他在锁订单 → affected=0 抛错 → 整单回滚 → 微信持续重推 FAIL
+            //      → 用户已扣款却不出票，最终只能人工退款；
+            //   b) 有其他在锁订单 → sell「偷」走别人的锁定量 → 库存三列失衡 → 超卖窗口。
+            // 正确做法：先重新锁库（available 允许时锁入），再走正常 sell。
+            for (OrderItem item : items) {
+                int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+                if (quantity > 0 && !stockService.lockDb(item.getTicketTypeId(), quantity)) {
+                    // 库存真被后续订单抢完：无法履约 → 原路自动退款，订单保持 CLOSED，告警人工
+                    autoRefundAndClose(order, payload, body,
+                            "关单后补支付-库存不足，已原路退款（若退款失败见告警人工跟进）");
+                    return;
+                }
+            }
+        }
+
         // ---- 防线 5：单事务落库 ----
         LocalDateTime now = LocalDateTime.now();
         order.setStatus(Order.STATUS_PAID);
@@ -332,8 +354,27 @@ public class PayService {
 
         writePaymentRecord(order, payload, body, PaymentRecord.STATUS_SUCCESS);
 
-        List<OrderItem> items = orderItemsOf(order.getId());
-        List<Ticket> issued = issueTickets(order, items);
+        List<Ticket> issued;
+        try {
+            issued = issueTickets(order, items);
+        } catch (DuplicateKeyException ex) {
+            // ★ 2026-10-15（审查修复 P1-1）：撞 uk_ticket_identity（realname_id + session_id
+            //   + ticket_category）—— 两个并发订单用同一证件买同一「票种 × 场次 × 类别」，
+            //   下单时的限购 COUNT 两单都放行、支付回调出票时唯一约束只允许一个成功。
+            //   旧行为：DuplicateKeyException 冒泡 → 整单回滚 → 回调返回 FAIL
+            //   → 微信 24h 无限重推，而重推必然同样失败 → 用户已付款却永远无票。
+            //   现行为：MySQL 重复键只中止当前语句、不中止事务，故可在此继续处理 ——
+            //   作废本单已出的票、归还锁库存、原路退款、订单关闭、告警人工。
+            //   不抛错是刻意的：抛了就是让微信无限重推。
+            log.error("出票撞一证一票唯一约束，已原路退款并关闭订单：orderNo={}",
+                    order.getOrderNo(), ex);
+            voidIssuedTickets(order.getId());
+            releaseLockedStock(order, items, "出票冲突关闭释放锁定库存");
+            order.setStatus(Order.STATUS_CLOSED);
+            autoRefundAndClose(order, payload, body,
+                    "出票冲突（一证一票重复），已原路退款（若退款失败见告警人工跟进）");
+            return;
+        }
 
         // 锁定库存 → 已售（按票种聚合，一次调用）
         for (OrderItem item : items) {
@@ -349,6 +390,68 @@ public class PayService {
         log.info("支付成功出票：orderNo={}, transactionId={}, tickets={}{}",
                 order.getOrderNo(), payload.transactionId(), issued.size(),
                 afterClosed ? "（关单后补支付）" : "");
+    }
+
+    /** 作废本单已插入的票券（出票冲突补偿：已出的票不能留着让用户进场）。 */
+    private void voidIssuedTickets(Long orderId) {
+        ticketMapper.update(null, new LambdaUpdateWrapper<Ticket>()
+                .eq(Ticket::getOrderId, orderId)
+                .set(Ticket::getStatus, Ticket.STATUS_VOIDED)
+                .set(Ticket::getVoidReason, Ticket.VOID_REFUND)
+                .set(Ticket::getVoidTime, LocalDateTime.now()));
+    }
+
+    /** 归还本单锁定的库存（无法履约的订单必须把票放回售罄池，否则永久少卖）。 */
+    private void releaseLockedStock(Order order, List<OrderItem> items, String reason) {
+        for (OrderItem item : items) {
+            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (quantity > 0) {
+                stockService.release(item.getTicketTypeId(), quantity, order.getId(), reason);
+            }
+        }
+    }
+
+    /**
+     * 已收款但<b>无法履约</b>的统一处置：原路自动退款 + 订单关闭 + 告警。
+     *
+     * <p>两个触发场景共用本方法：
+     * <ol>
+     *   <li>关单后补支付但库存已被抢完（{@code afterClosed} 分支）；</li>
+     *   <li>出票撞一证一票唯一约束（已出的票先作废、锁定库存先归还）。</li>
+     * </ol>
+     *
+     * <p><b>为什么订单关闭而不置 PAID</b>：「以支付为准」的前提是能履约；
+     * 没有票可出，钱原路退回，用户无损失；订单留在 CLOSED 并在 close_reason 留痕，
+     * 运营从告警日志跟进。不改状态机、不新增迁移。
+     *
+     * <p><b>为什么微信退款 HTTP 放在本事务内</b>（刻意的例外）：这是低频异常路径，
+     * 拆到事务外会让「钱已收但退不出去」的窗口跨事务；
+     * 退款接口按 out_refund_no 幂等，微信重推通知重复进入也只会重复发起同一笔退款。
+     *
+     * <p>退款发起失败时不抛错：抛出只会让微信继续重推同一通知，下次进入会重试退款；
+     * 订单停留 CLOSED + 未退款，由告警人工处理。
+     *
+     * @param closeReason 关闭原因（写入 order.close_reason，须说明退款已发起）
+     */
+    private void autoRefundAndClose(Order order, PayNotifyPayload payload, String body,
+                                     String closeReason) {
+        long amount = payload.totalAmount() == null ? 0L : payload.totalAmount();
+        String outRefundNo = CLOSED_PAY_REFUND_PREFIX + order.getOrderNo();
+        try {
+            wxPayProvider.refund(order.getOrderNo(), outRefundNo, amount, amount);
+        } catch (Exception ex) {
+            log.error("自动退款发起失败，需人工处理：orderNo={}, amount={}, reason={}",
+                    order.getOrderNo(), amount, closeReason, ex);
+        }
+        // 支付流水照实落账（钱确实收到过），供财务对账定位
+        writePaymentRecord(order, payload, body, PaymentRecord.STATUS_SUCCESS);
+        order.setStatus(Order.STATUS_CLOSED);
+        order.setCloseTime(LocalDateTime.now());
+        order.setCloseReason(closeReason);
+        order.setUpdatedBy(order.getUserId());
+        orderMapper.updateById(order);
+        log.error("已收款但无法履约，已原路退款并关闭订单：orderNo={}, amount={}, transactionId={}, reason={}",
+                order.getOrderNo(), amount, payload.transactionId(), closeReason);
     }
 
     // ==================== 出票 ====================
@@ -417,7 +520,10 @@ public class PayService {
         try {
             ticketMapper.insert(ticket);
         } catch (DuplicateKeyException ex) {
-            // uk_ticket_no 撞号：极低概率（时间戳 + 6 位随机），换号重试一次
+            // 撞号重试一次（uk_ticket_no = 时间戳 + 6 位随机，概率极低）。
+            // ★ 2026-10-15（P1-1）：此处只处理「票号」这一类唯一键；若是
+            //   uk_ticket_identity（一证一票）冲突，换号重插必然再次失败，异常继续冒泡，
+            //   由 handleNotifyLocked 捕获后走「作废 + 退库存 + 原路退款 + 关闭订单」。
             ticket.setTicketNo(generateTicketNo());
             ticket.setQrToken(qrTokenService.signTicket(ticket.getTicketNo(), 1, expireEpoch));
             ticketMapper.insert(ticket);
@@ -584,7 +690,7 @@ public class PayService {
 
     private boolean tryLock(RLock lock) {
         try {
-            return lock.tryLock(LOCK_WAIT_SECONDS, LOCK_LEASE_SECONDS, TimeUnit.SECONDS);
+            return lock.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;

@@ -3,7 +3,7 @@ package com.manzhan.api.miniapp.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * C 端通用错误码（docs/API-CONTRACT-MINIAPP.md §3.1）。
+ * C 端通用错误码（docs/API-CONTRACTS.md（C 端篇） §3.1）。
  *
  * <p>号段说明：{@code 40001/40002/40003} 复用 common 的 {@code CommonErrorCode}
  * （两端语义一致，不重复定义）；本枚举只承载 C 端契约新增的通用码。
@@ -21,7 +21,7 @@ public enum CExtraErrorCode implements ErrorCode {
     FILE_UPLOAD_FAILED(40006, "文件上传失败，请重试"),
 
     /**
-     * 对账文件解析失败（号段占位，见 API-CONTRACT-ADMIN.md §3.1：40071）。
+     * 对账文件解析失败（号段占位，见 API-CONTRACTS.md（管理端篇） §3.1：40071）。
      * 归属说明：对账服务（PayReconcileService）在共享 domain 层，桩阶段先由 C 端承载该码位，
      * 管理端接入后如需独立枚举再平移（码值不变，契约口径不变）。
      */

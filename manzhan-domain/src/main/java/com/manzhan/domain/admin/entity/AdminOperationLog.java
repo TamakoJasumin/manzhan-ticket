@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
  * <p><b>刻意不继承 {@link com.manzhan.domain.entity.BaseEntity}</b>：
  * 本表「仅追加、不允许删除（仅归档）」，没有 {@code updated_at} / {@code version} / {@code deleted} 三列。
  *
- * <p>审计要求（PRD-admin ADM-A05）：管理端**每个写接口**必留痕；
+ * <p>审计要求（PRD.md（管理端篇） ADM-A05）：管理端**每个写接口**必留痕；
  * 敏感字段（密码、证件号明文）写入 {@code requestParams} 前必须脱敏。
  */
 @Getter

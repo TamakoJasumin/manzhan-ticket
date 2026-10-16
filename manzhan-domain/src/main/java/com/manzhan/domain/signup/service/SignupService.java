@@ -215,13 +215,14 @@ public class SignupService {
         }
         if (SignupRecord.STATUS_APPROVED.equals(action)) {
             SignupItem item = requireItem(record.getSignupItemId());
-            if (item.getQuota() != null
-                    && item.getApprovedCount() != null
-                    && item.getApprovedCount() >= item.getQuota()) {
+            // ★ 2026-10-15（审查修复 P1-2）：名额判定与自增下沉为一条条件 UPDATE。
+            // 旧实现「先查 quota → 内存 +1 → updateById」且不检查返回值：并发双审时
+            // 两边都读到「还剩 1 个名额」、都写回 quota，实际通过数超配额（并发写丢失）。
+            // 同文件的 updateItem 与 PassApplyAdminService#audit 都已检查 updateById == 0，
+            // 此处是遗漏；现在由 DB 的 WHERE 保证不超发，影响行数即判定依据。
+            if (itemMapper.increaseApprovedCount(item.getId()) == 0) {
                 throw new BizException(SignupErrorCode.QUOTA_FULL);
             }
-            item.setApprovedCount(item.getApprovedCount() + 1);
-            itemMapper.updateById(item);
             // 志愿者招募项审核通过：懒建档（BR-VOL-001，uk 兜底并发；缺实名则告警跳过）
             if (SignupItem.isVolunteerCategory(item)) {
                 volunteerProfileService.ensureProfile(record.getUserId(), record.getRealnameId(),

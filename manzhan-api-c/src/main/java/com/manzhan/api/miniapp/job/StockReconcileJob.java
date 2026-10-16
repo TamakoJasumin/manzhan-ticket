@@ -42,9 +42,6 @@ public class StockReconcileJob {
     /** 每批条数（§9 约定「批量分页处理，每批 ≤ 1000」）。 */
     private static final int PAGE_SIZE = 500;
 
-    /** 锁租约：必须大于单轮预期耗时，否则任务未跑完锁先过期。 */
-    private static final long LEASE_SECONDS = 120L;
-
     private static final List<String> RECONCILE_STATUSES =
             List.of(TicketType.STATUS_ON_SALE, TicketType.STATUS_SOLD_OUT);
 
@@ -65,7 +62,7 @@ public class StockReconcileJob {
      */
     @Scheduled(initialDelayString = "PT30S", fixedRateString = "PT5M")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::reconcileAll);
+        jobLockGuard.run(JOB_NAME, this::reconcileAll);
     }
 
     private JobStats reconcileAll() {

@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class MybatisPlusConfig {
 
-    /** 与契约一致：pageSize 最大 100（见 API-CONTRACT-ADMIN.md §2.5） */
+    /** 与契约一致：pageSize 最大 100（见 API-CONTRACTS.md（管理端篇） §2.5） */
     private static final long MAX_PAGE_SIZE = 100L;
 
     @Bean

@@ -42,6 +42,15 @@ public class RefundApply extends BaseEntity {
 
     private String evidenceUrls;
 
+    /**
+     * 本次退款涉及的票券 id 数组（JSON，部分退款范围）。
+     *
+     * <p>2026-10-15（审查修复 P0-2）新增：提交时按 ticketIds 精确选票，
+     * 此前该范围只存在于请求里、不落库，导致执行时只能按订单全量作废
+     * （退 1 张废整单）。NULL = 历史数据，按订单全量兜底。
+     */
+    private String ticketIds;
+
     /** 状态（七值，见类注释） */
     private String status;
 

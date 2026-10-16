@@ -152,10 +152,32 @@ public class EventBrowseService {
         }
         Page<Event> page = eventMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
-        List<EventListItem> items = page.getRecords().stream().map(this::toListItem).toList();
+        List<Event> records = page.getRecords();
+        // ★ 2026-10-15（审查修复 P0-3）：活动列表此前完全无缓存，且每条记录要再查
+        //   票种列表 + 场次数（N+1×2，20 条/页 = 41 次查询），而这是 C 端首页最高频入口。
+        //   改为「分页主查询照旧（筛选/分页永远实时）+ 每条记录的聚合数据走缓存」。
+        //   缓存粒度取【单个活动的列表行】而非整页：整页 key 会被筛选条件与页码污染、
+        //   无法被 evictCaches 精确删除；单活动 key 与既有失效链路天然对齐
+        //   （管理端改票种/场次/活动 → evictCaches(eventId) 精确删掉该行）。
+        List<EventListItem> items = new ArrayList<>(records.size());
+        for (Event event : records) {
+            items.add(listItemOf(event));
+        }
         Page<EventListItem> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(items);
         return result;
+    }
+
+    /** 列表行（价格区间 / 票种数 / 场次数）优先取缓存，miss 时组装并回写。 */
+    private EventListItem listItemOf(Event event) {
+        String key = listItemCacheKey(event.getId());
+        EventListItem cached = cacheGet(key, EventListItem.class);
+        if (cached != null) {
+            return cached;
+        }
+        EventListItem item = toListItem(event);
+        cachePut(key, item, listCacheTtl());
+        return item;
     }
 
     // ==================== API-C-006 活动详情 ====================
@@ -431,9 +453,16 @@ public class EventBrowseService {
                 tt.getStatus(), tt.getSort(), tt.getDescription(), tt.getPurchaseNotice());
     }
 
-    /** 活动列表缓存 key（供管理端改活动后主动失效调用）。 */
-    public static String listCacheKey() {
-        return RedisPrefix.BIZ + "cache:event:list";
+    /**
+     * 活动<b>列表行</b>缓存 key（每个活动一条，承载价格区间 / 票种数 / 场次数）。
+     *
+     * <p>★ 2026-10-15（P0-3）替换原 {@code listCacheKey()}：原 key 不带任何维度、
+     * 且查询条件里 {@code status = ON_SALE} 恒真，导致它既无法按筛选条件复用、
+     * 也无法被 {@link #evictCaches} 精确失效（列表查询根本不读它）。
+     * 现按活动 id 分键，与失效链路（管理端写操作 → {@code evictCaches(eventId)}）对齐。
+     */
+    public static String listItemCacheKey(Long eventId) {
+        return RedisPrefix.BIZ + "cache:event:list-item:" + eventId;
     }
 
     /** 活动详情缓存 key。 */
@@ -473,7 +502,7 @@ public class EventBrowseService {
             return;
         }
         cacheDelete(detailCacheKey(eventId), sessionsCacheKey(eventId),
-                ticketTypesCacheKey(eventId), listCacheKey());
+                ticketTypesCacheKey(eventId), listItemCacheKey(eventId));
     }
 
     // ==================== 缓存读写（全部容错；任何异常都降级为直查 DB） ====================

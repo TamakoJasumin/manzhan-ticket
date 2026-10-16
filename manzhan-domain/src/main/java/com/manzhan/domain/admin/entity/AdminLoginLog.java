@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
  *
  * <p><b>刻意不继承 {@link com.manzhan.domain.entity.BaseEntity}</b>：
  * 本表是「仅追加」的日志表，没有 {@code updated_at} / {@code version} / {@code deleted} 三列
- * （见 DATA-MODEL §5.7 的通用约定与 schema.sql 的该表 DDL）。
+ * （见 ARCHITECTURE.md（数据模型篇）§5.7 的通用约定与 V1__baseline.sql 的该表 DDL）。
  * 若继承 BaseEntity，MyBatis-Plus 会为不存在的列生成 SQL 而报错。
  */
 @Getter

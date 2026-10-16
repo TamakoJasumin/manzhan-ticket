@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端转让与通行证错误码（号段 {@code 40811~40815}、{@code 40901~40911}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.8 / §3.9 逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.8 / §3.9 逐条对齐。
  * {@code 40812} 在契约中承载三种触发条件（未实名 / 自领 / 已过期），对应三个枚举项。
  *
  * <p><b>40908~40911 是管理端通行证扫码链路的补充</b>（非契约原有）：原 40901~40907

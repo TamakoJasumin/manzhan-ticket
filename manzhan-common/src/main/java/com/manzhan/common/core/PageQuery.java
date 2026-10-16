@@ -8,7 +8,7 @@ import java.io.Serializable;
 /**
  * 分页请求基类。
  *
- * <p>契约（docs/API-CONTRACT-ADMIN.md §2.5）：{@code pageNum} 默认 1、{@code pageSize} 默认 20、
+ * <p>契约（docs/API-CONTRACTS.md（管理端篇） §2.5）：{@code pageNum} 默认 1、{@code pageSize} 默认 20、
  * 最大 100，超出按 100 处理。排序统一 {@code created_at DESC, id DESC}。
  *
  * <p>各模块的查询 DTO 继承本类，通过 {@link #normalizedPageNum()} / {@link #normalizedPageSize()}

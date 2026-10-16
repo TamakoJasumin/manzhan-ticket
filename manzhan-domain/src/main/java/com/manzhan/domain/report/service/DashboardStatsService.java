@@ -11,7 +11,6 @@ import com.manzhan.domain.event.entity.TicketType;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.order.entity.Order;
-import com.manzhan.domain.order.entity.OrderItem;
 import com.manzhan.domain.order.entity.RefundApply;
 import com.manzhan.domain.order.mapper.OrderItemMapper;
 import com.manzhan.domain.order.mapper.OrderMapper;
@@ -28,7 +27,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -36,8 +34,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -54,8 +50,6 @@ import java.util.stream.Collectors;
  */
 @Service
 public class DashboardStatsService {
-
-    private static final DateTimeFormatter HOUR_FMT = DateTimeFormatter.ofPattern("HH:00");
 
     /** 已支付订单状态（与 OrderService 保持一致） */
     private static final List<String> PAID_ORDER_STATUSES = List.of(
@@ -104,34 +98,33 @@ public class DashboardStatsService {
      */
     public List<TopTicketTypeItem> topTicketTypes(Long eventId, Integer limit, String sortBy) {
         int size = normalizeLimit(limit);
-        List<OrderItem> items = paidOrderItems(eventId, null, null);
+        List<Map<String, Object>> rows = orderItemMapper.aggregatePaidByTicketType(
+                eventId, PAID_ORDER_STATUSES, null, null);
 
-        Map<Long, long[]> agg = new LinkedHashMap<>();
-        Map<Long, String> names = new HashMap<>();
-        for (OrderItem item : items) {
-            if (item.getTicketTypeId() == null) {
-                continue;
-            }
-            long[] pair = agg.computeIfAbsent(item.getTicketTypeId(), k -> new long[2]);
-            pair[0] += item.getQuantity() == null ? 0 : item.getQuantity();
-            pair[1] += item.getTotalAmount() == null ? 0L : item.getTotalAmount();
-            names.putIfAbsent(item.getTicketTypeId(), item.getTicketTypeName());
-        }
-        Map<Long, TicketType> types = ticketTypesByIds(agg.keySet());
+        Map<Long, TicketType> types = ticketTypesByIds(
+                rows.stream().map(row -> longOf(row.get("ticketTypeId"))).toList());
 
         boolean byAmount = "AMOUNT".equalsIgnoreCase(sortBy);
-        List<TopTicketTypeItem> list = new ArrayList<>(agg.size());
-        agg.forEach((typeId, pair) -> {
+        List<TopTicketTypeItem> list = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Long typeId = longOf(row.get("ticketTypeId"));
+            if (typeId == null) {
+                continue;
+            }
             TicketType type = types.get(typeId);
+            Object nameFromRow = row.get("ticketTypeName");
+            long quantity = longOf(row.get("quantity"));
+            long amount = longOf(row.get("totalAmount"));
             list.add(new TopTicketTypeItem(
                     typeId,
-                    type != null && type.getName() != null ? type.getName() : names.get(typeId),
+                    type != null && type.getName() != null ? type.getName()
+                            : (nameFromRow == null ? null : nameFromRow.toString()),
                     type == null ? null : type.getTicketCategory(),
                     type == null ? null : type.getPrice(),
-                    pair[0],
-                    pair[1],
-                    yuan(pair[1])));
-        });
+                    quantity,
+                    amount,
+                    yuan(amount)));
+        }
         if (byAmount) {
             Comparator<TopTicketTypeItem> bySalesAmount = Comparator.comparingLong(
                     item -> item.salesAmount() == null ? 0L : item.salesAmount());
@@ -155,22 +148,28 @@ public class DashboardStatsService {
      */
     public SessionDistributionVo sessionDistribution(Long eventId, Integer limit) {
         int size = normalizeLimit(limit == null ? 20 : limit);
-        List<OrderItem> items = paidOrderItems(eventId, null, null);
+        List<Map<String, Object>> aggRows = orderItemMapper.aggregatePaidBySession(
+                eventId, PAID_ORDER_STATUSES, null, null);
 
         Map<Long, Map<Long, long[]>> bySession = new LinkedHashMap<>();
         Map<Long, String> typeNames = new HashMap<>();
         Map<Long, String> sessionNames = new HashMap<>();
-        for (OrderItem item : items) {
-            if (item.getSessionId() == null || item.getTicketTypeId() == null) {
+        for (Map<String, Object> row : aggRows) {
+            Long sessionId = longOf(row.get("sessionId"));
+            Long typeId = longOf(row.get("ticketTypeId"));
+            if (sessionId == null || typeId == null) {
                 continue;
             }
-            Map<Long, long[]> slices = bySession.computeIfAbsent(item.getSessionId(),
+            Map<Long, long[]> slices = bySession.computeIfAbsent(sessionId,
                     k -> new LinkedHashMap<>());
-            long[] pair = slices.computeIfAbsent(item.getTicketTypeId(), k -> new long[2]);
-            pair[0] += item.getQuantity() == null ? 0 : item.getQuantity();
-            typeNames.putIfAbsent(item.getTicketTypeId(), item.getTicketTypeName());
-            if (item.getSessionName() != null) {
-                sessionNames.putIfAbsent(item.getSessionId(), item.getSessionName());
+            slices.computeIfAbsent(typeId, k -> new long[1])[0] += longOf(row.get("quantity"));
+            Object typeName = row.get("ticketTypeName");
+            if (typeName != null) {
+                typeNames.putIfAbsent(typeId, typeName.toString());
+            }
+            Object sessionName = row.get("sessionName");
+            if (sessionName != null) {
+                sessionNames.putIfAbsent(sessionId, sessionName.toString());
             }
         }
         Map<Long, TicketType> types = ticketTypesByIds(typeNames.keySet());
@@ -232,26 +231,41 @@ public class DashboardStatsService {
      * @param eventId 活动 ID（可空 = 全部活动）
      */
     public SignupVerifyStatsVo signupVerifyStats(Long eventId) {
-        LambdaQueryWrapper<SignupRecord> signupWrapper = new LambdaQueryWrapper<>();
+        // ★ 2026-10-15（P0-4）：原「全表 selectList + 内存数四种状态」改为 GROUP BY status。
+        // total 口径不变 = 全部状态之和（不是只数这四种），故累加所有分组。
+        QueryWrapper<SignupRecord> signupWrapper = new QueryWrapper<>();
+        signupWrapper.select("status AS statusKey", "COUNT(*) AS cnt");
         if (eventId != null) {
-            signupWrapper.eq(SignupRecord::getEventId, eventId);
+            signupWrapper.eq("event_id", eventId);
         }
-        List<SignupRecord> records = signupRecordMapper.selectList(signupWrapper);
-        long pending = records.stream()
-                .filter(r -> SignupRecord.STATUS_PENDING.equals(r.getStatus())).count();
-        long approved = records.stream()
-                .filter(r -> SignupRecord.STATUS_APPROVED.equals(r.getStatus())).count();
-        long rejected = records.stream()
-                .filter(r -> SignupRecord.STATUS_REJECTED.equals(r.getStatus())).count();
-        long returned = records.stream()
-                .filter(r -> SignupRecord.STATUS_RETURNED.equals(r.getStatus())).count();
+        signupWrapper.groupBy("status");
+        long total = 0L;
+        long pending = 0L;
+        long approved = 0L;
+        long rejected = 0L;
+        long returned = 0L;
+        for (Map<String, Object> row : signupRecordMapper.selectMaps(signupWrapper)) {
+            Object statusKey = row.get("statusKey");
+            long count = longOf(row.get("cnt"));
+            total += count;
+            String status = statusKey == null ? null : statusKey.toString();
+            if (SignupRecord.STATUS_PENDING.equals(status)) {
+                pending = count;
+            } else if (SignupRecord.STATUS_APPROVED.equals(status)) {
+                approved = count;
+            } else if (SignupRecord.STATUS_REJECTED.equals(status)) {
+                rejected = count;
+            } else if (SignupRecord.STATUS_RETURNED.equals(status)) {
+                returned = count;
+            }
+        }
 
         long verifyTotal = countVerifyRecords(eventId, false, null, null);
         long verifyAbnormal = countVerifyRecords(eventId, true, null, null);
         long verifyToday = countVerifyRecords(eventId, false,
                 LocalDate.now().atStartOfDay(), LocalDate.now().plusDays(1).atStartOfDay());
 
-        return new SignupVerifyStatsVo(records.size(), pending, approved, rejected, returned,
+        return new SignupVerifyStatsVo(total, pending, approved, rejected, returned,
                 verifyToday, verifyTotal, verifyAbnormal, verifyRate(eventId));
     }
 
@@ -267,26 +281,38 @@ public class DashboardStatsService {
         LocalDateTime dayStart = today.atStartOfDay();
         LocalDateTime dayEnd = today.plusDays(1).atStartOfDay();
 
-        LambdaQueryWrapper<Order> orderWrapper = new LambdaQueryWrapper<>();
-        orderWrapper.in(Order::getStatus, PAID_ORDER_STATUSES);
-        orderWrapper.ge(Order::getPayTime, dayStart).lt(Order::getPayTime, dayEnd);
+        // ★ 2026-10-15（P0-4）：今日订单原「全表 selectList + 内存求和/计数」改为 SQL 聚合。
+        QueryWrapper<Order> orderAgg = new QueryWrapper<>();
+        orderAgg.select("IFNULL(SUM(paid_amount), 0) AS salesAmount", "COUNT(*) AS orderCount");
+        orderAgg.in("status", PAID_ORDER_STATUSES);
+        orderAgg.ge("pay_time", dayStart).lt("pay_time", dayEnd);
         if (eventId != null) {
-            orderWrapper.eq(Order::getEventId, eventId);
+            orderAgg.eq("event_id", eventId);
         }
-        List<Order> todayOrders = orderMapper.selectList(orderWrapper);
-        long todaySalesAmount = todayOrders.stream()
-                .mapToLong(o -> o.getPaidAmount() == null ? 0L : o.getPaidAmount()).sum();
+        Map<String, Object> orderAggRow = firstRow(orderMapper.selectMaps(orderAgg));
+        long todaySalesAmount = longOf(orderAggRow.get("salesAmount"));
+        long todayOrderCount = longOf(orderAggRow.get("orderCount"));
 
-        List<VerifyRecord> todayVerify = verifyRecords(eventId, dayStart, dayEnd);
-        Map<String, Long> byHour = new TreeMap<>();
-        for (VerifyRecord record : todayVerify) {
-            if (record.getVerifyTime() == null) {
+        // 今日核销：条数走 SQL 计数，小时趋势走 GROUP BY（原先也是全表捞进内存）
+        QueryWrapper<VerifyRecord> verifyCnt = new QueryWrapper<>();
+        verifyCnt.select("COUNT(*) AS cnt");
+        applyTodayVerifyScope(verifyCnt, eventId, dayStart, dayEnd);
+        long todayVerifyCount = longOf(firstRow(verifyRecordMapper.selectMaps(verifyCnt)).get("cnt"));
+
+        QueryWrapper<VerifyRecord> verifyByHour = new QueryWrapper<>();
+        verifyByHour.select("DATE_FORMAT(verify_time, '%H:00') AS hourKey", "COUNT(*) AS cnt");
+        applyTodayVerifyScope(verifyByHour, eventId, dayStart, dayEnd);
+        verifyByHour.groupBy("DATE_FORMAT(verify_time, '%H:00')");
+        verifyByHour.orderByAsc("hourKey");
+        List<PatrolBoardVo.TrendPoint> trend = new ArrayList<>();
+        for (Map<String, Object> row : verifyRecordMapper.selectMaps(verifyByHour)) {
+            Object hourKey = row.get("hourKey");
+            if (hourKey == null) {
+                // verify_time 为空的记录原 Java 实现会跳过，不进趋势
                 continue;
             }
-            byHour.merge(record.getVerifyTime().format(HOUR_FMT), 1L, Long::sum);
+            trend.add(new PatrolBoardVo.TrendPoint(hourKey.toString(), longOf(row.get("cnt"))));
         }
-        List<PatrolBoardVo.TrendPoint> trend = new ArrayList<>(byHour.size());
-        byHour.forEach((time, count) -> trend.add(new PatrolBoardVo.TrendPoint(time, count)));
 
         LambdaQueryWrapper<SignupRecord> signupWrapper = new LambdaQueryWrapper<>();
         signupWrapper.eq(SignupRecord::getStatus, SignupRecord.STATUS_PENDING);
@@ -308,9 +334,9 @@ public class DashboardStatsService {
         return new PatrolBoardVo(
                 todaySalesAmount,
                 yuan(todaySalesAmount),
-                todayOrders.size(),
-                todayVerify.size(),
-                todayVerify.size(),
+                todayOrderCount,
+                todayVerifyCount,
+                todayVerifyCount,
                 verifyRate(eventId),
                 trend,
                 pendingSignupCount + refundTodoCount,
@@ -319,36 +345,17 @@ public class DashboardStatsService {
                 LocalDateTime.now());
     }
 
-    // ==================== 内部：取数 ====================
-
-    /** 已支付订单的订单明细（按活动过滤，无时间过滤）。 */
-    private List<OrderItem> paidOrderItems(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
-        LambdaQueryWrapper<Order> orderWrapper = new LambdaQueryWrapper<>();
-        orderWrapper.in(Order::getStatus, PAID_ORDER_STATUSES);
+    /** 今日核销口径：正常（is_revoked=0）+ 活动 + 当日时间窗。 */
+    private void applyTodayVerifyScope(QueryWrapper<VerifyRecord> wrapper, Long eventId,
+                                       LocalDateTime dayStart, LocalDateTime dayEnd) {
+        wrapper.eq("is_revoked", 0);
         if (eventId != null) {
-            orderWrapper.eq(Order::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
-        if (startTime != null) {
-            orderWrapper.ge(Order::getPayTime, startTime);
-        }
-        if (endTime != null) {
-            orderWrapper.le(Order::getPayTime, endTime);
-        }
-        Set<Long> paidOrderIds = orderMapper.selectObjs(orderWrapper.select(Order::getId)).stream()
-                .filter(Objects::nonNull)
-                .map(id -> ((Number) id).longValue())
-                .collect(Collectors.toSet());
-        if (paidOrderIds.isEmpty()) {
-            return List.of();
-        }
-        LambdaQueryWrapper<OrderItem> itemWrapper = new LambdaQueryWrapper<>();
-        if (eventId != null) {
-            itemWrapper.eq(OrderItem::getEventId, eventId);
-        }
-        return orderItemMapper.selectList(itemWrapper).stream()
-                .filter(item -> paidOrderIds.contains(item.getOrderId()))
-                .toList();
+        wrapper.ge("verify_time", dayStart).lt("verify_time", dayEnd);
     }
+
+    // ==================== 内部：取数 ====================
 
     private Map<Long, TicketType> ticketTypesByIds(java.util.Collection<Long> ids) {
         List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
@@ -386,43 +393,49 @@ public class DashboardStatsService {
         return count == null ? 0L : count;
     }
 
-    private List<VerifyRecord> verifyRecords(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
-        QueryWrapper<VerifyRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq("is_revoked", 0);
-        if (eventId != null) {
-            wrapper.eq("event_id", eventId);
-        }
-        if (startTime != null) {
-            wrapper.ge("verify_time", startTime);
-        }
-        if (endTime != null) {
-            wrapper.lt("verify_time", endTime);
-        }
-        return verifyRecordMapper.selectList(wrapper);
-    }
-
-    /** 核销率：已核销票券数（去重）/ 已出票且未作废票券数；分母为 0 返回 null。 */
+    /**
+     * 核销率：已核销票券数（去重）/ 已出票且未作废票券数；分母为 0 返回 null。
+     *
+     * <p>★ 2026-10-15（P0-4）：原「全表票券 + 全表核销记录进内存去重计数」改为
+     * {@code SUM(CASE WHEN ...)} + {@code COUNT(DISTINCT ticket_id)}，
+     * 与 {@code ReportService#verifyReport} 同款口径与写法。
+     * 核销记录是行数增长最快的表（VIP 多次入场一人多行），巡场看板每次轮询都调这里。
+     */
     private BigDecimal verifyRate(Long eventId) {
-        LambdaQueryWrapper<Ticket> ticketWrapper = new LambdaQueryWrapper<>();
+        QueryWrapper<Ticket> ticketWrapper = new QueryWrapper<>();
+        // IFNULL 必须包在 SUM 外层：空集时 SUM(CASE ...) 返回 NULL（不是 0），
+        // 直接拆箱会 NPE —— 「查一个没有票种的活动」是最常见的调用场景。
+        ticketWrapper.select(
+                "IFNULL(SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END), 0) AS issued");
         if (eventId != null) {
-            ticketWrapper.eq(Ticket::getEventId, eventId);
+            ticketWrapper.eq("event_id", eventId);
         }
-        long issued = ticketMapper.selectList(ticketWrapper).stream()
-                .filter(t -> !Ticket.STATUS_VOIDED.equals(t.getStatus()))
-                .count();
+        long issued = longOf(firstRow(ticketMapper.selectMaps(ticketWrapper)).get("issued"));
         if (issued == 0) {
             return null;
         }
-        long verified = verifyRecords(eventId, null, null).stream()
-                .map(VerifyRecord::getTicketId)
-                .filter(Objects::nonNull)
-                .distinct()
-                .count();
+        QueryWrapper<VerifyRecord> verifyWrapper = new QueryWrapper<>();
+        verifyWrapper.select("COUNT(DISTINCT ticket_id) AS verified");
+        verifyWrapper.eq("is_revoked", 0);
+        if (eventId != null) {
+            verifyWrapper.eq("event_id", eventId);
+        }
+        long verified = longOf(firstRow(verifyRecordMapper.selectMaps(verifyWrapper)).get("verified"));
         return BigDecimal.valueOf(verified)
                 .divide(BigDecimal.valueOf(issued), 4, RoundingMode.HALF_UP);
     }
 
     // ==================== 内部：通用工具 ====================
+
+    /** 取聚合结果首行（无结果时返回空 Map，避免各处判空）。 */
+    private Map<String, Object> firstRow(List<Map<String, Object>> rows) {
+        return rows == null || rows.isEmpty() ? Map.of() : rows.get(0);
+    }
+
+    /** 聚合列取值：null 安全（{@code SUM} 空集为 NULL、JDBC 可能给 BigInteger/Long）。 */
+    private Long longOf(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
 
     /** 条数归一化：缺失取 10，上限 50。 */
     private int normalizeLimit(Integer limit) {

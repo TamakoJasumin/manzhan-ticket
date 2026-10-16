@@ -24,15 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 字典种子守卫：校验 {@code V4__dict_seed.sql} 自身的一致性。
+ * 字典种子守卫：校验 {@code V1__baseline.sql} 字典种子节自身的一致性。
  * ============================================================================
  * 为什么这组断言值得存在
  * ============================================================================
  * 实装前有三份「事实来源」且已经漂移：
  * <ul>
- *   <li>{@code docs/DATA-MODEL.md} §6（声称「唯一权威定义」，64 组 / 230 项）；</li>
- *   <li>{@code V1__baseline.sql}（实际只种了 pass_type 一组，{@code is_system = 0}）；</li>
- *   <li>{@code docs/tests/demo-seed-full.sql}（另种 5 组，自承「便于管理端字典管理页有数据」）。</li>
+ *   <li>{@code docs/ARCHITECTURE.md} 第二篇·数据模型 §6（原 ARCHITECTURE.md（数据模型篇），声称「唯一权威定义」，64 组 / 230 项）；</li>
+ *   <li>{@code V1__baseline.sql}（当时只种了 pass_type 一组，{@code is_system = 0}）；</li>
+ *   <li>{@code docs/tests/seed.sql}（原 demo-seed-full.sql，另种 5 组，自承「便于管理端字典管理页有数据」）。</li>
  * </ul>
  * 前端则另有 {@code status-map.ts}（502 行 / 18 组硬编码）与小程序
  * {@code constants/enums.js}（34 组硬编码）两份，已实测到的漂移包括
@@ -62,12 +62,15 @@ class DictSeedConsistencyTest {
     /**
      * 字典种子 SQL 的类路径（位于 manzhan-common 的 main/resources）。
      *
-     * <p>⚠️ 为什么是<b>两个</b>文件而不是一个：V4 已提交推送，Flyway 会校验已执行迁移的
-     * checksum，改历史迁移会让所有跑过 V4 的库直接启动失败。故补种一律走新迁移（V5）。
+     * <p>⚠️ 2026-10-15 起只有一个文件：原 V4__dict_seed.sql（64 组）与
+     * V5__dict_seed_volunteer.sql（补 3 组）已按原顺序并入
+     * {@code V1__baseline.sql}（db/migration 收敛为单一基线）。
+     * 历史上这里是两个文件——V4 已推送执行，Flyway 校验已执行迁移的
+     * checksum，补种只能走新迁移（V5）；合并后该约束体现在
+     * 「改基线前先清 flyway_schema_history 或重建库」。
      */
     private static final List<String> SEED_RESOURCES = List.of(
-            "db/migration/V4__dict_seed.sql",
-            "db/migration/V5__dict_seed_volunteer.sql");
+            "db/migration/V1__baseline.sql");
 
     /**
      * 字典编码格式，与
@@ -202,7 +205,7 @@ class DictSeedConsistencyTest {
     class Structure {
 
         @Test
-        @DisplayName("67 组 / 237 项（V4 种 64 组 223 项 + V5 补 3 组 6 项 + pass_type 既有 8）")
+        @DisplayName("67 组 / 237 项（基线种子节：64+3 组 / 223+6 项 + pass_type 既有 8）")
         void groupAndItemCounts() throws IOException {
             String sql = readSeed();
             Map<String, String[]> types = parseDictTypes(sql);
@@ -210,9 +213,9 @@ class DictSeedConsistencyTest {
 
             assertEquals(67, types.size(),
                     "字典组数应为 67（64 组 + V2 志愿者模块补的 3 组）；"
-                            + "增删组时必须同步改 DATA-MODEL §6 与前端 ALL_DICT_CODES");
+                            + "增删组时必须同步改 ARCHITECTURE.md 第二篇（数据模型）§6 与前端 ALL_DICT_CODES");
             assertEquals(229, data.size(),
-                    "V4 + V5 合计应插入 229 条取值（pass_type 的 8 条由 V1/V2 种，故不再插）");
+                    "基线字典种子节应插入 229 条取值（pass_type 的 8 条由基线 pass_type 节种，故不再插）");
             // 总口径：229 新增 + pass_type 既有 8 = 237
             assertEquals(237, data.size() + 8,
                     "字典取值合计应为 237 项（229 新增 + pass_type 既有 8）");
@@ -297,7 +300,7 @@ class DictSeedConsistencyTest {
         @DisplayName("css_class 列本身的注释已更正为色相名口径")
         void ddlCommentMentionsHueNotSemantic() throws IOException {
             // V1 的列注释原文是「如 success / danger」——那正是把语义名当色相名的
-            // 错误示范。V3 只改种子改不了注释，这里守住「别把错误示范抄回去」。
+            // 错误示范。迁移只改种子改不了注释，这里守住「别把错误示范抄回去」。
             assertFalse(readSeed().contains("css_class\""),
                     "种子注释里不应再出现 success / danger 式的语义名示范");
         }
@@ -393,7 +396,7 @@ class DictSeedConsistencyTest {
     class PassType {
 
         @Test
-        @DisplayName("V3 已把 pass_type 的 css_class 与 is_system 补齐")
+        @DisplayName("基线种子节已把 pass_type 的 css_class 与 is_system 补齐")
         void passTypeStyledAndSystem() throws IOException {
             String sql = readSeed();
             assertTrue(sql.contains("SET `css_class` = 'arcoblue'"),
@@ -405,12 +408,12 @@ class DictSeedConsistencyTest {
         }
 
         @Test
-        @DisplayName("不再重复插入 pass_type 的取值（值域由 V1/V2 拥有）")
+        @DisplayName("不再重复插入 pass_type 的取值（值域由基线 pass_type 节拥有）")
         void passTypeValuesNotDuplicated() throws IOException {
             List<SeedRow> data = parseDictData(readSeed());
             assertTrue(data.stream().noneMatch(r -> "pass_type".equals(r.dictCode())),
-                    "pass_type 的取值已由 V1（7 条）+ V2（VOLUNTEER）种下，"
-                            + "V3 再插会撞 uk_dict_data_code_value 被 IGNORE 静默吞掉");
+                    "pass_type 的取值已由基线种下（7 条 + VOLUNTEER），"
+                            + "种子节再插会撞 uk_dict_data_code_value 被 IGNORE 静默吞掉");
         }
     }
 }

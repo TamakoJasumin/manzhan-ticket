@@ -3,7 +3,7 @@ package com.manzhan.domain.message.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * 留言 / 举报域错误码（号段 {@code 408xx}，见 docs/API-CONTRACT-ADMIN.md §3.7）。
+ * 留言 / 举报域错误码（号段 {@code 408xx}，见 docs/API-CONTRACTS.md（管理端篇） §3.7）。
  *
  * <p>取值与文案<b>逐字照抄契约</b>，不自行发明；HTTP 状态同样对齐契约第 2 列
  * （只有 {@code 40812} 是 400，其余均为 200 —— 契约「其余业务失败统一 200」）。

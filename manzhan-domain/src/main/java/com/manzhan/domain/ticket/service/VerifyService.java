@@ -119,11 +119,11 @@ public class VerifyService {
             throw new BizException(TicketErrorCode.CODE_INVALID);
         }
         Ticket ticket = resolveTicket(code);
-        // 分布式锁（BR-VER-008）
+        // 分布式锁（BR-VER-008）：不指定租约，由 Redisson 看门狗自动续期
         RLock lock = redissonClient.getLock(VERIFY_LOCK_KEY + ticket.getId());
         boolean locked = false;
         try {
-            locked = lock.tryLock(2, 10, TimeUnit.SECONDS);
+            locked = lock.tryLock(2, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -308,7 +308,7 @@ public class VerifyService {
         RLock lock = redissonClient.getLock(VERIFY_LOCK_KEY + record.getTicketId());
         boolean locked = false;
         try {
-            locked = lock.tryLock(2, 10, TimeUnit.SECONDS);
+            locked = lock.tryLock(2, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

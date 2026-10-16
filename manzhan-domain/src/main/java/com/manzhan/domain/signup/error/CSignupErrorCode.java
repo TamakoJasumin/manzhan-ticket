@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端报名错误码（号段 {@code 40701~40714}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.6 逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.6 逐条对齐。
  * {@code 40704}（未开始 / 已结束）与 {@code 40712}（超限 / 格式）在契约中各承载两种触发条件，
  * 分别对应两个枚举项。
  */

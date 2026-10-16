@@ -19,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -109,13 +111,22 @@ public class RefundReviewService {
      */
     @Transactional
     public RefundApply firstReview(Long reviewerId, Long refundId, boolean approved, String opinion) {
-        return doReview(reviewerId, refundId, approved, opinion, true);
+        // 初审不定金额（actualAmountYuan = null），金额修正只在复核环节
+        return doReview(reviewerId, refundId, approved, opinion, true, null);
     }
 
-    /** REF-04：财务复核（FIRST_APPROVED → APPROVED / REJECTED）。 */
+    /**
+     * REF-04：财务复核（FIRST_APPROVED → APPROVED / REJECTED）。
+     *
+     * @param actualAmountYuan 实际退款金额（元）；null = 不修正，按申请金额全额退。
+     *                         非空时校验 {@code 0 < 金额 ≤ 可退余额（实付 - 累计已退）}。
+     *                         ★ 2026-10-15（审查修复 P1-8）：DTO 早声明该字段但服务层
+     *                         从未读取，财务无法修正退款金额；此处接线。
+     */
     @Transactional
-    public RefundApply finalReview(Long reviewerId, Long refundId, boolean approved, String opinion) {
-        return doReview(reviewerId, refundId, approved, opinion, false);
+    public RefundApply finalReview(Long reviewerId, Long refundId, boolean approved,
+                                   String opinion, BigDecimal actualAmountYuan) {
+        return doReview(reviewerId, refundId, approved, opinion, false, actualAmountYuan);
     }
 
     /** REF-06：退款失败人工终止（FAILED → REJECTED，降级处置，财务权限）。 */
@@ -140,7 +151,7 @@ public class RefundReviewService {
     // ==================== 内部工具 ====================
 
     private RefundApply doReview(Long reviewerId, Long refundId, boolean approved,
-                                 String opinion, boolean isFirst) {
+                                 String opinion, boolean isFirst, BigDecimal actualAmountYuan) {
         if (!approved && (opinion == null || opinion.isBlank())) {
             throw new BizException(40002, "驳回时必须填写审批意见");
         }
@@ -161,6 +172,9 @@ public class RefundReviewService {
                 refund.setFinalReviewTime(now);
                 refund.setFinalReviewOpinion(opinion);
                 refund.setStatus(approved ? RefundApply.STATUS_APPROVED : RefundApply.STATUS_REJECTED);
+                if (approved) {
+                    applyActualAmount(refund, actualAmountYuan);
+                }
             }
             refund.setUpdatedBy(reviewerId);
             if (refundApplyMapper.updateById(refund) == 0) {
@@ -174,6 +188,36 @@ public class RefundReviewService {
             }
             return refund;
         });
+    }
+
+    /**
+     * 复核确定实际退款金额（REF-04，元 → 分）。
+     *
+     * <p>null = 不修正，按申请金额全额退（DTO 契约明示「空 = 按申请金额全额退」）。
+     * 非空时校验 {@code 0 < 金额 ≤ 可退余额（实付 - 累计已退）}，
+     * 防超额退款；四舍五入到分（HALF_UP）。
+     *
+     * <p>★ 2026-10-15（审查修复 P1-8）：DTO 早声明 {@code actualAmountYuan} 但服务层
+     * 从未读取，导致「财务想改部分退金额传了也无效」；执行层
+     * {@code RefundExecuteService#refundFeeOf} 的 actualAmount 分支随之成为死代码。
+     */
+    private void applyActualAmount(RefundApply refund, BigDecimal actualAmountYuan) {
+        if (actualAmountYuan == null) {
+            return;
+        }
+        if (actualAmountYuan.signum() <= 0) {
+            throw new BizException(40002, "实际退款金额必须大于 0");
+        }
+        long cents = actualAmountYuan.movePointRight(2)
+                .setScale(0, RoundingMode.HALF_UP).longValueExact();
+        Order order = orderMapper.selectById(refund.getOrderId());
+        long paid = order == null || order.getPaidAmount() == null ? 0L : order.getPaidAmount();
+        long refunded = order == null || order.getRefundedAmount() == null
+                ? 0L : order.getRefundedAmount();
+        if (cents > paid - refunded) {
+            throw new BizException(40002, "实际退款金额超过可退余额（实付 - 累计已退）");
+        }
+        refund.setActualAmount(cents);
     }
 
     /**
@@ -237,12 +281,12 @@ public class RefundReviewService {
         }
     }
 
-    /** Redisson 锁包裹（BR-REF-010 防双批），等待 3s、不自动续期。 */
+    /** Redisson 锁包裹（BR-REF-010 防双批），等待 3s、不指定租约，由看门狗自动续期。 */
     private RefundApply inLock(Long refundId, java.util.function.Supplier<RefundApply> action) {
         RLock lock = redissonClient.getLock(REVIEW_LOCK_KEY + refundId);
         boolean locked = false;
         try {
-            locked = lock.tryLock(3, 10, TimeUnit.SECONDS);
+            locked = lock.tryLock(3, TimeUnit.SECONDS);
             if (!locked) {
                 throw new BizException(OrderErrorCode.REFUND_STATUS_NOT_ALLOWED);
             }

@@ -2,12 +2,13 @@
 # Rebuild manzhan_ticket database from the single initialization file
 #   manzhan-common/src/main/resources/db/migration/V1__baseline.sql
 #
-# 2026-10-13: 项目收敛为**单一 SQL 初始化文件**。原 docs/schema.sql 与
-#   V14/V15/V16 已删除：
-#     - docs/schema.sql 与 V1__baseline.sql 内容同源重复，已移除
-#     - V14__c_demo_seed_banner / V15__c_demo_seed_cover /
-#       V16__normalize_image_url 已按原顺序并入 V1__baseline.sql
-#   对应地，flyway_schema_history 中 version 14/15/16 三行已清理。
+# 2026-10-15: 项目再次收敛为**唯一 SQL 初始化文件**。压缩后新增的
+#   V2__volunteer / V3__file_object / V4__dict_seed /
+#   V5__dict_seed_volunteer / V6__widen_qr_token / V7__perf_indexes /
+#   V8__refund_ticket_ids 已全部按原执行顺序并入 V1__baseline.sql
+#   （43 张表 = 原 40 张 + 志愿者 2 张 + 文件台账 1 张）。
+#   更早的历史：2026-10-13 收敛时删除 docs/schema.sql 与
+#   V14__c_demo_seed_banner / V15__c_demo_seed_cover / V16__normalize_image_url。
 #
 # 为什么仍然需要本脚本:
 #   V1__baseline.sql 是 Flyway 迁移脚本，已按约定剥离 DB 级语句
@@ -78,7 +79,7 @@ try {
     $tbl  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName'"
     $fwy  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DbName' AND table_name='flyway_schema_history'"
     $ban  = & $Mariadb @common -N -B -e "SELECT COUNT(*) FROM $DbName.banner WHERE id BETWEEN 9006000000000000001 AND 9006000000000000004"
-    Write-Host "  table count = $tbl (expect 40)"
+    Write-Host "  table count = $tbl (expect 43)"
     Write-Host "  flyway_schema_history exists = $fwy (expect 0; Flyway will baseline on next start)"
     Write-Host "  demo banner rows = $ban (expect 4; folded-in V14 section)"
 

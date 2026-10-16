@@ -8,10 +8,7 @@ import com.manzhan.common.core.PageResult;
 import com.manzhan.common.constant.GlobalConstants;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
-import com.manzhan.domain.event.entity.StockAdjustLog;
-import com.manzhan.domain.event.entity.TicketType;
-import com.manzhan.domain.event.mapper.StockAdjustLogMapper;
-import com.manzhan.domain.event.mapper.TicketTypeMapper;
+import com.manzhan.domain.event.service.StockService;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.entity.OrderItem;
 import com.manzhan.domain.order.entity.PaymentRecord;
@@ -96,8 +93,7 @@ public class OrderService {
     private final RefundApplyMapper refundApplyMapper;
     private final TicketMapper ticketMapper;
     private final UserMapper userMapper;
-    private final TicketTypeMapper ticketTypeMapper;
-    private final StockAdjustLogMapper stockAdjustLogMapper;
+    private final StockService stockService;
 
     public OrderService(OrderMapper orderMapper,
                         OrderItemMapper orderItemMapper,
@@ -105,16 +101,14 @@ public class OrderService {
                         RefundApplyMapper refundApplyMapper,
                         TicketMapper ticketMapper,
                         UserMapper userMapper,
-                        TicketTypeMapper ticketTypeMapper,
-                        StockAdjustLogMapper stockAdjustLogMapper) {
+                        StockService stockService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.refundApplyMapper = refundApplyMapper;
         this.ticketMapper = ticketMapper;
         this.userMapper = userMapper;
-        this.ticketTypeMapper = ticketTypeMapper;
-        this.stockAdjustLogMapper = stockAdjustLogMapper;
+        this.stockService = stockService;
     }
 
     // ==================== 查询（ORD-01/02） ====================
@@ -472,7 +466,25 @@ public class OrderService {
 
     // ==================== 管理（ORD-03 关单） ====================
 
-    /** ORD-03：关闭未支付订单。仅 PENDING_PAY；释放锁定库存并写 UNLOCK 流水；幂等。 */
+    /**
+     * ORD-03：关闭未支付订单。仅 PENDING_PAY；释放锁定库存并写 UNLOCK 流水；幂等。
+     *
+     * <p>★ 2026-10-15（审查修复 P1-4）：库存释放改走 {@link StockService#release}
+     * （DB 条件更新 + Redis 归还 + 流水三件套）。旧实现是「selectById → 改内存 →
+     * updateById 整行回写」，四个坑：
+     * <ol>
+     *   <li>{@code updateById} 返回值未检查，@Version 乐观锁冲突 affected=0 被静默吞
+     *       → 库存释放丢失 → <b>永久少卖</b>；</li>
+     *   <li>自定义 SQL（lockStock/unlockStock/sellStock）不递增 version，与 updateById
+     *       交错时乐观锁<b>检测不到</b> → 丢失更新 → 超卖窗口；</li>
+     *   <li>不归还 Redis 预扣 → 关单后最长 5 分钟（对账周期）虚挂售罄，
+     *       {@code manzhan.job.enabled=false} 的环境永不修复；</li>
+     *   <li>updateById 全列覆盖：selectById 之后管理端改价/改名会被旧值写回。</li>
+     * </ol>
+     * 且 StockService 类注释已声明「ticket_type 库存三列唯一写入口」纪律 ——
+     * 关单绕路属结构性破窗，不是编码偏好。C 端取消（{@code OrderQueryService#cancel}）
+     * 早就是正确范式，此处对齐。
+     */
     @Transactional
     public Order closeOrder(Long operatorId, Long id, String reason) {
         if (reason == null || reason.isBlank()) {
@@ -488,26 +500,15 @@ public class OrderService {
         if (!Order.STATUS_PENDING_PAY.equals(order.getStatus())) {
             throw new BizException(OrderErrorCode.PAID_CANNOT_CLOSE);
         }
-        // 释放锁定库存（BR-STK-004）
+        // 释放锁定库存（BR-STK-004）：条件更新 + Redis 归还 + 流水，全部收敛在 StockService
         List<OrderItem> items = orderItemMapper.selectList(
                 new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, id));
         for (OrderItem item : items) {
-            if (item.getQuantity() == null || item.getQuantity() <= 0) {
+            int quantity = item.getQuantity() == null ? 0 : item.getQuantity();
+            if (quantity <= 0) {
                 continue;
             }
-            TicketType tt = ticketTypeMapper.selectById(item.getTicketTypeId());
-            if (tt == null) {
-                continue;
-            }
-            int beforeLocked = tt.getLockedStock();
-            int afterLocked = Math.max(0, beforeLocked - item.getQuantity());
-            int beforeAvailable = tt.getAvailableStock();
-            int afterAvailable = beforeAvailable + (beforeLocked - afterLocked);
-            tt.setLockedStock(afterLocked);
-            tt.setAvailableStock(afterAvailable);
-            ticketTypeMapper.updateById(tt);
-            stockAdjustLogMapper.insert(buildUnlockLog(tt, item, beforeLocked, afterLocked,
-                    beforeAvailable, afterAvailable, operatorId, reason));
+            stockService.release(item.getTicketTypeId(), quantity, order.getId(), reason);
         }
         order.setStatus(Order.STATUS_CLOSED);
         order.setCloseTime(LocalDateTime.now());
@@ -515,31 +516,5 @@ public class OrderService {
         order.setUpdatedBy(operatorId);
         orderMapper.updateById(order);
         return order;
-    }
-
-    private StockAdjustLog buildUnlockLog(TicketType tt, OrderItem item, int beforeLocked,
-                                          int afterLocked, int beforeAvailable, int afterAvailable,
-                                          Long operatorId, String reason) {
-        StockAdjustLog log = new StockAdjustLog();
-        log.setTicketTypeId(tt.getId());
-        log.setTicketTypeName(tt.getName());
-        log.setEventId(tt.getEventId());
-        log.setSessionId(tt.getSessionId());
-        log.setAdjustType(StockAdjustLog.TYPE_UNLOCK);
-        log.setSource(StockAdjustLog.SOURCE_CANCEL);
-        log.setBeforeTotalStock(tt.getTotalStock());
-        log.setAfterTotalStock(tt.getTotalStock());
-        log.setBeforeLockedStock(beforeLocked);
-        log.setAfterLockedStock(afterLocked);
-        log.setBeforeAvailableStock(beforeAvailable);
-        log.setAfterAvailableStock(afterAvailable);
-        log.setChangeValue(afterAvailable - beforeAvailable);
-        log.setReason("订单关闭释放锁定库存：" + reason + "（明细 " + item.getTicketTypeName()
-                + " x" + item.getQuantity() + "）");
-        log.setRelatedOrderId(item.getOrderId());
-        log.setOperatorId(operatorId);
-        log.setOperatorName(null); // 应用层传入或留空，管理端记录在操作日志
-        log.setOperateTime(LocalDateTime.now());
-        return log;
     }
 }

@@ -82,12 +82,14 @@ public class RefundController {
     @PostMapping("/{id}/final-review")
     @PreAuthorize("@admAuth.has('adm:refund:final-review')")
     @OperationLog(module = "退款审批", action = "退款复核", targetType = "refund_apply")
-    @Operation(summary = "退款复核", description = "FIRST_APPROVED → APPROVED / REJECTED；通过后由支付模块执行微信退款")
+    @Operation(summary = "退款复核",
+            description = "FIRST_APPROVED → APPROVED / REJECTED；通过后由支付模块执行微信退款；"
+                    + "actualAmountYuan 可选，非空时按该金额退（校验 ≤ 可退余额），空 = 按申请金额全额退")
     public R<Map<String, Object>> finalReview(@PathVariable Long id,
                                               @Valid @RequestBody RefundReviewRequest request) {
         RefundApply refund = refundReviewService.finalReview(
                 SecurityUtils.currentPrincipal().adminId(), id,
-                request.approved(), request.opinion());
+                request.approved(), request.opinion(), request.actualAmountYuan());
         return R.ok(result(refund));
     }
 

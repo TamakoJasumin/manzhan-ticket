@@ -22,8 +22,9 @@ import java.util.function.Supplier;
  *       在本机 100% 抛异常；而「先 GET 再 DEL」的裸实现存在
  *       <b>误删他人锁</b>的经典竞态（自己的锁超时后被别人抢到，再 DEL 就删了别人的）。
  *       Redisson 的 {@code unlock()} 内部用 <b>Lua 脚本比对持有者</b>再删，天然正确。</li>
- *   <li><b>看门狗 / 租约</b>：{@code tryLock(wait, lease, unit)} 明确指定 lease time，
- *       进程被 kill 也不会把锁永久留在 Redis 里。</li>
+ *   <li><b>看门狗自动续期</b>：加锁<b>不指定 lease time</b>，由 Redisson 看门狗持续续期，
+ *       任务执行多久都不会被第二个实例进入；进程被 kill / 崩溃后续期停止，
+ *       锁在超时后自动释放，不会永久留在 Redis 里。</li>
  * </ol>
  *
  * <h3>拿不到锁时怎么办</h3>
@@ -50,18 +51,19 @@ public class JobLockGuard {
     /**
      * 在分布式锁保护下执行一轮任务。
      *
-     * @param jobName     任务名（与 BUSINESS-RULES §9 表一致，如 {@code order-timeout-close}）
-     * @param leaseSeconds 锁租约（秒）。必须<b>大于</b>单轮任务的预期耗时，
-     *                     否则任务还没跑完锁就过期，其他实例会并发进来
-     * @param task        业务体，返回本轮统计；抛异常时按「失败 1 条」记录，不影响后续轮次
+     * <p>锁<b>不指定租约</b>，使用 Redisson 看门狗自动续期：无论任务执行多久，
+     * 第二个实例都进不来；进程异常退出后看门狗续期停止，锁在超时后自动释放。
+     *
+     * @param jobName 任务名（与 BUSINESS-RULES §9 表一致，如 {@code order-timeout-close}）
+     * @param task    业务体，返回本轮统计；抛异常时按「失败 1 条」记录，不影响后续轮次
      * @return 本轮统计（被跳过时 {@link JobStats#skip()}）
      */
-    public JobStats run(String jobName, long leaseSeconds, Supplier<JobStats> task) {
+    public JobStats run(String jobName, Supplier<JobStats> task) {
         long startAt = System.currentTimeMillis();
         RLock lock = redissonClient.getLock(RedisPrefix.jobLock(jobName));
         boolean locked = false;
         try {
-            locked = lock.tryLock(0, leaseSeconds, TimeUnit.SECONDS);
+            locked = lock.tryLock(0, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             log.warn("定时任务被中断，跳过本轮：job={}", jobName);

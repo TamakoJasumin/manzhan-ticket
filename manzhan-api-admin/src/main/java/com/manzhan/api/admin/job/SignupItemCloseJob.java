@@ -40,8 +40,6 @@ public class SignupItemCloseJob {
     /** 任务名，与 BUSINESS-RULES §9 一致；锁 key = {@code biz:lock:job:signup-item-close}。 */
     private static final String JOB_NAME = "signup-item-close";
 
-    private static final long LEASE_SECONDS = 120L;
-
     private final JobLockGuard jobLockGuard;
     private final SignupItemMapper signupItemMapper;
 
@@ -56,7 +54,7 @@ public class SignupItemCloseJob {
      */
     @Scheduled(cron = "${manzhan.job.cron.signup-item-close:0 5 * * * ?}")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::scan);
+        jobLockGuard.run(JOB_NAME, this::scan);
     }
 
     private JobStats scan() {

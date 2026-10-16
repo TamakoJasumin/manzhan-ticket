@@ -26,7 +26,7 @@ import java.time.format.DateTimeFormatterBuilder;
  * <p><b>为什么这件事不能靠 yml？</b>{@code application-shared.yml} 里的
  * {@code spring.jackson.date-format} 只对 {@code java.util.Date} 生效，对 {@code java.time.*}
  * <b>完全无效</b>：{@code LocalDateTime} 走 {@code JavaTimeModule} 的默认形态，输出成
- * {@code 2026-12-20T09:00:00}，与契约（docs/API-CONTRACT-ADMIN.md「时间格式」一行）要求的
+ * {@code 2026-12-20T09:00:00}，与契约（docs/API-CONTRACTS.md（管理端篇）「时间格式」一行）要求的
  * {@code yyyy-MM-dd HH:mm:ss} 不符。yml 也没有「java.time 专用 date-format」这样的属性可用，
  * 因此唯一履约位置就是这里——把配置挪回 yml 是无效动作，别再试。
  * <p><b>为什么不改前端兜底？</b>前端 25+ 个视图的时间列都是

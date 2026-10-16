@@ -58,12 +58,6 @@ public class FileObjectGcJob {
     /** 任务名；锁 key = {@code biz:lock:job:file-object-gc}。 */
     public static final String JOB_NAME = "file-object-gc";
 
-    /**
-     * 锁租约（秒）。必须大于单轮预期耗时 —— 引用扫描是多表全表扫，
-     * 给 300s 留足余量；租约过短会让任务没跑完锁就过期、其他实例并发进来重复删。
-     */
-    private static final long LEASE_SECONDS = 300L;
-
     /** 单轮最多处理的候选数：给单轮耗时封顶，剩下的留给第二天。 */
     private static final int BATCH_LIMIT = 200;
 
@@ -94,7 +88,7 @@ public class FileObjectGcJob {
      */
     @Scheduled(cron = "${manzhan.job.cron.file-object-gc:0 30 3 * * ?}")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::gc);
+        jobLockGuard.run(JOB_NAME, this::gc);
     }
     private JobStats gc() {
         int retentionDays = Math.max(storageProperties.getGcRetentionDays(), 1);

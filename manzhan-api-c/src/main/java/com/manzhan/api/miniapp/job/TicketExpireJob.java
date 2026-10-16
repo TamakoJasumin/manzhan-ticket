@@ -51,9 +51,6 @@ public class TicketExpireJob {
     /** 每轮最多处理条数（§9 第 3 项明确「分批，每批 1000」）。 */
     private static final int BATCH_SIZE = 1000;
 
-    /** 锁租约：10 分钟，足够消化一批，且不至于在进程崩溃后锁死太久。 */
-    private static final long LEASE_SECONDS = 600L;
-
     private final JobLockGuard jobLockGuard;
     private final TicketMapper ticketMapper;
 
@@ -64,7 +61,7 @@ public class TicketExpireJob {
 
     @Scheduled(initialDelayString = "PT2M", fixedRateString = "PT1H")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::expireBatch);
+        jobLockGuard.run(JOB_NAME, this::expireBatch);
     }
 
     private JobStats expireBatch() {

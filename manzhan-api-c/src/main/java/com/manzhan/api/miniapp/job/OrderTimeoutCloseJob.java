@@ -53,9 +53,6 @@ public class OrderTimeoutCloseJob {
     /** 每轮最多处理条数（§9：每批 ≤ 1000）。 */
     private static final int BATCH_SIZE = 500;
 
-    /** 锁租约：大于 1 分钟的执行周期，避免上一轮未跑完锁就过期、下一轮并发进来。 */
-    private static final long LEASE_SECONDS = 90L;
-
     /** 关单原因（{@code OrderService#closeOrder} 要求非空）。{@code null} 的 operatorId 表示系统触发。 */
     private static final String CLOSE_REASON = "超时未支付自动关闭";
 
@@ -73,7 +70,7 @@ public class OrderTimeoutCloseJob {
 
     @Scheduled(initialDelayString = "PT30S", fixedRateString = "PT1M")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::closeTimeoutBatch);
+        jobLockGuard.run(JOB_NAME, this::closeTimeoutBatch);
     }
 
     private JobStats closeTimeoutBatch() {

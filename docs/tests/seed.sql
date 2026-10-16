@@ -1,4 +1,32 @@
 -- =====================================================================
+-- 漫展票务系统 · 开发库种子脚本（docs/tests/seed.sql）
+-- =====================================================================
+-- 本文件由三个原独立脚本于 2026-10-15 合并而成（内容逐字保留，仅更新引用）：
+--   第一部分 · 全功能演示数据      ← 原 demo-seed-full.sql
+--   第二部分 · 运营/核销员账号     ← 原 create-operator-verifier.sql
+--   第三部分 · CMS 验证用临时数据  ← 原 cms-verify-seed.sql
+--
+-- 【三条纪律，务必先读】（沿用原 demo-seed-full.sql 头部，仍然有效）
+--   1. 本文件是**独立开发种子脚本**，不是 Flyway 迁移。
+--      不进 db/migration，不写 flyway_schema_history，不参与 validate-on-migrate。
+--      手工执行：`mariadb --default-character-set=utf8mb4 -u root -p manzhan_ticket < docs/tests/seed.sql`
+--   2. 涉及个人身份（user / realname / pass / pass_apply / ticket.realname_id）。
+--      本项目的铁律是「个人身份数据严禁入库」，因此本文件**只允许用于本地演示库**，
+--      严禁进入 dev / remote / prod 任何环境，严禁被复制进 V1__baseline.sql。
+--   3. 密文列（*_cipher）是用 **local profile 的密钥** 现算的，换环境换密钥后
+--      管理端「实名明文查看」会返回 40002 密钥不匹配 —— 预期行为。
+--
+-- 执行顺序建议：先跑 Flyway 基线（V1__baseline.sql，由 api-admin 启动完成），
+--   再按需跑本文件的第一/二部分；第三部分是验证 fixture，含 DELETE 清理，
+--   可单独重复执行。
+-- =====================================================================
+
+
+-- =====================================================================
+-- 第一部分 · 全功能演示数据（原 demo-seed-full.sql）
+-- =====================================================================
+
+-- =====================================================================
 -- 漫展票务系统 · 全功能演示数据（开发库专用）
 -- =====================================================================
 -- 用途：一次性铺满 40 张业务表，使**管理端**与**小程序**的每一个列表页、
@@ -7,7 +35,7 @@
 -- 【三条纪律，务必先读】
 --   1. 本文件是**独立开发种子脚本**，不是 Flyway 迁移。
 --      不进 db/migration，不写 flyway_schema_history，不参与 validate-on-migrate。
---      手工执行：`mariadb --default-character-set=utf8mb4 -u root -p manzhan_ticket < docs/tests/demo-seed-full.sql`
+--      手工执行：`mariadb --default-character-set=utf8mb4 -u root -p manzhan_ticket < docs/tests/seed.sql`
 --   2. 涉及个人身份（user / realname / pass / pass_apply / ticket.realname_id）。
 --      本项目的铁律是「个人身份数据严禁入库」，因此本文件**只允许用于本地演示库**，
 --      严禁进入 dev / remote / prod 任何环境，严禁被复制进 V1__baseline.sql。
@@ -52,7 +80,7 @@
 --   9033 export_task / 9034 coupon / 9035 coupon_grant / 9036 redeem_code
 --   9037 notice / 9038 sensitive_word / 9039 cms_config
 --   9040 dict_type / 9041 dict_data —— ⚠️ 2026-10-13 字典实装后**本文件不再种字典**
---   （全量 64 组由 manzhan-common 的 V4__dict_seed.sql 承担，demo 与生产同源）；
+--   （全量 64 组由 manzhan-common 的 V1__baseline.sql 承担，demo 与生产同源）；
 --   开头仍保留这两段的 DELETE，用于清理历史版本导入过的 5 组。
 --
 -- 【幂等】全文件 INSERT 均为 INSERT IGNORE；开头 DELETE 仅清理本文件自己的
@@ -97,7 +125,7 @@ DELETE FROM `notice`              WHERE `id` BETWEEN 9037000000000000001 AND 903
 DELETE FROM `sensitive_word`      WHERE `id` BETWEEN 9038000000000000001 AND 9038000000000000099;
 DELETE FROM `cms_config`          WHERE `id` BETWEEN 9039000000000000001 AND 9039000000000000099;
 -- dict_type / dict_data 的 9040/9041 段清理**保留**：那 5 组种子本文件不再种了
---   （改由 V4__dict_seed.sql 承担），但已导入过旧版本文件的库必须先清掉，
+--   （改由 V1__baseline.sql 承担），但已导入过旧版本文件的库必须先清掉，
 --   否则 uk_dict_type_code 冲突会让 V3 的 INSERT IGNORE 跳过这 5 组，
 --   留下旧文案与「success/danger」这类 Arco 无效标签色。
 DELETE FROM `dict_data`           WHERE `id` BETWEEN 9041000000000000001 AND 9041000000000000099;
@@ -2333,7 +2361,7 @@ INSERT IGNORE INTO `cms_config` (
  DATE_SUB(NOW(), INTERVAL 30 DAY), NOW(), 9029000000000000003, 9029000000000000003, 0, 0);
 
 
--- 字典：全部 64 组已由 manzhan-common/src/main/resources/db/migration/V4__dict_seed.sql 种入
+-- 字典：全部 64 组已由 manzhan-common/src/main/resources/db/migration/V1__baseline.sql 种入
 --   （2026-10-13 字典实装）。本文件**不再种字典**。
 --
 --   此前这里另种了 5 组（order_status / ticket_status / refund_status / event_status /
@@ -2429,3 +2457,81 @@ SELECT '✗ 明细数量不一致' AS `断言`, o.order_no, o.item_count, SUM(i.
 -- p) ⚠ 以下几条**预期有命中**，不属于错误：
 --    往届活动的票券 expire_time 已过期（USED / 已撤销后回到 UNUSED 的那张），
 --    现场扫码核销会被正确拒绝，属于业务预期而非数据矛盾。
+
+
+-- =====================================================================
+-- 第二部分 · 运营/核销员账号（原 create-operator-verifier.sql）
+-- =====================================================================
+
+-- ============================================================
+-- 新增运营账号 + 核销员账号（开发库 manzhan_ticket）
+-- 用途：手机端联调 / 现场核销测试。
+-- 密码规则：后端 AdminAuthService 校验 ^(?=.*[A-Za-z])(?=.*\d).{8,}$
+--           哈希：BCrypt strength=10（与 V1 种子 / 后端一致，$2a$ 前缀）。
+-- 说明：
+--   - 初始密码仅为首次登录占位，need_change_pwd=1 强制登录后立即改密。
+--   - 角色取自 V1 种子：OPERATOR=1002、VERIFIER=1005。
+--   - 仅插入一次；重复执行会因主键/username 唯一约束报错（预期行为）。
+-- ============================================================
+
+-- ---------- 1. 运营账号（OPERATOR）----------
+INSERT INTO `admin_user`
+  (`id`, `username`, `password`, `nickname`, `real_name`, `status`, `is_super`,
+   `need_change_pwd`, `remark`, `created_by`, `updated_by`)
+VALUES
+  (2, 'operator', '$2a$10$18KnuVfx9kBNoQoc1BWu0.9CTYQj6KdcbZgOF8g73POXTosIW6Kki',
+   '运营', NULL, 'ENABLED', 0, 1, '运营账号（OPERATOR），手机联调用', 1, 1);
+
+INSERT INTO `admin_user_role` (`id`, `admin_user_id`, `role_id`, `created_by`)
+VALUES (2002, 2, 1002, 1);
+
+-- ---------- 2. 核销员账号（VERIFIER）----------
+INSERT INTO `admin_user`
+  (`id`, `username`, `password`, `nickname`, `real_name`, `status`, `is_super`,
+   `need_change_pwd`, `remark`, `created_by`, `updated_by`)
+VALUES
+  (3, 'verifier', '$2a$10$/.C9zNtkp6rJ6//eBlA1N.OndMiFTVILtUhkOh7DvH3eJHPLMsCLe',
+   '核销员', NULL, 'ENABLED', 0, 1, '核销员账号（VERIFIER），手机现场核销用', 1, 1);
+
+INSERT INTO `admin_user_role` (`id`, `admin_user_id`, `role_id`, `created_by`)
+VALUES (3005, 3, 1005, 1);
+
+-- ---------- 校验 ----------
+-- SELECT id, username, nickname, status, need_change_pwd FROM admin_user WHERE id IN (2, 3);
+-- SELECT aur.admin_user_id, ar.role_code, ar.role_name
+--   FROM admin_user_role aur JOIN admin_role ar ON ar.id = aur.role_id
+--  WHERE aur.admin_user_id IN (2, 3);
+
+
+-- =====================================================================
+-- 第三部分 · CMS 验证用临时数据（原 cms-verify-seed.sql）
+-- 用途：验证 API-C-114/115 的四类过滤行为；验证后必须执行文末 DELETE 清理。
+-- =====================================================================
+
+-- ============================================================
+-- CmsController 启动验证用临时数据（开发库 manzhan_ticket）
+-- 用途：验证 API-C-114/115 的四类过滤行为
+--   A. 白名单分组返回 / 非白名单分组拦截
+--   B. status=DISABLED 不下发
+--   C. JSON 型 content 解析为对象
+--   D. 协议 effective_time 未来生效不下发
+-- 纪律：验证后必须 DELETE 清理（见文件末尾）
+-- ============================================================
+DELETE FROM cms_config WHERE id >= 9000000000000000001 AND id <= 9000000000000000009;
+
+INSERT INTO cms_config (id, config_key, config_name, config_group, content, content_type, version_no, effective_time, status, created_at, updated_at, version, deleted) VALUES
+-- A1. CUSTOMER_SERVICE 组：应返回（TEXT）
+(9000000000000000001, 'service.wechatCsrUrl', '企微客服链接', 'CUSTOMER_SERVICE', 'https://work.weixin.qq.com/kfid/kfctest0001', 'TEXT', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+(9000000000000000002, 'service.servicePhone', '客服电话', 'CUSTOMER_SERVICE', '400-000-0000', 'TEXT', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+(9000000000000000003, 'service.officialAccountQrUrl', '公众号二维码', 'CUSTOMER_SERVICE', 'https://cdn.example.com/oa-qr.png', 'TEXT', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+-- B. 同组但 DISABLED：不应返回
+(9000000000000000004, 'service.disabledItem', '已停用项', 'CUSTOMER_SERVICE', 'SHOULD-NOT-APPEAR', 'TEXT', NULL, NULL, 'DISABLED', NOW(), NOW(), 0, 0),
+-- A2. 非白名单分组：不应返回（PAY 含疑似敏感项）
+(9000000000000000005, 'pay.merchantId', '商户号', 'PAY', 'SHOULD-NOT-LEAK', 'TEXT', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+(9000000000000000006, 'audit.rulesDemo', '审核规则', 'AUDIT', '{"defaultAction":"REJECT"}', 'JSON', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+-- C. PAGE 组 JSON：应解析为对象
+(9000000000000000007, 'page.homeBanner', '首页Banner', 'PAGE', '{"url":"https://cdn.example.com/b.png","sort":1}', 'JSON', NULL, NULL, 'ENABLED', NOW(), NOW(), 0, 0),
+-- D1. 协议已生效：应返回，URL 从 JSON 的 url 字段提取
+(9000000000000000008, 'agreement.user', '用户协议', 'AGREEMENT', '{"url":"https://www.manzhan.example.com/agreement/user.html"}', 'JSON', '1.0.0', '2026-01-01 00:00:00', 'ENABLED', NOW(), NOW(), 0, 0),
+-- D2. 协议未来生效：不应返回
+(9000000000000000009, 'agreement.privacy', '隐私政策', 'AGREEMENT', '{"url":"https://future.invalid/privacy.html"}', 'JSON', '2.0.0', '2099-01-01 00:00:00', 'ENABLED', NOW(), NOW(), 0, 0);

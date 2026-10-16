@@ -74,26 +74,21 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
-    # baseline-on-migrate 与 baseline-version 必须成对出现；
-    # 【2026-10-09 压缩为单一基线后，语义发生了变化】
-    #   现在只有一个迁移 V1__baseline.sql（全量：40 张表 + 全部种子数据），
-    #   它是「已应用过的基准」，而不是每次都要重跑的增量。
+    # baseline-on-migrate 与 baseline-version 必须成对出现。
+    # 【db/migration 目录只有一个文件：V1__baseline.sql】
+    #   全量单基线（43 张表 + 全部种子数据），它是「已应用过的基准」，
+    #   而不是每次都要重跑的增量。收敛历史：
+    #     · 2026-10-09：旧 V1–V14 逐版本迁移压缩为基线；
+    #     · 2026-10-12：V14/V15/V16 并入基线末尾，docs/schema.sql 删除；
+    #     · 2026-10-15：V2~V8（志愿者 / 文件台账 / 字典种子 / 加宽 qr_token /
+    #       性能索引 / 退款 ticket_ids）按原执行顺序并入，目录重回唯一文件。
     #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
-    #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：自动 baseline 到 1
-    #     ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
-    # 【2026-10-13 收敛为单一 SQL 初始化文件】
-    #   现在整个项目只有一个迁移 V1__baseline.sql（全量：40 张表 + 全部种子数据），
-    #   原 V14__c_demo_seed_banner / V15__c_demo_seed_cover / V16__normalize_image_url
-    #   已按原顺序并入基线末尾，docs/schema.sql 亦已删除（消除双源）。
-    #   它是「已应用过的基准」，而不是每次都要重跑的增量。
-    #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
-    #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：自动 baseline 到 1
-    #     ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
-    #   · 旧环境（V1–V14 逐版本或 V14/V15/V16 增量）建过库：历史表里的旧版本与本地脚本对不上，
+    #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：
+    #     自动 baseline 到 1 ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
+    #   · 旧环境（跑过 V1~V8 任一版本）建过库：历史表里的旧版本与本地脚本对不上，
     #     validate-on-migrate 会拦下启动。一次性处置（先备份）：
-    #       DELETE FROM flyway_schema_history WHERE version IN ('14','15','16');
-    #       DELETE FROM flyway_schema_history;   -- 或全清：然后重启：非空库自动 baseline 到 1
-    #   ⚠️ 为什么基线版本必须是 1 而不是 0：设 0 时非空库会被记为「V0 已应用」，
+    #       DELETE FROM flyway_schema_history;   -- 全清后重启：非空库自动 baseline 到 1
+#   ⚠️ 为什么基线版本必须是 1 而不是 0：设 0 时非空库会被记为「V0 已应用」，
     #     但 Flyway 仍会去执行 V1 ⇒ 在已有表的库上重复 CREATE TABLE 直接报错。
     baseline-on-migrate: true
     baseline-version: 1

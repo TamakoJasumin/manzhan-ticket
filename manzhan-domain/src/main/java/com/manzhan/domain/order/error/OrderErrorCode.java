@@ -3,7 +3,7 @@ package com.manzhan.domain.order.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * 订单 / 退款错误码（号段 {@code 402xx}，见 docs/API-CONTRACT-ADMIN.md §3）。
+ * 订单 / 退款错误码（号段 {@code 402xx}，见 docs/API-CONTRACTS.md（管理端篇） §3）。
  */
 public enum OrderErrorCode implements ErrorCode {
 

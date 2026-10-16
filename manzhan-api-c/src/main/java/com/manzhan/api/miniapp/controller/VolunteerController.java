@@ -3,8 +3,12 @@ package com.manzhan.api.miniapp.controller;
 import com.manzhan.api.miniapp.dto.PageVo;
 import com.manzhan.api.miniapp.dto.pass.PassApplyVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
+import com.manzhan.api.miniapp.security.IdempotencySupport;
+import com.manzhan.api.miniapp.error.CExtraErrorCode;
+import com.manzhan.common.constant.GlobalConstants;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.R;
+import com.manzhan.common.error.BizException;
 import com.manzhan.domain.ticket.entity.PassApply;
 import com.manzhan.domain.ticket.model.PassApplyCommand;
 import com.manzhan.domain.ticket.model.PassApplyListItem;
@@ -21,9 +25,12 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Duration;
 
 import java.util.List;
 
@@ -42,19 +49,28 @@ import java.util.List;
 @Tag(name = "志愿者档案", description = "我的志愿者档案 / 可申证活动 / 提交申证 / 申证进度")
 public class VolunteerController {
 
+    /** 志愿者申证幂等场景名（键 {@code c:idem:volunteer-apply:{userId}:{key}}）。 */
+    private static final String IDEM_SCENE_VOLUNTEER_APPLY = "volunteer-apply";
+
+    /** 志愿者申证幂等窗口（审核周期可能跨天，取 24h）。 */
+    private static final Duration IDEM_APPLY_TTL = Duration.ofHours(24);
+
     private final VolunteerProfileService volunteerProfileService;
     private final VolunteerConsoleService volunteerConsoleService;
     private final PassService passService;
+    private final IdempotencySupport idempotencySupport;
     private final UserAccountService userAccountService;
 
     public VolunteerController(VolunteerProfileService volunteerProfileService,
                                VolunteerConsoleService volunteerConsoleService,
                                PassService passService,
-                               UserAccountService userAccountService) {
+                               UserAccountService userAccountService,
+                               IdempotencySupport idempotencySupport) {
         this.volunteerProfileService = volunteerProfileService;
         this.volunteerConsoleService = volunteerConsoleService;
         this.passService = passService;
         this.userAccountService = userAccountService;
+        this.idempotencySupport = idempotencySupport;
     }
 
     /** 申证请求体（志愿者申证无材料要求；formData 可空）。 */
@@ -85,17 +101,54 @@ public class VolunteerController {
     }
 
     /** 提交志愿者通行证申证（固定 VOLUNTEER；须已有 ACTIVE 档案）。 */
+    /**
+     * 提交志愿者通行证申证（passType 固定 VOLUNTEER）。
+     *
+     * <p>★ 2026-10-15（审查修复 P1-7 落地为「补缺口」）：与通行证申请同款，
+     * 补上 {@code X-Idempotency-Key} 幂等保护 —— 此前本端点无任何幂等，
+     * 双击 / 弱网重试会各插一条 APPLIED 申请单（{@code pass_apply} 无同用户同活动同类型唯一键），
+     * 运营多一条待办。幂等键缺失不阻断（{@code required = false}），保持既有客户端可用。
+     */
     @PostMapping("/pass-apply")
     @Operation(summary = "提交志愿者通行证申证",
             description = "passType 固定 VOLUNTEER；须有志愿者档案（41303）且未拉黑（41302）；"
-                    + "审核由管理端处理，能否到岗由运营确认（BR-VOL-007）")
-    public R<PassApplyVo> apply(@Valid @RequestBody VolunteerApplyRequest request) {
+                    + "审核由管理端处理，能否到岗由运营确认（BR-VOL-007）；"
+                    + "建议带 X-Idempotency-Key（防重复提交）")
+    public R<PassApplyVo> apply(
+            @RequestHeader(value = GlobalConstants.IDEMPOTENCY_KEY_HEADER, required = false)
+            String idempotencyKey,
+            @Valid @RequestBody VolunteerApplyRequest request) {
         Long userId = CSecurityUtils.currentUserId();
         userAccountService.requireRealnameVerified(userId);
-        PassApplyListItem view = passService.submitApply(userId, new PassApplyCommand(
-                request.eventId(), PassApply.PASS_TYPE_VOLUNTEER, request.realnameId(),
-                request.orgName(), request.contactPhone(), request.formData(), null));
-        return R.ok(toApplyVo(view));
+        String idemKey = normalizeIdemKey(idempotencyKey);
+        if (idemKey != null && !idempotencySupport.tryAcquire(
+                IDEM_SCENE_VOLUNTEER_APPLY, userId, idemKey, IDEM_APPLY_TTL)) {
+            throw new BizException(CExtraErrorCode.DUPLICATE_REQUEST);
+        }
+        try {
+            PassApplyListItem view = passService.submitApply(userId, new PassApplyCommand(
+                    request.eventId(), PassApply.PASS_TYPE_VOLUNTEER, request.realnameId(),
+                    request.orgName(), request.contactPhone(), request.formData(), null));
+            if (idemKey != null) {
+                idempotencySupport.storeResult(IDEM_SCENE_VOLUNTEER_APPLY, userId, idemKey,
+                        String.valueOf(view.passApplyId()), IDEM_APPLY_TTL);
+            }
+            return R.ok(toApplyVo(view));
+        } catch (RuntimeException ex) {
+            if (idemKey != null) {
+                idempotencySupport.release(IDEM_SCENE_VOLUNTEER_APPLY, userId, idemKey);
+            }
+            throw ex;
+        }
+    }
+
+    /** 幂等键归一：空白视为未传（与下单口径一致）。 */
+    private static String normalizeIdemKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() > 64 ? trimmed.substring(0, 64) : trimmed;
     }
 
     /** 我的志愿者申证进度（API-C-039 的 VOLUNTEER 过滤视图）。 */

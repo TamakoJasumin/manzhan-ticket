@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端活动 / 票种 / 购物车 / 库存错误码（号段 {@code 41001~41012}、{@code 40301~40303}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.3 逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.3 逐条对齐。
  */
 public enum CEventErrorCode implements ErrorCode {
 

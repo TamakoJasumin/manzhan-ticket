@@ -31,7 +31,7 @@ import java.time.format.DateTimeFormatterBuilder;
  * {@code spring.jackson.date-format} 只对 {@code java.util.Date} 生效，对 {@code java.time.*}
  * 完全无效，{@code LocalDateTime} 会按 {@code JavaTimeModule} 的默认 ISO 形态输出成
  * {@code 2026-12-20T09:00:00}（带 {@code T}），而契约
- * （docs/API-CONTRACT-MINIAPP.md「时间格式」一行）要求 {@code yyyy-MM-dd HH:mm:ss}。
+ * （docs/API-CONTRACTS.md（C 端篇）「时间格式」一行）要求 {@code yyyy-MM-dd HH:mm:ss}。
  * <p>yml 里并不存在「java.time 专用的 date-format」属性，所以履约的唯一位置就是这里——
  * <b>不要再把这段配置挪回 yml</b>，那样只会静默失效。
  *

@@ -17,7 +17,7 @@ import java.util.HexFormat;
 /**
  * 敏感字段加解密 / 哈希 / 脱敏工具（实名与手机号的唯一编解码实现）。
  *
- * <p><b>三列方案（DATA-MODEL.md §8.4）</b>，本类是其唯一实现：
+ * <p><b>三列方案（ARCHITECTURE.md（数据模型篇） §8.4）</b>，本类是其唯一实现：
  * <ul>
  *   <li>{@code *_cipher} —— AES-256-GCM 密文，<b>唯一可还原来源</b>，格式
  *       {@code base64(iv ‖ ciphertext ‖ tag)}；IV 每次随机（12 字节），

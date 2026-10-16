@@ -76,9 +76,8 @@ public class RefundApplyService {
     /** 退款申请锁前缀（Part G 约定） */
     private static final String REFUND_APPLY_LOCK_PREFIX = RedisPrefix.BIZ_LOCK + "refund:apply:";
 
-    /** 锁等待 / 持有时长（秒） */
+    /** 锁等待时长（秒）；不指定租约，交给 Redisson 看门狗自动续期 */
     private static final long LOCK_WAIT_SECONDS = 3L;
-    private static final long LOCK_LEASE_SECONDS = 10L;
 
     /** 退款单号前缀：RF */
     private static final String REFUND_NO_PREFIX = "RF";
@@ -164,6 +163,10 @@ public class RefundApplyService {
             apply.setReasonType(command.reasonType());
             apply.setReason(command.reason().trim());
             apply.setEvidenceUrls(toJsonArray(command.evidenceUrls()));
+            // ★ 2026-10-15（审查修复 P0-2）：退票范围落库。
+            // 此前 ticketIds 只存在于请求里，执行时只能按订单全量作废
+            // （退 1 张废整单、订单卡死 REFUND_APPLYING）。
+            apply.setTicketIds(toJsonArrayLong(command.ticketIds()));
             apply.setStatus(RefundApply.STATUS_APPLIED);
             apply.setRetryCount(0);
             apply.setStockRollback(false);
@@ -386,20 +389,38 @@ public class RefundApplyService {
     /**
      * 申请单对应的票券数（列表 / 重复提交时回显用）。
      *
-     * <p>口径 = 该订单下仍有效（未作废、未已转让）的票券数 ——
+     * <p>★ 2026-10-15（P0-2）：优先取 {@code ticket_ids} 精确范围；
+     * 历史数据（NULL）按「该订单下仍有效（未作废、未已转让）的票券数」近似 ——
      * 已退款作废的票不应计入，否则用户会看到「申请 2 张、退款进度显示 3 张」。
      */
     private int countRefundTickets(RefundApply apply) {
+        List<Long> scope = parseJsonArrayLong(apply.getTicketIds());
+        if (!scope.isEmpty()) {
+            return scope.size();
+        }
         Long count = ticketMapper.selectCount(new LambdaQueryWrapper<Ticket>()
                 .eq(Ticket::getOrderId, apply.getOrderId())
                 .notIn(Ticket::getStatus, Ticket.STATUS_VOIDED, Ticket.STATUS_TRANSFERRED));
         return count == null ? 0 : count.intValue();
     }
 
-    /** 票券是否在该申请的退票范围内（当前无独立关联表，按订单内未作废票近似）。 */
+    /**
+     * 票券是否在该申请的退票范围内。
+     *
+     * <p>★ 2026-10-15（审查修复 P0-2）：优先按 {@code ticket_ids} 精确范围
+     * （V8 迁移落库）；历史数据（NULL）按「订单内未作废、未转让」近似兜底。
+     * 旧近似口径会把「同订单其他未退票」也算进本申请范围，
+     * 与执行层的作废范围、张数展示三方不一致。
+     */
     private boolean inRefundScope(Ticket ticket, RefundApply apply) {
-        return apply.getOrderId().equals(ticket.getOrderId())
-                && !Ticket.STATUS_VOIDED.equals(ticket.getStatus())
+        if (!apply.getOrderId().equals(ticket.getOrderId())) {
+            return false;
+        }
+        List<Long> scope = parseJsonArrayLong(apply.getTicketIds());
+        if (!scope.isEmpty()) {
+            return scope.contains(ticket.getId());
+        }
+        return !Ticket.STATUS_VOIDED.equals(ticket.getStatus())
                 && !Ticket.STATUS_TRANSFERRED.equals(ticket.getStatus());
     }
 
@@ -596,9 +617,44 @@ public class RefundApplyService {
         return result;
     }
 
+    /** 票券 id 数组转 JSON 文本（{@code refund_apply.ticket_ids} 为 JSON 列）。 */
+    private String toJsonArrayLong(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < ids.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(ids.get(i));
+        }
+        return sb.append(']').toString();
+    }
+
+    /** 解析票券 id 数组（容错：解析失败返回空列表，调用方按「无范围」兜底）。 */
+    private List<Long> parseJsonArrayLong(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        List<Long> result = new ArrayList<>();
+        for (String part : json.replace("[", "").replace("]", "").split(",")) {
+            String trimmed = part.trim().replace("\"", "");
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                result.add(Long.valueOf(trimmed));
+            } catch (NumberFormatException ex) {
+                // 单条坏数据跳过，不让整份范围失效
+            }
+        }
+        return result;
+    }
+
     private boolean tryLock(RLock lock) {
         try {
-            return lock.tryLock(LOCK_WAIT_SECONDS, LOCK_LEASE_SECONDS, TimeUnit.SECONDS);
+            return lock.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;

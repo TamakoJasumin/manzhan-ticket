@@ -30,7 +30,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * 根本不存在 spring-web（web 依赖在 common 中被声明为 optional），且本类通过
  * {@code AutoConfiguration.imports} 自注册而非被组件扫描，因此领域层不可能加载到它。
  *
- * <p>HTTP 语义（见 docs/API-CONTRACT-ADMIN.md §2.2、§3）：
+ * <p>HTTP 语义（见 docs/API-CONTRACTS.md（管理端篇） §2.2、§3）：
  * <ul>
  *   <li>业务异常 → <b>HTTP 200 + 非 0 业务码</b></li>
  *   <li>参数/格式错误 → HTTP 400</li>

@@ -39,8 +39,6 @@ public class ReportPrecomputeJob {
     /** 任务名，与 BUSINESS-RULES §9 一致；锁 key = {@code biz:lock:job:report-precompute}。 */
     private static final String JOB_NAME = "report-precompute";
 
-    private static final long LEASE_SECONDS = 120L;
-
     private final JobLockGuard jobLockGuard;
 
     public ReportPrecomputeJob(JobLockGuard jobLockGuard) {
@@ -53,7 +51,7 @@ public class ReportPrecomputeJob {
      */
     @Scheduled(cron = "${manzhan.job.cron.report-precompute:0 0 4 * * ?}")
     public void run() {
-        jobLockGuard.run(JOB_NAME, LEASE_SECONDS, this::scan);
+        jobLockGuard.run(JOB_NAME, this::scan);
     }
 
     private JobStats scan() {

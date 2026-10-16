@@ -3,7 +3,7 @@ package com.manzhan.domain.admin.error;
 import com.manzhan.common.core.ErrorCode;
 
 /**
- * 管理端鉴权错误码（号段 {@code 400xx}，见 docs/API-CONTRACT-ADMIN.md §3.1）。
+ * 管理端鉴权错误码（号段 {@code 400xx}，见 docs/API-CONTRACTS.md（管理端篇） §3.1）。
  *
  * <p>HTTP 状态严格对齐契约：
  * <ul>

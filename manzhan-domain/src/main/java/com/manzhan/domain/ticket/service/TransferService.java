@@ -71,8 +71,8 @@ public class TransferService {
     /** 领取锁前缀（Part G 约定） */
     private static final String CLAIM_LOCK_PREFIX = RedisPrefix.BIZ_LOCK + "transfer:claim:";
 
+    /** 锁等待时长（秒）；不指定租约，交给 Redisson 看门狗自动续期 */
     private static final long LOCK_WAIT_SECONDS = 3L;
-    private static final long LOCK_LEASE_SECONDS = 10L;
 
     /** 转让单号前缀：TR */
     private static final String TRANSFER_NO_PREFIX = "TR";
@@ -575,7 +575,7 @@ public class TransferService {
 
     private boolean tryLock(RLock lock) {
         try {
-            return lock.tryLock(LOCK_WAIT_SECONDS, LOCK_LEASE_SECONDS, TimeUnit.SECONDS);
+            return lock.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;

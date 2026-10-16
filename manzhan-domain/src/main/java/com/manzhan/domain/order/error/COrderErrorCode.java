@@ -5,7 +5,7 @@ import com.manzhan.common.core.ErrorCode;
 /**
  * C 端订单与支付错误码（号段 {@code 40201~40218}、{@code 40401~40405}）。
  *
- * <p>与 docs/API-CONTRACT-MINIAPP.md §3.4 逐条对齐。
+ * <p>与 docs/API-CONTRACTS.md（C 端篇） §3.4 逐条对齐。
  * {@code 40213} 在契约中承载两种触发条件（未传场次 / 票种与场次不匹配），
  * 对应两个枚举项；{@code 40402/40403} 属系统级失败（HTTP 500）。
  */
