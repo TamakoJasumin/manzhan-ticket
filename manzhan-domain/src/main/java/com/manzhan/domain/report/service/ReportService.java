@@ -19,6 +19,7 @@ import com.manzhan.domain.order.mapper.RefundApplyMapper;
 import com.manzhan.domain.report.model.RefundReportVo;
 import com.manzhan.domain.report.model.SessionReportVo;
 import com.manzhan.domain.report.model.TicketTypeStatsVo;
+import com.manzhan.domain.signup.entity.SignupRecord;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.ticket.entity.Ticket;
 import com.manzhan.domain.ticket.entity.VerifyRecord;
@@ -146,37 +147,63 @@ public class ReportService {
         }
 
         // 票券口径：已出票 = 全部 − 已作废（同为 SQL 侧一次算完）
+        //
+        // ★ 2026-10-16（B1-1）：原实现只按 eventId / sessionId 过滤，**完全忽略
+        // startTime / endTime**。前端 index.vue 的 loadOverview() 会并发取本期与
+        // 上一同长周期两期做环比，于是 ticketCount 两期恒等 → 「票券销量」卡的
+        // 环比被算成恒定 0.00%。窗口在此补齐（出票时间取 ticket.created_at）。
         long issued;
         long voided;
         {
             QueryWrapper<Ticket> tw = new QueryWrapper<>();
             tw.select("SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS voided",
                     "SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS issued");
-            if (eventId != null) {
-                tw.eq("event_id", eventId);
-            }
-            if (sessionId != null) {
-                tw.eq("session_id", sessionId);
-            }
+            applyTicketScope(tw, eventId, sessionId, startTime, endTime);
             Map<String, Object> agg = firstRow(ticketMapper.selectMaps(tw));
             issued = longOf(agg.get("issued"));
             voided = longOf(agg.get("voided"));
         }
 
-        // 核销口径（原本就是 selectCount，无需改动）
+        // 核销口径
+        //
+        // ★ 2026-10-16（B1-1）：同上，原实现未按时间过滤，verifyRate 的两期
+        // 恒等 → 「核销率」卡的环比恒为 0.00pp。此处按 verify_time 圈定。
+        //
+        // ⚠️ 核销率的分子与分母**故意用不同时间轴**：
+        //    分母 = 区间内**出票**的票（ticket.created_at）；
+        //    分子 = 区间内**被核销**的票（verify_record.verify_time）。
+        //    「近 7 天核销率」= 近 7 天核销掉的票 / 近 7 天发出的票，
+        //    这与 BR 6.5 的推荐口径一致，也是票务行业的通行算法。
+        //    若强行统一成同一时间轴，跨区间核销（早买的票今天核销）会被漏算。
         QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
         vw.eq("is_revoked", 0);
-        if (eventId != null) {
-            vw.eq("event_id", eventId);
-        }
-        if (sessionId != null) {
-            vw.eq("session_id", sessionId);
-        }
+        applyVerifyScope(vw, eventId, sessionId, startTime, endTime);
         Long verifyCount = verifyRecordMapper.selectCount(vw);
 
-        Long signupCount = signupRecordMapper.selectCount(null);
-        Long checkedInCount = signupRecordMapper.selectCount(
-                new QueryWrapper<com.manzhan.domain.signup.entity.SignupRecord>().eq("checked_in", 1));
+        // 报名数 / 已签到数
+        //
+        // ★ 2026-10-16（B1-1）：原实现是 selectCount(null) 与只带 checked_in=1 的
+        // 裸查询 —— 无活动、无时间过滤，等于「全库历史总数」。既与契约 API-DASH-01
+        // 的时间范围参数不符，也让每 60 秒轮询白白全表计数两次。
+        QueryWrapper<SignupRecord> sw = new QueryWrapper<>();
+        applySignupScope(sw, eventId, startTime, endTime);
+        Long signupCount = signupRecordMapper.selectCount(sw);
+
+        // 已签到：按 checkin_time 圈定而非 created_at —— 签到是行为发生的时间点，
+        // 用报名时间会把「上周报名、本周签到」的人算进本周。
+        // 场次维度不适用（见 applySignupScope 的说明）。
+        QueryWrapper<SignupRecord> cw = new QueryWrapper<>();
+        cw.eq("checked_in", 1);
+        if (eventId != null) {
+            cw.eq("event_id", eventId);
+        }
+        if (startTime != null) {
+            cw.ge("checkin_time", startTime);
+        }
+        if (endTime != null) {
+            cw.le("checkin_time", endTime);
+        }
+        Long checkedInCount = signupRecordMapper.selectCount(cw);
 
         BigDecimal verifyRate = issued == 0 ? null
                 : BigDecimal.valueOf(verifyCount == null ? 0 : verifyCount)
@@ -216,7 +243,16 @@ public class ReportService {
         ow.select(bucket + " AS time",
                 "IFNULL(SUM(paid_amount), 0) AS salesAmount",
                 "COUNT(*) AS orderCount");
-        applyOrderScope(ow, eventId, startTime, endTime);
+        // ★ 2026-10-16（B1-2）：原实现走 applyOrderScope，按 order.created_at 圈定，
+        // 但分组字段是 DATE_FORMAT(pay_time, …)。**筛选字段与分组字段不在同一时间轴**，
+        // 后果有二：
+        //   1. 桶会溢出请求区间 —— 区间末创建的订单若在区间外支付，它的 pay_time 桶
+        //      仍会出现在响应里，X 轴上凭空多出一格；
+        //   2. 接口文档（API-CONTRACTS.md DASH-02）写的是「按支付成功时间归集」，
+        //      实现与契约不符。
+        // 改为按 pay_time 圈定，与分组字段对齐。对销售大盘而言，收入按**收款时间**
+        // 归属也是通行口径（跨日支付的下单应计入收款当日，而非下单当日）。
+        applyOrderPayScope(ow, eventId, startTime, endTime);
         ow.isNotNull("pay_time");
         ow.groupBy(bucket);
         // 原实现用 TreeMap 保证按时间升序，这里用 ORDER BY 等价替代
@@ -737,6 +773,100 @@ public class ReportService {
      */
     private static void applyOrderScope(QueryWrapper<Order> wrapper, Long eventId,
                                         LocalDateTime start, LocalDateTime end) {
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (start != null) {
+            wrapper.ge("created_at", start);
+        }
+        if (end != null) {
+            wrapper.le("created_at", end);
+        }
+    }
+
+    /**
+     * 订单的**收款时间**区间过滤（{@code pay_time}）。
+     *
+     * <p>与 {@link #applyOrderScope} 的唯一区别是把时间轴从 {@code created_at}
+     * 换成 {@code pay_time}，用于「按支付成功时间归集」的聚合（DASH-02 销售趋势）。
+     *
+     * <p>仅 DASH-02 使用。{@code salesDaily}（RPT-01）仍走 {@code applyOrderScope}
+     * —— 那是改造前就有、且在类注释中明确「刻意保留」的口径，不在本次修正范围内。
+     */
+    private static void applyOrderPayScope(QueryWrapper<Order> wrapper, Long eventId,
+                                           LocalDateTime start, LocalDateTime end) {
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (start != null) {
+            wrapper.ge("pay_time", start);
+        }
+        if (end != null) {
+            wrapper.le("pay_time", end);
+        }
+    }
+
+    // ==================== B1-1 新增：非订单侧的区间过滤 ====================
+    //
+    // 背景：DASH-01 的 startTime / endTime 原先只作用于 order 表，Ticket /
+    // VerifyRecord / SignupRecord 三张表完全不过滤，导致前端「本期 vs 上期」的
+    // 环比角标对核销率、票券销量恒为 0。以下三个方法把区间语义补齐，
+    // 与 applyOrderScope 保持同一套「null = 不限」的写法。
+
+    /**
+     * 票券（ticket）区间过滤：活动 + 场次 + 出票时间（{@code created_at}）。
+     *
+     * <p>票券表没有独立的「出票时间」列，出票即 insert，故取 {@code created_at}。
+     */
+    private static void applyTicketScope(QueryWrapper<Ticket> wrapper, Long eventId,
+                                         Long sessionId, LocalDateTime start, LocalDateTime end) {
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (sessionId != null) {
+            wrapper.eq("session_id", sessionId);
+        }
+        if (start != null) {
+            wrapper.ge("created_at", start);
+        }
+        if (end != null) {
+            wrapper.le("created_at", end);
+        }
+    }
+
+    /**
+     * 核销记录（verify_record）区间过滤：活动 + 场次 + <b>核销时间</b>。
+     *
+     * <p>用 {@code verify_time} 而非 {@code created_at}：核销行的创建时间就是
+     * 核销发生时间，两者等价，但 {@code verify_time} 语义明确且已建索引。
+     *
+     * <p>注意 {@code verify_record} 是流水表，**不继承 BaseEntity**，也没有
+     * {@code deleted} 列（见 BaseEntity 类注释的「不继承本类的表」清单）。
+     */
+    private static void applyVerifyScope(QueryWrapper<VerifyRecord> wrapper, Long eventId,
+                                         Long sessionId, LocalDateTime start, LocalDateTime end) {
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (sessionId != null) {
+            wrapper.eq("session_id", sessionId);
+        }
+        if (start != null) {
+            wrapper.ge("verify_time", start);
+        }
+        if (end != null) {
+            wrapper.le("verify_time", end);
+        }
+    }
+
+    /**
+     * 报名记录（signup_record）区间过滤：活动 + 报名时间（{@code created_at}）。
+     *
+     * <p>报名表没有场次维度（报名项挂在活动下，场次由后续核销决定），
+     * 故不接收 {@code sessionId}。
+     */
+    private static void applySignupScope(QueryWrapper<SignupRecord> wrapper, Long eventId,
+                                         LocalDateTime start, LocalDateTime end) {
         if (eventId != null) {
             wrapper.eq("event_id", eventId);
         }

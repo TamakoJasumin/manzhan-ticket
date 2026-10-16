@@ -143,7 +143,8 @@ public class OrderController {
             OrderCreateView view = orderCreateService.create(userId, new OrderCreateCommand(
                     request.source(), request.eventId(),
                     request.items().stream().map(OrderController::toCommandItem).toList(),
-                    request.contactName(), request.contactPhone(), request.userRemark()));
+                    request.contactName(), request.contactPhone(), request.userRemark(),
+                    request.couponGrantId()));
             if (idemKey != null) {
                 idempotencySupport.storeResult(IDEM_SCENE_ORDER, userId, idemKey,
                         view.orderNo(), ORDER_IDEM_TTL);

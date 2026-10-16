@@ -91,9 +91,9 @@ public class EventController {
             m.put("id", e.getId());
             m.put("title", e.getTitle());
             m.put("subtitle", e.getSubtitle());
-            // ★ 出口统一转换（ImageUrlResolver）：库里 cover_url 可能存着
-            //   'demo://cover/summer'（V15 种子）或裸 objectKey，两种形状直接丢给
-            //   <img src> 都是浏览器侧的加载失败，服务端不留任何日志。
+            // ★ 出口统一转换（ImageUrlResolver）：库里 cover_url 形态多样
+            //   （裸 objectKey / 历史遗留形状），直接丢给 <img src> 都是
+            //   浏览器侧的加载失败，服务端不留任何日志。
             //   转换幂等，已是 '/xxx' 的值原样透传，故新写入的数据不受影响。
             m.put("coverUrl", imageUrlResolver.resolve(e.getCoverUrl()));
             m.put("eventType", e.getEventType());

@@ -3837,8 +3837,28 @@
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `eventId` | bigint | 否 | 活动 |
-| `sessionId` | bigint | 否 | 场次 |
-| `startTime` / `endTime` | string | 否 | 时间范围 |
+| `sessionId` | bigint | 否 | 场次（仅本接口支持；DASH-02~06 与 RPT-01/07/08 均只有 `eventId`） |
+| `startTime` / `endTime` | string | 否 | 时间范围（**所有指标均受此约束**，见下方「时间窗口径」） |
+
+**时间窗口径（2026-10-16 修正）**
+
+> 修正前 `startTime` / `endTime` 只作用于 `order` 表，`ticket` / `verify_record` /
+> `signup_record` 三张表完全不过滤。管理端首页并发请求本期与上期两期做环比，
+> 导致 `verifyRate` 与 `ticketCount` 两期恒等，环比角标恒为 0。现已补齐：
+
+| 指标 | 时间字段 | 说明 |
+|---|---|---|
+| `salesAmount` / `orderCount` / `paidOrderCount` | `order.created_at` | 下单时间 |
+| `ticketCount` | `ticket.created_at` | 出票时间（票券表无独立出票列，出票即 insert） |
+| `verifyCount` / `verifyRate` 分子 | `verify_record.verify_time` | 核销时间 |
+| `signupCount` | `signup_record.created_at` | 报名时间 |
+| `checkedInCount` | `signup_record.checkin_time` | **签到**时间，非报名时间 |
+
+> ⚠️ **核销率的分子与分母故意使用不同时间轴**：
+> 分母 = 区间内**出票**的票，分子 = 区间内**被核销**的票。
+> 即「近 7 天核销率」= 近 7 天核销掉的票 ÷ 近 7 天发出的票。这与 BR 6.5 推荐口径
+> 及票务行业通行算法一致；若强行统一为同一时间轴，跨区间核销（早买的票今天核销）
+> 会被漏算。
 
 **响应参数**
 
@@ -3847,11 +3867,11 @@
 | `salesAmount` | bigint | 销售额（分） |
 | `orderCount` | int | 订单量（支付口径） |
 | `paidOrderCount` | int | 支付订单量 |
-| `ticketCount` | int | 票种销量 |
-| `verifyRate` | decimal | 核销率 = 已核销 / (已出票 − 已作废（`VOIDED`）票券)（BR 6.5 推荐口径） |
-| `signupCount` | int | 报名数 |
-| `verifyCount` | int | 核销票券数 |
-| `checkedInCount` | int | 已签到人数 |
+| `ticketCount` | int | 区间内出票数（已出票 − 已作废 `VOIDED`） |
+| `verifyRate` | decimal | 核销率 = 已核销 / (已出票 − 已作废（`VOIDED`）票券)（BR 6.5 推荐口径；分母为 0 时返回 `null`） |
+| `signupCount` | int | 区间内报名数 |
+| `verifyCount` | int | 区间内核销票券数 |
+| `checkedInCount` | int | 区间内已签到人数 |
 | `updatedAt` | string | 数据刷新时间 |
 
 **响应示例**
@@ -3880,14 +3900,31 @@
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `eventId` | bigint | 否 | 活动 |
-| `startTime` / `endTime` | string | 是 | 时间区间 |
+| `startTime` / `endTime` | string | 是 | 时间区间，**作用于 `order.pay_time`（收款时间）** |
 | `granularity` | string | 否 | `HOUR`（默认）/ `DAY` |
+
+**时间窗口径（2026-10-16 修正）**
+
+> 修正前时间区间按 `order.created_at`（下单时间）圈定，但分组字段是
+> `DATE_FORMAT(pay_time, …)`。筛选字段与分组字段不在同一时间轴，会导致：
+> ① 桶溢出请求区间（区间末下单、区间外支付的订单，其 `pay_time` 桶仍出现在响应里）；
+> ② 与本文档「按支付成功时间归集」的描述不符。
+>
+> 现改为按 `pay_time` 圈定，与分组字段对齐。收入按**收款时间**归属也是通行口径
+> （跨日支付的下单计入收款当日，而非下单当日）。
+>
+> ⚠️ 仅 DASH-02 变更。RPT-01 销售日报仍按 `created_at` 圈定 —— 那是改造前就有、
+> 且在 `ReportService#salesDaily` 类注释中明确「刻意保留」的口径，不在本次修正范围。
 
 **响应参数**
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `list` | array<object> | `[{time, salesAmount, orderCount}]`（`salesAmount` 单位：分） |
+| `list` | array<object> | `[{time, salesAmount, orderCount}]`（`salesAmount` 单位：分；`time` 为桶标签，`HOUR` 粒度形如 `2026-10-01 09:00`，`DAY` 粒度形如 `2026-10-01`） |
+
+> ⚠️ **空桶不补零**：`list` 只包含有支付记录的时间桶。响应是**稀疏**的 ——
+> 若 00:00–09:00 无支付，这 10 个桶不会出现在 `list` 中，由前端按需补齐。
+> 稀疏返回是为避免「近 30 天 + 按小时」产生 720 个几乎全零的桶。
 
 **响应示例**
 
@@ -4789,6 +4826,16 @@ sequenceDiagram
 | `40906` | 200 | 通行证不存在或无权访问 | 越权访问通行证 | `BR-VAL-003` |
 | `40907` | 200 | 该活动暂不开放通行证申请 | 活动未开放对应类型申请 | — |
 | `40815` | 200 | 该类型通行证不支持转让 | 通行证转让（本期全部禁止） | 产品决策 #4 |
+
+### 3.10 优惠券（使用与抵扣，2026-10-16 新增）
+
+| 错误码 | HTTP | 提示文案 | 触发条件 | 校验规则编号 |
+|---|---|---|---|---|
+| `41101` | 200 | 优惠券不存在或不可用 | 券不存在 / 归属他人 / 已作废 / 未到生效时间 | `BR-COUPON-001` |
+| `41102` | 200 | 该优惠券已被使用 | 券 `status = USED`；或并发抢占失败（条件更新命中 0 行） | `BR-COUPON-002` |
+| `41103` | 200 | 该优惠券已过期 | 超出 `coupon.valid_end_time` | `BR-COUPON-003` |
+| `41104` | 200 | 订单金额未达到优惠券使用门槛（满 {n} 元可用） | 可用范围内票种小计 < `coupon.min_amount` | `BR-COUPON-004` |
+| `41105` | 200 | 该优惠券不适用于当前活动或票种 | `scope_type` / `scope_ids` 与订单明细无交集 | `BR-COUPON-005` |
 
 ---
 
@@ -5842,6 +5889,7 @@ Authorization: Bearer <accessToken>
 | `contactName` | string | 否 | `张三` | 联系人（非实名） | 长度 ≤ 64 |
 | `contactPhone` | string | 否 | `13800008888` | 联系电话（服务端脱敏存储） | 手机号格式 |
 | `userRemark` | string | 否 | `需要纸质票` | 用户备注 | 长度 ≤ 255 |
+| `couponGrantId` | string | 否 | `1880011223344661001` | 使用的优惠券发放记录 ID（`coupon_grant.id`）；**每单限 1 张**（`coupon.per_order_limit`），`DIRECT` / `CART` 均可传 | 归属本人 + `UNUSED` + 未过期 + 范围/门槛校验（`41101`~`41105`，见 §3.10） |
 
 **`items[]` 元素**
 
@@ -5860,7 +5908,7 @@ Authorization: Bearer <accessToken>
 | `orderNo` | string | 订单号（展示 + 微信商户订单号） |
 | `status` | string | `PENDING_PAY` |
 | `totalAmount` | long | 订单总额（分） |
-| `discountAmount` | long | 优惠金额（分，本期默认 0） |
+| `discountAmount` | long | 优惠金额（分；未用券为 0，用券后 = 实际抵扣金额） |
 | `payAmount` | long | 应付金额（分） |
 | `itemCount` | int | 票券总数量 |
 | `expireTime` | string | 支付截止时间（下单时间 + 15 分钟，可配置） |
@@ -5938,7 +5986,7 @@ X-Request-Id: 3f2b8c1a-9d4e-4a71-b2c3-5e6f7a8b9c0d
 }
 ```
 
-**错误码**：`40001`、`40110`（未实名）、`40211`（限购）、`40212`（每单上限）、`40213`（场次日期）、`40214`（入场人实名）、`40218`（一证一票冲突）、`40215`（封禁）、`40302`（库存不足）、`40303`（部分库存不足）、`41001`~`41004`（开售/活动状态）、`40005`（重复提交）
+**错误码**：`40001`、`40110`（未实名）、`40211`（限购）、`40212`（每单上限）、`40213`（场次日期）、`40214`（入场人实名）、`40218`（一证一票冲突）、`40215`（封禁）、`40302`（库存不足）、`40303`（部分库存不足）、`41001`~`41004`（开售/活动状态）、`41101`~`41105`（优惠券：不可用 / 已使用 / 已过期 / 未达门槛 / 范围不符）、`40005`（重复提交）
 
 **幂等 / 并发 / 限流**
 - **幂等**：`X-Idempotency-Key` 必填，Redis `c:idem:order:{userId}:{key}`（TTL 24h），命中返回首次订单，**不重复锁库存**。
@@ -8385,7 +8433,7 @@ SIGNUP
 | API-C-103 | PUT | `/api/signup-records/{id}` | 报名退回后重新提交（`RETURNED → PENDING`，限 `signup.max_resubmit` 次） | SIG-007 | P1 |
 | API-C-104 | POST | `/api/signup-records/{id}/checkin` | 现场自助签到（`checked_in=0` 且 `APPROVED`） | SIG-008 | P1 |
 | API-C-105 | PUT | `/api/user/signup-remind` | 报名进度提醒设置（订阅消息授权状态记录） | SIG-003 | P1 |
-| API-C-106 | GET | `/api/coupons` | 优惠券列表（可用 / 过期） | ME-010 | P1 |
+| API-C-106 | GET | `/api/coupons` | 我的优惠券列表（`status=UNUSED/USED/EXPIRED` 筛选；响应含门槛 `minAmount` 与有效期 `validEndTime`） | ME-010 | P1 |
 | API-C-107 | POST | `/api/redeem` | 兑换码兑换票券 / 权益（兑换幂等） | ME-011 | P1 |
 | API-C-108 | POST | `/api/messages/{id}/report` | 留言举报（同一用户对同一留言仅一次） | TIC-013 | P1 |
 | API-C-109 | GET | `/api/my/messages` | 我的留言列表 | TIC-013 | P1 |
@@ -8405,6 +8453,7 @@ SIGNUP
 | API-C-123 | POST | `/api/volunteer/pass-apply` | 提交志愿者通行证申证（`passType` 固定 `VOLUNTEER`；须有 ACTIVE 档案 `41303` / 未拉黑 `41302`；审核与到岗确认在管理端，BR-VOL-007） | ME-VOL-01 | P1 |
 | API-C-124 | GET | `/api/volunteer/pass-applies` | 我的志愿者申证进度（等价 API-C-039 `passType=VOLUNTEER` 过滤视图） | ME-VOL-01 | P1 |
 | API-C-125 | GET | `/api/dict?codes=a,b,c` | **批量**通用字典项（2026-10-13 新增）。返回 `{dictCode: [{value,label}]}`；未知编码返回空数组不报错 | SYS-004 | P1 |
+| API-C-126 | GET | `/api/redeem/records` | 我的兑换记录（本人已使用的兑换码：批次名 / 券名 / 兑换时间，分页；2026-10-16 新增） | ME-011 | P1 |
 > **2026-10-13 字典实装对 §4「鉴权」列的变更**：
 >
 > | 接口 | 原口径 | 现口径 | 理由 |
@@ -8428,6 +8477,12 @@ SIGNUP
 > 资格不失效不降级、每届入场仍须逐届申证（运营人工审核含到岗确认）；
 > 拉黑 = 档案整体 BLACKLISTED（禁报名志愿者、购票入场不受影响）。
 > 错误码新增 `413xx` 号段（志愿者档案）：`41301` 档案不存在 / `41302` 已拉黑 / `41303` 无档案。
+
+> **2026-10-16 功能缺口收口批次补登记（优惠券抵扣 + 兑换记录）**：
+> ① `API-C-013` 请求体新增可选 `couponGrantId`（优惠券抵扣启用，响应 `discountAmount` 不再恒 0），错误码新增
+> `411xx` 号段（见 §3.10）；② 新增 `API-C-126 GET /api/redeem/records`；③ `API-C-106` 响应补充
+> `minAmount` / `validEndTime`（券门槛与有效期展示）；④ 券使用与回滚规则见 `BUSINESS-RULES.md` §4.11
+> BR-COUPON-001~007；⑤ 缺口范围、除外清单与批次计划见 `FEATURE-GAP-CLOSURE-ROADMAP.md`（施工路线图，落地后删除）。
 
 > **明确排除（本期不提供接口）**：积分中心 / 积分账户 / 积分流水 / 积分抵扣（`PTS-001~004`，本期不做）；黑卡会员与等级权益（`ME-017`，本期不做）；实体票认证（`ME-016`，本期不做）；多主办方 / 租户相关接口（单体主办方自营）。
 

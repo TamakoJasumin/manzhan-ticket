@@ -77,6 +77,7 @@ public class CouponController {
 
     private static CouponGrantVo toVo(CouponGrantView v) {
         return new CouponGrantVo(v.grantId(), v.couponId(), v.couponName(), v.grantAmount(),
-                v.status(), v.statusText(), v.grantTime(), v.usedTime(), v.usable());
+                v.status(), v.statusText(), v.grantTime(), v.usedTime(), v.usable(),
+                v.minAmount(), v.validEndTime());
     }
 }

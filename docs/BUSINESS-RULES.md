@@ -798,12 +798,33 @@ stateDiagram-v2
 - 不可转让：同 BR-PASS-010；
 - 管理端权限点：`adm:volunteer:list/detail/violate/blacklist/unblacklist` + `adm:pass:apply:list/detail/audit`（V2 迁移种子，当前仅绑 SUPER_ADMIN，角色归属待评审）。
 
+### 4.11 BR-COUPON 优惠券（使用与抵扣，2026-10-16 新增）
+
+> **定位**：优惠券 = 营销资产（`coupon` 模板 + `coupon_grant` 每张券）。本期启用
+> **C 端下单抵扣**链路（建单可携带 1 张券），管理端模板 / 发放已有；与退款的
+> 交互（退款成功后是否退券）见 **D-17（待裁决）**，裁决前退款链路不动券。
+
+| 编号 | 规则描述 | 触发场景 | 判定逻辑 | 违反处理与文案 | 对应需求 |
+|---|---|---|---|---|---|
+| `BR-COUPON-001` | 券归属与可用性 | 建单携带 `couponGrantId` | 券存在、`coupon_grant.user_id = 当前用户`、`status = UNUSED`、已到生效时间（`valid_start_time` 为空或 ≤ now） | `41101`「优惠券不存在或不可用」 | ME-010 |
+| `BR-COUPON-002` | 一券一单（并发防重） | 建单核销 | 条件更新 `WHERE id = ? AND user_id = ? AND status = 'UNUSED'`，**命中行数 = 1 才继续**；同券并发仅一单成功 | 并发失败方 `41102`「该优惠券已被使用」；同单重复提交由 `X-Idempotency-Key` 返回原订单 | ME-010 |
+| `BR-COUPON-003` | 有效期校验 | 建单核销 | `now ≤ coupon.valid_end_time`（空 = 不限） | `41103`「该优惠券已过期」 | ME-010 |
+| `BR-COUPON-004` | 门槛校验 | 建单核销 | **可用范围内**票种小计 ≥ `coupon.min_amount`（0 = 无门槛） | `41104`「订单金额未达到优惠券使用门槛（满 {n} 元可用）」 | ME-010 |
+| `BR-COUPON-005` | 适用范围与抵扣基数 | 建单核销 | `scope_type`：`ALL` 全场 / `EVENT`（`scope_ids` 含本单活动）/ `TICKET_TYPE`（与订单明细票种有交集）；**抵扣基数 = 范围内票种小计**（`ALL` / `EVENT` = 订单总额；`TICKET_TYPE` = 交集票种小计） | `41105`「该优惠券不适用于当前活动或票种」 | ME-010 |
+| `BR-COUPON-006` | 抵扣计算与上限 | 建单核销 | `FULL_REDUCTION` / `CASH` 取 `discount_amount`；`DISCOUNT` 按 `(100 − discount_rate) / 100 × 基数`（折 ×10 口径，85 = 8.5 折）、`max_discount` 封顶；**抵扣 ≤ 基数**（实付不为负） | — | ME-010 |
+| `BR-COUPON-007` | 回滚（取消 / 超时关单） | 订单 `PENDING_PAY → CLOSED` | 按 `order_id` 找 `status = USED` 的券：**未过期 → `UNUSED`（可再用）；已过期 → `EXPIRED`**；清 `order_id` / `used_amount` / `used_time` 并 `remark` 追加回退留痕；`coupon.used_count − 1`（下限 0）；幂等（券已非 `USED` 直接跳过）。**退款成功路径的券处理见 D-17** | — | ME-010 |
+
+**与其他规则的关系**：
+- 每单限用 1 张（`coupon.per_order_limit`，§10.1 第 43 项）；
+- 抵扣与核销发生在**建单同一事务**内：预扣失败 / 锁库失败时券核销随事务一并回滚；
+- 券状态四值 `UNUSED` / `USED` / `VOIDED` / `EXPIRED` 沿用 `coupon_grant.status` 既有枚举，不新增。
+
 ---
 
 ## 5. 校验规则清单
 
 > 错误码方案：`E4xxyy`（HTTP 层建议返回 `200` + 业务码，或参数类错误返回 `400`；鉴权类返回 `401/403`）。
-> 分段：`400xx` 通用/参数/鉴权；`401xx` 实名；`402xx` 订单；`403xx` 库存；`404xx` 支付；`405xx` 核销；`406xx` 退款；`407xx` 报名；`408xx` 留言/转让；`409xx` 通行证；`410xx` 活动/票种；`413xx` 志愿者档案（V2 新增）。
+> 分段：`400xx` 通用/参数/鉴权；`401xx` 实名；`402xx` 订单；`403xx` 库存；`404xx` 支付；`405xx` 核销；`406xx` 退款；`407xx` 报名；`408xx` 留言/转让；`409xx` 通行证；`410xx` 活动/票种；`411xx` 优惠券使用与抵扣（2026-10-16 新增）；`413xx` 志愿者档案（V2 新增）。
 
 | 规则编号 | 适用场景（接口/页面） | 校验内容 | 失败提示文案 | 建议错误码 |
 |---|---|---|---|---|
@@ -1242,6 +1263,8 @@ stateDiagram-v2
 | 40 | `jwt.c.access-ttl-seconds` | **7200 秒（2 小时）** | C 端 access token 有效期（与管理端会话语义对齐、兼顾安全；Redis 会话落库可吊销，滑动过期） | 已裁决（2026-10-01） |
 | 41 | `jwt.c.refresh-ttl-seconds` | **2592000 秒（30 天）** | C 端 refresh token 有效期（移动端常驻体验；Redis 落库可吊销、一次性轮换）。**两把密钥必须不同**：`jwt.c.secret` ≠ `jwt.admin.secret` | 已裁决（2026-10-01） |
 | 42 | `volunteer.elite_threshold` | **3 次** | 志愿者「老志愿者」门槛 = 累计有效出勤次数（0–2 新 / ≥3 老，**两档制不设更高档**）；同时是「专属资格」自动点亮的出勤门槛（满阈值且无违规且在册，系统自动点亮，见 BR-VOL-002/004） | 已裁决（2026-10-12，BR-VOL 批次） |
+| 43 | `coupon.per_order_limit` | **1 张** | 单笔订单可使用的优惠券张数上限（本期链路仅支持 1 张/单；>1 张需改建单语义） | **待拍板（2026-10-16 登记，建议默认 1）** |
+| 44 | `ticket_type.almost_sold_out_percent` | **10%** | C 端票种「即将售罄」角标阈值：`total_stock > 0` 且 `available_stock / total_stock ≤ 阈值` 时展示（仅展示层口径，不改变拦截） | **待拍板（2026-10-16 登记，建议默认 10%）** |
 
 ### 10.2 需要业务拍板的决策点
 
@@ -1265,6 +1288,8 @@ stateDiagram-v2
 | **D-14** | VIP 票绑定维度 | ①活动维度（可跨场次，默认）；②单场次 | **已裁决（2026-09-29）** VIP 票**活动维度**（`EVENT_WIDE`）；但**列默认值改为 `SINGLE_SESSION`**。取值口径见 §10.1 第 8 项 `ticket_type.session_bind_type`，**两处已统一** | 核销场次校验、VIP 体验 |
 | **D-15** | `transfer_record` 状态枚举冻结 | 建议 `PENDING` / `CLAIMED` / `CANCELLED` / `EXPIRED` | **已裁决（2026-09-29）** 采用建议值 `PENDING` / `CLAIMED` / `CANCELLED` / `EXPIRED`（**适用范围仅门票**） | 转让状态机 |
 | ~~**D-16**~~ | ~~「票券作废」（ADM-F04）的落地状态~~ **【已裁决】** | **裁定：`ticket.status` 新增第六值 `VOIDED`** | `ticket.status` 由 5 值扩展为 **6 值**；作废统一置 `VOIDED`（**不再映射为 `EXPIRED`**）；`void_reason` 保留用于区分作废原因（`status` 答「是否作废」，`void_reason` 答「为何作废」）；`EXPIRED` **仅**表示场次有效期届满的自然失效 | 票券状态机、ADM-F01 筛选、C 端 Tab、报表 |
+| **D-17** | 退款成功后优惠券是否退回 | ①退回未过期券（与取消 / 超时关单同口径）；②不退（券一经抵扣即消耗） | **待裁决（2026-10-16 登记）**。建议默认①：回滚语义统一、用户心智一致；实现落点 = 退款成功副作用（`BR-REF-007` 链路）；**裁决前退款链路不动券** | 退款链路、券回滚、客服口径 |
+| **D-18** | 优惠券列表「过期 Tab」口径 | ①仅 `EXPIRED`（严格语义）；②`USED` / `EXPIRED` / `VOIDED` 全列并置灰 + 状态文案 | **待裁决（2026-10-16 登记）**。建议默认②：否则用户查不到已用券（PRD ME-010 只有「可用 / 过期」两个 Tab） | C 端券页 |
 
 ### 10.3 与冻结基线的枚举扩展记录（**C-1 / C-2 / C-3 已由 team-lead 裁决，本档已落地**）
 
@@ -1292,6 +1317,7 @@ stateDiagram-v2
 | `BR-PASS-*` | ME-009 |
 | `BR-SIG-*` | SIG-001 ~ SIG-008、ADM-H01 ~ H07 |
 | `BR-MSG-*` | TIC-013、ME-012、ADM-I01 ~ I05、ADM-F05 |
+| `BR-COUPON-*` | ME-010、ADM-K01 / K02 |
 | `BR-RN-*` | ME-008、SYS-001、ADM-J01 ~ J06、非功能需求（实名合规） |
 | 权限矩阵 | SYS-* 权限模型、ADM 3.3 角色矩阵 |
 | 定时任务 | ARCHITECTURE 第 8 章 |

@@ -72,7 +72,19 @@ public enum TicketErrorCode implements ErrorCode {
     VOID_REASON_REQUIRED(40519, "请填写作废原因", 400),
 
     /** 400：补发前置状态不满足（仅 UNUSED 可补发） */
-    REISSUE_NOT_ALLOWED(40521, "仅待使用（UNUSED）状态的票券可补发", 400);
+    REISSUE_NOT_ALLOWED(40521, "仅待使用（UNUSED）状态的票券可补发", 400),
+
+    /** 200：该核销记录已有待审的撤销申请，请等待审批（或联系超管直接处理） */
+    REVOKE_APPLY_EXISTS(40523, "该核销记录已有待审的撤销申请，请等待审批", 200),
+
+    /** 200：撤销申请不存在 */
+    REVOKE_APPLY_NOT_FOUND(40524, "撤销申请不存在", 200),
+
+    /** 200：撤销申请当前状态不允许审核（仅 PENDING 可批准/驳回） */
+    REVOKE_APPLY_STATUS_NOT_ALLOWED(40525, "该撤销申请已被处理，无法重复审核", 200),
+
+    /** 400：驳回撤销申请必须填写审核意见（核销员需要知道为什么被拒） */
+    REVOKE_APPLY_OPINION_REQUIRED(40526, "驳回必须填写审核意见", 400);
 
     private final int code;
     private final String message;

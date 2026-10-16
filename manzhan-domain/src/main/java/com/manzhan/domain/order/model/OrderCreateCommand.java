@@ -15,6 +15,7 @@ import java.util.List;
  * @param contactName   联系人（非实名，可空）
  * @param contactPhone  联系电话（明文入参，服务端脱敏存储）
  * @param userRemark    用户备注
+ * @param couponGrantId 使用的优惠券发放记录 ID（可空；BR-COUPON-001~006，每单限 1 张）
  */
 public record OrderCreateCommand(
         String source,
@@ -22,7 +23,8 @@ public record OrderCreateCommand(
         List<OrderCreateItem> items,
         String contactName,
         String contactPhone,
-        String userRemark) {
+        String userRemark,
+        Long couponGrantId) {
 
     /** 立即购买。 */
     public static final String SOURCE_DIRECT = "DIRECT";

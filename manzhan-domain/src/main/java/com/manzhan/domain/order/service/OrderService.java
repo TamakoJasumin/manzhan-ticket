@@ -9,6 +9,7 @@ import com.manzhan.common.constant.GlobalConstants;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.event.service.StockService;
+import com.manzhan.domain.marketing.service.CouponDeductService;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.entity.OrderItem;
 import com.manzhan.domain.order.entity.PaymentRecord;
@@ -94,6 +95,7 @@ public class OrderService {
     private final TicketMapper ticketMapper;
     private final UserMapper userMapper;
     private final StockService stockService;
+    private final CouponDeductService couponDeductService;
 
     public OrderService(OrderMapper orderMapper,
                         OrderItemMapper orderItemMapper,
@@ -101,7 +103,8 @@ public class OrderService {
                         RefundApplyMapper refundApplyMapper,
                         TicketMapper ticketMapper,
                         UserMapper userMapper,
-                        StockService stockService) {
+                        StockService stockService,
+                        CouponDeductService couponDeductService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
@@ -109,6 +112,7 @@ public class OrderService {
         this.ticketMapper = ticketMapper;
         this.userMapper = userMapper;
         this.stockService = stockService;
+        this.couponDeductService = couponDeductService;
     }
 
     // ==================== 查询（ORD-01/02） ====================
@@ -515,6 +519,8 @@ public class OrderService {
         order.setCloseReason(reason);
         order.setUpdatedBy(operatorId);
         orderMapper.updateById(order);
+        // 优惠券回滚（BR-COUPON-007）：订单关闭后释放券（未过期回 UNUSED / 已过期置 EXPIRED）
+        couponDeductService.rollbackByOrder(order.getId(), reason);
         return order;
     }
 }

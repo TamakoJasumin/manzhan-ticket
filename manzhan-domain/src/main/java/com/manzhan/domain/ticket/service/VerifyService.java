@@ -292,6 +292,22 @@ public class VerifyService {
     }
 
     /**
+     * 按 id 取核销记录（不存在抛 40510）。
+     *
+     * <p>为撤销申请链路（{@link VerifyRevokeApplyService}）新增：发起申请时需要
+     * 从记录上快照 ticketNo / ticketId / eventId / sessionId。此处只做「存在性」
+     * 校验，<b>不</b>校验是否已撤销 —— 已撤销的记录照样允许发起申请（让审批人看到
+     * 「重复申请」而不是静默通过），窗口与状态校验由 {@link #revoke} 负责。
+     */
+    public VerifyRecord requireRecord(Long recordId) {
+        VerifyRecord record = recordId == null ? null : verifyRecordMapper.selectById(recordId);
+        if (record == null) {
+            throw new BizException(TicketErrorCode.CODE_INVALID);
+        }
+        return record;
+    }
+
+    /**
      * VER-04：撤销核销（追加标记，不删原记录）。
      * 校验：记录存在且未撤销（40506）、窗口内（40507）、票券未 EXPIRED/VOIDED（40508）、未转让。
      */

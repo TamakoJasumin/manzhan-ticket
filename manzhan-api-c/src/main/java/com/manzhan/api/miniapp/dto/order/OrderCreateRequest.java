@@ -26,6 +26,7 @@ import java.util.List;
  * @param contactName  联系人（非实名，≤ 64）
  * @param contactPhone 联系电话（脱敏存储）
  * @param userRemark   用户备注（≤ 255）
+ * @param couponGrantId 使用的优惠券发放记录 ID（可空；归属 / 状态 / 有效期 / 范围 / 门槛校验，41101~41105）
  */
 public record OrderCreateRequest(
         @NotNull(message = "缺少下单来源") String source,
@@ -34,7 +35,8 @@ public record OrderCreateRequest(
         @Size(max = 64, message = "联系人长度不得超过 64") String contactName,
         @Pattern(regexp = "^$|^1[3-9]\\d{9}$", message = "联系电话格式不正确")
         String contactPhone,
-        @Size(max = 255, message = "备注长度不得超过 255") String userRemark) {
+        @Size(max = 255, message = "备注长度不得超过 255") String userRemark,
+        Long couponGrantId) {
 
     /** 下单来源：立即购买。 */
     public static final String SOURCE_DIRECT = "DIRECT";

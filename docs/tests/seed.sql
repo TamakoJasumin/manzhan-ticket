@@ -19,6 +19,10 @@
 -- 执行顺序建议：先跑 Flyway 基线（V1__baseline.sql，由 api-admin 启动完成），
 --   再按需跑本文件的第一/二部分；第三部分是验证 fixture，含 DELETE 清理，
 --   可单独重复执行。
+--
+-- 【扩展数据】V2 志愿者模块 / V3 文件台账 / 若干枚举状态补齐见同目录
+--   docs/tests/seed-extra.sql：**先跑本文件、后跑它**；
+--   重跑任一文件后，请两个文件按相同顺序都重跑一次（ID 段互有覆盖）。
 -- =====================================================================
 
 
@@ -421,7 +425,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000011, '春日樱见·漫展嘉年华（演示活动）',
   '售票 + 报名双通道，含摊位、通告与志愿者招募',
-  '/demo/cover/summer.svg', 'MIXED',
+  '/api/public/file/cover/202610/demo-summer.png', 'MIXED',
   '2026-12-19 09:00:00', '2026-12-20 20:00:00',
   '上海', '国家会展中心（上海）2 号馆', '上海市青浦区崧泽大道 333 号',
   121.289500, 31.187800, '18000',
@@ -434,7 +438,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000012, '国风动漫嘉年华·上海站（演示活动）',
   '纯报名制：摊位申请、社团展、媒体登记',
-  '/demo/cover/winter.svg', 'SIGNUP',
+  '/api/public/file/cover/202610/demo-winter.png', 'SIGNUP',
   '2026-11-14 10:00:00', '2026-11-15 18:00:00',
   '上海', '上海世博展览馆 H3 馆', '上海市浦东新区世博大道 1099 号',
   121.489700, 31.183600, '9000',
@@ -447,7 +451,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000013, '冬季漫展·预热场（演示草稿）',
   '尚未提交审核的管理端草稿',
-  '/demo/cover/summer.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-summer.png', 'TICKET',
   '2027-02-06 09:00:00', '2027-02-07 18:00:00',
   '北京', '国家会议中心 4 号馆', '北京市朝阳区天辰东路 7 号',
   116.380000, 39.998000, '6000',
@@ -459,7 +463,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000014, '星海漫展·审核中（演示待审核）',
   '已送审，等待超级管理员审批',
-  '/demo/cover/winter.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-winter.png', 'TICKET',
   '2027-03-20 09:00:00', '2027-03-21 18:00:00',
   '广州', '广交会展馆 B 区', '广州市海珠区阅江中路 380 号',
   113.324000, 23.106000, '7500',
@@ -471,7 +475,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000015, '秋季漫展·已下架（演示）',
   '曾上架，现已手动下架',
-  '/demo/cover/summer.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-summer.png', 'TICKET',
   '2026-08-21 09:00:00', '2026-08-23 18:00:00',
   '成都', '中国西部国际博览城 3 号馆', '成都市天府新区福州路东段',
   104.070000, 30.412000, '5200',
@@ -483,7 +487,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000016, '夏日漫展·第六届（往届存档）',
   '已结束活动：核销、退款与报表的数据源',
-  '/demo/cover/summer.svg', 'MIXED',
+  '/api/public/file/cover/202610/demo-summer.png', 'MIXED',
   '2026-09-05 09:00:00', '2026-09-06 18:00:00',
   '上海', '国家会展中心（上海）1 号馆', '上海市青浦区崧泽大道 333 号',
   121.288970, 31.187400, '12000',
@@ -496,7 +500,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000017, '冬日快闪·已结束（往届存档）',
   '单日快闪，售罄',
-  '/demo/cover/winter.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-winter.png', 'TICKET',
   '2026-08-07 10:00:00', '2026-08-07 18:00:00',
   '杭州', '杭州国际博览中心 3 号馆', '杭州市萧山区奔竞大道 1818 号',
   120.211700, 30.191300, '4500',
@@ -507,7 +511,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000018, '春日漫展·已结束（往届存档）',
   '两日场，往届数据',
-  '/demo/cover/summer.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-summer.png', 'TICKET',
   '2026-07-10 09:00:00', '2026-07-11 18:00:00',
   '南京', '南京国际博览中心 4 号馆', '南京市建邺区江东中路 300 号',
   118.735000, 32.000000, '9500',
@@ -518,7 +522,7 @@ INSERT IGNORE INTO `event` (
 (
   9001000000000000019, '跨年特别场·已结束（往届存档）',
   '跨年场，往届数据',
-  '/demo/cover/winter.svg', 'TICKET',
+  '/api/public/file/cover/202610/demo-winter.png', 'TICKET',
   '2026-06-06 19:00:00', '2026-06-06 23:30:00',
   '上海', '梅赛德斯奔驰文化中心', '上海市浦东新区世博大道 1088 号',
   121.461400, 31.187400, '3200',
@@ -687,13 +691,13 @@ INSERT IGNORE INTO `banner` (
   `id`, `title`, `image_url`, `position`, `jump_type`, `jump_value`, `event_id`,
   `start_time`, `end_time`, `sort`, `status`, `created_by`, `updated_by`, `version`, `deleted`
 ) VALUES
-(9006000000000000011, '春日樱见·漫展嘉年华', '/demo/banner/summer.svg', 'HOME_TOP', 'EVENT', '9001000000000000011', 9001000000000000011,
+(9006000000000000011, '春日樱见·漫展嘉年华', '/api/public/file/banner/202610/demo-summer.png', 'HOME_TOP', 'EVENT', '9001000000000000011', 9001000000000000011,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 70 DAY), 10, 'ONLINE', 1, 1, 0, 0),
-(9006000000000000012, '国风动漫嘉年华·摊位招募', '/demo/banner/coser-signup.svg', 'SIGNUP_TOP', 'EVENT', '9001000000000000012', 9001000000000000012,
+(9006000000000000012, '国风动漫嘉年华·摊位招募', '/api/public/file/banner/202610/demo-coser-signup.png', 'SIGNUP_TOP', 'EVENT', '9001000000000000012', 9001000000000000012,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 13 DAY), 10, 'ONLINE', 1, 1, 0, 0),
-(9006000000000000013, '春日樱见·购票须知', '/demo/banner/verify-notice.svg', 'EVENT_DETAIL', 'PAGE', '/pages/event/rule/index?eventId=9001000000000000011', 9001000000000000011,
+(9006000000000000013, '春日樱见·购票须知', '/api/public/file/banner/202610/demo-verify-notice.png', 'EVENT_DETAIL', 'PAGE', '/pages/event/rule/index?eventId=9001000000000000011', 9001000000000000011,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 70 DAY), 5, 'ONLINE', 1, 1, 0, 0),
-(9006000000000000014, '往届回顾（已下线，不应下发）', '/demo/banner/winter.svg', 'HOME_TOP', 'EVENT', '9001000000000000016', 9001000000000000016,
+(9006000000000000014, '往届回顾（已下线，不应下发）', '/api/public/file/banner/202610/demo-winter.png', 'HOME_TOP', 'EVENT', '9001000000000000016', 9001000000000000016,
  DATE_SUB(NOW(), INTERVAL 40 DAY), DATE_SUB(NOW(), INTERVAL 34 DAY), 1, 'OFFLINE', 1, 1, 0, 0);
 
 
@@ -727,7 +731,7 @@ INSERT IGNORE INTO `order` (
 ) VALUES
 -- --- E1 夏日漫展（V12 活动）+30 天，订单集中在最近 12 天 ---
 (9014000000000000001, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 3 DAY), '%Y%m%d'), '10043012'),
- 9010000000000000001, 9001000000000000001, 25600, 0, 25600, 25600, 0, 2, 2, 'PAID', 'WXPAY',
+ 9010000000000000001, 9001000000000000001, 25600, 0, 25600, 25600, 0, 2, 4, 'PAID', 'WXPAY',
  DATE_SUB(NOW(), INTERVAL 3 DAY), DATE_ADD(DATE_SUB(NOW(), INTERVAL 3 DAY), INTERVAL 15 MINUTE),
  NULL, NULL, NULL, '林*晴', '138****1001', '和朋友一起去看展', NULL, 'MINIAPP',
  DATE_SUB(NOW(), INTERVAL 3 DAY), NOW(), 9010000000000000001, 9010000000000000001, 0, 0),
@@ -918,7 +922,7 @@ INSERT IGNORE INTO `order_item` (
   `unit_price`, `quantity`, `total_amount`, `ticket_count`, `refund_quantity`, `entry_limit_snapshot`,
   `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `deleted`
 ) VALUES
-(9015000000000000001, 9014000000000000001, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 3 DAY), '%Y%m%d'), '10043012'), 9010000000000000001, 9001000000000000001, 9002000000000000001, 9003000000000000001, '单日普通票', '第一天（上午场）', 'NORMAL', 12800, 2, 25600, 2, 1, 1, DATE_SUB(NOW(), INTERVAL 3 DAY), NOW(), 9010000000000000001, 9010000000000000001, 0, 0),
+(9015000000000000001, 9014000000000000001, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 3 DAY), '%Y%m%d'), '10043012'), 9010000000000000001, 9001000000000000001, 9002000000000000001, 9003000000000000001, '单日普通票', '第一天（上午场）', 'NORMAL', 12800, 2, 25600, 4, 1, 1, DATE_SUB(NOW(), INTERVAL 3 DAY), NOW(), 9010000000000000001, 9010000000000000001, 0, 0),
 (9015000000000000002, 9014000000000000002, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 6 DAY), '%Y%m%d'), '22114708'), 9010000000000000002, 9001000000000000001, NULL, 9003000000000000003, '双日 VIP 票', NULL, 'VIP', 38800, 1, 38800, 1, 0, 3, DATE_SUB(NOW(), INTERVAL 6 DAY), NOW(), 9010000000000000002, 9010000000000000002, 0, 0),
 (9015000000000000003, 9014000000000000003, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 5 DAY), '%Y%m%d'), '33205814'), 9010000000000000003, 9001000000000000001, 9002000000000000001, 9003000000000000001, '单日普通票', '第一天（上午场）', 'NORMAL', 12800, 2, 25600, 2, 0, 1, DATE_SUB(NOW(), INTERVAL 5 DAY), NOW(), 9010000000000000003, 9010000000000000003, 0, 0),
 (9015000000000000004, 9014000000000000003, CONCAT('MZ', DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 5 DAY), '%Y%m%d'), '33205814'), 9010000000000000003, 9001000000000000001, 9002000000000000002, 9003000000000000002, '单日普通票', '第二天（全天场）', 'NORMAL', 12800, 1, 12800, 1, 0, 1, DATE_SUB(NOW(), INTERVAL 5 DAY), NOW(), 9010000000000000003, 9010000000000000003, 0, 0),
@@ -1403,6 +1407,8 @@ SET t.`qr_token` = s.`qr_token`, t.`qr_version` = s.`qr_version`, t.`expire_time
 -- 今日场次的可核销票（演示核销正向闭环用）：绑定上面的今日场次 9002000000000000050，
 -- qr_token 为本地盐（application-local.yml 的 qr-sign-secret）签出的真实 HMAC 串，
 -- 故核销端（local profile）扫码 / 手工输码均可走通。expire_time 远未过期。
+-- ⚠ 本二票同样计入订单 001 / 明细 001 的 ticket_count（合计口径 = 4 张）——
+--   修正自旧版的 2，否则违反「断言 b 出票数一致」。
 INSERT IGNORE INTO `ticket` (
   `id`, `ticket_no`, `qr_token`, `qr_version`,
   `user_id`, `order_id`, `order_item_id`, `event_id`, `session_id`, `ticket_type_id`,
@@ -1692,35 +1698,35 @@ INSERT IGNORE INTO `signup_item` (
   `quota`, `approved_count`, `signup_start_time`, `signup_end_time`, `checkin_enabled`,
   `status`, `sort`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`, `deleted`
 ) VALUES
-(9023000000000000001, 9001000000000000011, '现场志愿者招募', '/demo/cover/summer.svg',
+(9023000000000000001, 9001000000000000011, '现场志愿者招募', '/api/public/file/cover/202610/demo-summer.png',
  '协助检票、指引、清洁，每日服务满 4 小时可兑换周边礼包。',
  '[{"field":"phone","label":"联系电话","type":"input","required":true},{"field":"availableDate","label":"可服务日期","type":"select","required":true,"options":["第一天","第二天"]},{"field":"skills","label":"特长","type":"textarea","required":false},{"field":"agree","label":"志愿服务承诺","type":"checkbox","required":true}]',
  1, 1, '需上传：① 身份证正反面；② 清晰个人照；③ 在职/在读证明（学生证、工作证均可）。',
  80, 6, DATE_SUB(NOW(), INTERVAL 10 DAY), DATE_ADD(CURDATE(), INTERVAL 55 DAY), 1,
  'SIGNING', 1, DATE_SUB(NOW(), INTERVAL 15 DAY), NOW(), 9029000000000000001, 9029000000000000001, 0, 0),
-(9023000000000000002, 9001000000000000011, 'COSER 自由行招募', '/demo/cover/winter.svg',
+(9023000000000000002, 9001000000000000011, 'COSER 自由行招募', '/api/public/file/cover/202610/demo-winter.png',
  '持证 COSER 免门票入场，需提供作品说明与巡游经历。',
  '[{"field":"coserName","label":"Cosplay 角色名","type":"input","required":true},{"field":"socialAccount","label":"社交账号","type":"input","required":true},{"field":"works","label":"作品说明","type":"textarea","required":true},{"field":"experience","label":"参展经历","type":"textarea","required":false}]',
  1, 0, '无需上传材料，但需在审核通过后携带本人证件原件。',
  200, 5, DATE_SUB(NOW(), INTERVAL 8 DAY), DATE_ADD(CURDATE(), INTERVAL 58 DAY), 1,
  'SIGNING', 2, DATE_SUB(NOW(), INTERVAL 12 DAY), NOW(), 9029000000000000001, 9029000000000000001, 0, 0),
-(9023000000000000003, 9001000000000000011, '同人展位志愿者（补录）', '/demo/cover/summer.svg',
+(9023000000000000003, 9001000000000000011, '同人展位志愿者（补录）', '/api/public/file/cover/202610/demo-summer.png',
  '面向社团同人的展位值守岗位，开演前一周开放报名。',
  '[{"field":"clubName","label":"社团名称","type":"input","required":true},{"field":"post","label":"值守岗位","type":"select","required":true,"options":["前台接待","秩序维护"]}]',
  1, 0, '无需上传材料。', 30, 0, DATE_ADD(CURDATE(), INTERVAL 40 DAY), DATE_ADD(CURDATE(), INTERVAL 65 DAY), 0,
  'NOT_STARTED', 3, DATE_SUB(NOW(), INTERVAL 5 DAY), NOW(), 9029000000000000001, 9029000000000000001, 0, 0),
-(9023000000000000004, 9001000000000000011, '媒体接待（已截止）', '/demo/cover/winter.svg',
+(9023000000000000004, 9001000000000000011, '媒体接待（已截止）', '/api/public/file/cover/202610/demo-winter.png',
  '媒体签到台接待岗位，本轮报名已截止。',
  '[{"field":"mediaName","label":"媒体名称","type":"input","required":true},{"field":"reporter","label":"到场记者","type":"input","required":true},{"field":"cert","label":"记者证编号","type":"input","required":true}]',
  0, 1, '需上传记者证扫描件。', 40, 3, DATE_SUB(NOW(), INTERVAL 20 DAY), DATE_SUB(NOW(), INTERVAL 2 DAY), 0,
  'CLOSED', 4, DATE_SUB(NOW(), INTERVAL 25 DAY), NOW(), 9029000000000000001, 9029000000000000001, 0, 0),
-(9023000000000000005, 9001000000000000012, '摊主 / 社团展位报名', '/demo/cover/summer.svg',
+(9023000000000000005, 9001000000000000012, '摊主 / 社团展位报名', '/api/public/file/cover/202610/demo-summer.png',
  '面向手作摊主与社团集市的展位申请，通过后免门票入场并发放摊位证。',
  '[{"field":"clubName","label":"社团/摊位名称","type":"input","required":true},{"field":"category","label":"主营类目","type":"select","required":true,"options":["手作","同人周边","食品","其他"]},{"field":"boothSize","label":"摊位规格","type":"select","required":true,"options":["1m×1m","2m×1m","3m×3m"]},{"field":"license","label":"经营/社团资质编号","type":"input","required":true}]',
  1, 1, '需上传：① 营业执照或社团备案证明；② 展品清单 PDF。',
  120, 2, DATE_SUB(NOW(), INTERVAL 12 DAY), DATE_ADD(CURDATE(), INTERVAL 10 DAY), 0,
  'SIGNING', 1, DATE_SUB(NOW(), INTERVAL 18 DAY), NOW(), 9029000000000000001, 9029000000000000001, 0, 0),
-(9023000000000000006, 9001000000000000016, '往届志愿者（存档）', '/demo/cover/summer.svg',
+(9023000000000000006, 9001000000000000016, '往届志愿者（存档）', '/api/public/file/cover/202610/demo-summer.png',
  '往届志愿者名单归档，仅作审核与签到流水演示。',
  '[{"field":"phone","label":"联系电话","type":"input","required":true},{"field":"post","label":"服务岗位","type":"input","required":true}]',
  1, 1, '需上传个人照片与证件扫描件。', 60, 3, DATE_SUB(NOW(), INTERVAL 80 DAY), DATE_SUB(NOW(), INTERVAL 36 DAY), 1,

@@ -42,10 +42,33 @@ public class CaptchaService {
     /** 去掉易混淆字符（0/O、1/I/l），降低人工识别错误率 */
     private static final char[] ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ".toCharArray();
 
-    private static final int CODE_LENGTH = 4;
-    private static final int WIDTH = 130;
-    private static final int HEIGHT = 44;
-    private static final int LINE_COUNT = 6;
+    /**
+     * 验证码长度：4 → <b>6</b>（2026-10-16 核销员 H5 适配）。
+     *
+     * <p>为什么不「减干扰」一条路走到黑：纯降干扰会削弱防爆破能力，
+     * 6 位把枚举空间从 32⁴ 抬到 32⁶（约 1000 倍），
+     * 与降干扰形成「更易认 + 更难猜」的组合。
+     * 一次性消费 + 5 分钟 TTL 不变，爆破面不扩大。
+     */
+    private static final int CODE_LENGTH = 6;
+
+    /**
+     * 画布宽度：130 → <b>300</b>。
+     *
+     * <p>为什么不是 220：6 位 + 字号 40 时字符实测宽 22~39px，而 220px 的
+     * 槽宽只有 220/7 ≈ 31px，最宽字符<b>会重叠</b>（已用 docs/tests/CaptchaRenderCheck.java
+     * 实测）。300px 槽宽 42px > 39px，留足余量。
+     */
+    private static final int WIDTH = 300;
+
+    /** 画布高度：44 → 88（与字号 40 + ascent 40 / descent 8 匹配，纵向不越界） */
+    private static final int HEIGHT = 88;
+
+    /** 干扰线：6 条 → 2 条，且颜色更淡（只做底噪，不做遮挡） */
+    private static final int LINE_COUNT = 2;
+
+    /** 字号：原 26~31 抖动 → 固定 40（抖动是误识来源之一；40 在 300px 内不重叠） */
+    private static final int FONT_SIZE = 40;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -106,10 +129,10 @@ public class CaptchaService {
             g.setColor(new Color(245, 247, 250));
             g.fillRect(0, 0, WIDTH, HEIGHT);
 
-            // 干扰线：颜色与背景接近但可辨，避免过强干扰导致人眼也认不出
+            // 干扰线：颜色接近背景、可辨但不遮挡（原 150~210 更深，且多达 6 条）
             g.setStroke(new BasicStroke(1.2f));
             for (int i = 0; i < LINE_COUNT; i++) {
-                g.setColor(randomColor(150, 210));
+                g.setColor(randomColor(215, 235));
                 g.drawLine(RANDOM.nextInt(WIDTH), RANDOM.nextInt(HEIGHT),
                         RANDOM.nextInt(WIDTH), RANDOM.nextInt(HEIGHT));
             }
@@ -117,13 +140,11 @@ public class CaptchaService {
             int charWidth = WIDTH / (CODE_LENGTH + 1);
             for (int i = 0; i < code.length(); i++) {
                 g.setColor(randomColor(20, 110));
-                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 26 + RANDOM.nextInt(5)));
-                double angle = (RANDOM.nextDouble() - 0.5) * 0.5;
-                int x = charWidth / 2 + i * charWidth + RANDOM.nextInt(4);
-                int y = HEIGHT - 10 + RANDOM.nextInt(4);
-                g.rotate(angle, x, y);
+                // 固定字号、无旋转、无上下浮动 —— 三者都是手机上的主要误识来源
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, FONT_SIZE));
+                int x = charWidth / 2 + i * charWidth;
+                int y = HEIGHT / 2 + FONT_SIZE / 3;
                 g.drawString(String.valueOf(code.charAt(i)), x, y);
-                g.rotate(-angle, x, y);
             }
         } finally {
             g.dispose();

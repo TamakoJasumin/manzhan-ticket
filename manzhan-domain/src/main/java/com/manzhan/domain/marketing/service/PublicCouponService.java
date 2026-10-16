@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 /**
  * C 端优惠券与兑换码（API-C-106 / C-107）。
@@ -62,9 +64,27 @@ public class PublicCouponService {
                         .orderByDesc(CouponGrant::getGrantTime)
                         .orderByDesc(CouponGrant::getId));
 
+        List<CouponGrant> grants = page.getRecords();
+        Map<Long, Coupon> couponById = couponsOf(grants);
         Page<CouponGrantView> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        result.setRecords(page.getRecords().stream().map(this::toView).toList());
+        result.setRecords(grants.stream()
+                .map(g -> toView(g, couponById.get(g.getCouponId())))
+                .toList());
         return result;
+    }
+
+    /** 批量取券模板（一次 IN 查询，避免列表逐条 N+1；模板缺失时返回 null 字段）。 */
+    private Map<Long, Coupon> couponsOf(List<CouponGrant> grants) {
+        List<Long> couponIds = grants.stream()
+                .map(CouponGrant::getCouponId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (couponIds.isEmpty()) {
+            return Map.of();
+        }
+        return couponMapper.selectBatchIds(couponIds).stream()
+                .collect(java.util.stream.Collectors.toMap(Coupon::getId, c -> c));
     }
 
     /**
@@ -152,10 +172,12 @@ public class PublicCouponService {
                 grant.getGrantAmount(), false);
     }
 
-    private CouponGrantView toView(CouponGrant g) {
+    private CouponGrantView toView(CouponGrant g, Coupon coupon) {
         return new CouponGrantView(g.getId(), g.getCouponId(), g.getCouponName(),
                 g.getGrantAmount(), g.getStatus(), statusText(g.getStatus()),
-                g.getGrantTime(), g.getUsedTime());
+                g.getGrantTime(), g.getUsedTime(),
+                coupon == null ? null : coupon.getMinAmount(),
+                coupon == null ? null : coupon.getValidEndTime());
     }
 
     /** 券状态中文名（四值）。 */

@@ -112,16 +112,6 @@ public class StorageProperties {
     private String publicUrlPrefix = "/api/public/file";
 
     /**
-     * 演示图片静态资源的前缀（{@code manzhan-common} 的 {@code static/demo/**}）。
-     *
-     * <p><b>放在 common 而不是前端各自的 assets</b>：{@code demo://} 标记由
-     * {@link ImageUrlResolver} 在服务端翻译成 {@code /demo/{family}/{key}.svg}，
-     * 而 {@code manzhan-common} 是<b>两个应用共用的 jar</b>，同一路径在
-     * C 端（:8080）与管理端（:8081）都能出，翻译结果与部署无关、不随前端构建产物漂移。
-     */
-    private String demoUrlPrefix = "/demo";
-
-    /**
      * 本地「签名 URL」的 HMAC 密钥。
      *
      * <p>生产环境应通过环境变量 {@code STORAGE_SIGN_KEY} 覆盖（≥32 字符）；

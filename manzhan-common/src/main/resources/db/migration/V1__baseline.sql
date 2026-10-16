@@ -2350,14 +2350,21 @@ SET `cover_url` = 'demo://cover/winter'
 WHERE `id` = 9001000000000000002
   AND `cover_url` LIKE '%example-manzhan%';
 
--- ---- 原 V16：图片 URL 归一化 ----
+-- ---- 原 V16：演示图 URL 归一化（2026-10-16 改走普通上传通道）----
+-- 微信 <image> 组件在真机上不支持 SVG，且 classpath 静态资源 /demo/** 已删除；
+-- 演示图统一改为物理 PNG（uploads/banner|cover/202610/demo-<key>.png，
+-- 由 scripts/gen_demo_png.py 产出、运维手动拷入），经 /api/public/file/** 提供
+-- （PublicFileController 按 ImagePolicy 三段公开形状放行，banner/cover 均在白名单），
+-- 管理端与小程序不改前端即可加载。对应 file_object 台账行见下方建表语句之后。
+-- SUBSTRING 位置：'demo://banner/' 共 14 字符，key 从第 15 位起；
+--                 'demo://cover/'  共 13 字符，key 从第 14 位起。
 UPDATE `banner`
-SET `image_url` = CONCAT('/demo/', SUBSTRING(`image_url`, 8), '.svg')
-WHERE `image_url` LIKE 'demo://%';
+SET `image_url` = CONCAT('/api/public/file/banner/202610/demo-', SUBSTRING(`image_url`, 15), '.png')
+WHERE `image_url` LIKE 'demo://banner/%';
 
 UPDATE `event`
-SET `cover_url` = CONCAT('/demo/', SUBSTRING(`cover_url`, 8), '.svg')
-WHERE `cover_url` LIKE 'demo://%';
+SET `cover_url` = CONCAT('/api/public/file/cover/202610/demo-', SUBSTRING(`cover_url`, 14), '.png')
+WHERE `cover_url` LIKE 'demo://cover/%';
 
 -- ---- 2) 形状 3：裸 objectKey → 站内路径（仅公开 bizType）------------------------
 -- SUBSTRING_INDEX(..., '/', 2) 取前两段，SUBSTRING_INDEX(..., '/', -2) 取后两段，
@@ -2620,6 +2627,11 @@ CREATE TABLE `file_object` (
   `created_at`     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间（= 落盘时间）。GC 的「创建超 N 天」以本列为准',
   `updated_at`     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `created_by`     BIGINT UNSIGNED DEFAULT NULL COMMENT '上传人：C 端为 user.id，管理端为 admin_user.id（两者主体表隔离，故不建外键）',
+  -- ⚠️ 本列**必须存在**：实体 FileObject 继承 BaseEntity，而 BaseEntity 声明了 updatedBy，
+  --    MyBatis-Plus 生成的 SELECT 会带上本列（连 selectOne 都带）——
+  --    缺列 ⇒ 每次上传台账登记都抛「Unknown column 'updated_by' in 'SELECT'」，
+  --    上传本身虽不受影响，但台账一行都写不进，GC 形同虚设。
+  `updated_by`     BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人：与 created_by 同主体口径（C 端 user.id / 管理端 admin_user.id）。仅在幂等重登记刷新元信息时变化',
   `version`        BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号（与 BaseEntity 对齐；本表无并发写热点，列保留是为了与全库审计列口径一致）',
   `deleted`        TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除（**GC 删除物理文件成功后**才置 1；顺序不可反，见 FileObjectGcJob）',
   PRIMARY KEY (`id`),
@@ -2643,9 +2655,32 @@ ALTER TABLE `signup_material`
   ADD KEY `idx_sm_file_url` (`file_url`);
 
 
+-- ---------- 44. 演示图 file_object 台账行（2026-10-16）----------
+-- 原 V16 归一化把演示图 URL 改写为 /api/public/file/banner|cover/202610/demo-*.png，
+-- 物理 PNG 由运维手动拷入 uploads/banner|cover/202610/（scripts/gen_demo_png.py 产出，
+-- 交付目录 scripts/demo-assets/）。手动放置的文件没有上传链路为其登记台账，
+-- 而 GC（gcRetentionDays=90）会把「ref_count=0 且无访问」的文件清掉 ——
+-- 故此处按普通上传的同口径补 6 条台账行保活：
+--   * sha256 / file_size 为脚本产物的实测值（脚本重跑产物逐字节一致，值稳定）；
+--   * ref_count = 1 使其永不进入 GC 候选（ref_count 仅观测、判删走实时引用扫描，
+--     填 1 表达「banner.image_url / event.cover_url 正在引用」这一事实）；
+--   * id 段 9008…（避开既有 9006 banner / 9001 event / 9050 dict 种子段）。
+INSERT IGNORE INTO `file_object`
+  (`id`, `object_key`, `sha256`, `biz_type`, `object_url`,
+   `file_name`, `file_size`, `content_type`, `storage_type`,
+   `ref_count`, `created_at`, `updated_at`, `version`, `deleted`)
+VALUES
+  (9008000000000000001, 'banner/202610/demo-summer.png',        'adda01d6d51e5cb149e1d73ff0d827434569c6feaf4fad80e2b4cc8a1b2b95a7', 'banner', '/api/public/file/banner/202610/demo-summer.png',        'demo-summer.png',        35284, 'image/png', 'local', 1, NOW(), NOW(), 0, 0),
+  (9008000000000000002, 'banner/202610/demo-winter.png',        '64de04ab8277ac7de0d365245cbf4a85b453bba354977817633b9033df34d97a', 'banner', '/api/public/file/banner/202610/demo-winter.png',        'demo-winter.png',        31019, 'image/png', 'local', 1, NOW(), NOW(), 0, 0),
+  (9008000000000000003, 'banner/202610/demo-verify-notice.png', 'f87117f0f58ea23142fec64b58963db6318f4d9daa0639b7c6ab84e0bb7e4447', 'banner', '/api/public/file/banner/202610/demo-verify-notice.png', 'demo-verify-notice.png', 33494, 'image/png', 'local', 1, NOW(), NOW(), 0, 0),
+  (9008000000000000004, 'banner/202610/demo-coser-signup.png',  'bf0e99440ea3c533573c09a36e4252dc49eb266d30f823d57fa5cf50f7f3c094', 'banner', '/api/public/file/banner/202610/demo-coser-signup.png',  'demo-coser-signup.png',  29255, 'image/png', 'local', 1, NOW(), NOW(), 0, 0),
+  (9008000000000000005, 'cover/202610/demo-summer.png',         'bcca8a96d322062ca46389e7e9d53130b5b137878e1b1ab86e123955a27ff144', 'cover',  '/api/public/file/cover/202610/demo-summer.png',         'demo-summer.png',        37050, 'image/png', 'local', 1, NOW(), NOW(), 0, 0),
+  (9008000000000000006, 'cover/202610/demo-winter.png',         '234aefb4e09f2ce1327325af71e7d27b8313b6716e2374f8f2b52c1f4b902c3f', 'cover',  '/api/public/file/cover/202610/demo-winter.png',         'demo-winter.png',        43112, 'image/png', 'local', 1, NOW(), NOW(), 0, 0);
+
+
 -- =====================================================================
 -- 种子数据核对（初始化后执行）：
---   SELECT COUNT(*) FROM file_object;  → 0（不对历史文件做补登记）
+--   SELECT COUNT(*) FROM file_object;  → 6（仅演示图台账行，历史文件不补登记）
 --
 -- ⚠️ 为什么**不补登记**历史文件：历史文件没有 sha256（未记录），
 --   补登记只能靠「先读一遍文件算指纹」——那是一次全量 IO 批处理，

@@ -10,6 +10,7 @@ import com.manzhan.domain.event.entity.TicketType;
 import com.manzhan.domain.event.error.CEventErrorCode;
 import com.manzhan.domain.event.service.EventBrowseService;
 import com.manzhan.domain.event.service.StockService;
+import com.manzhan.domain.marketing.service.CouponDeductService;
 import com.manzhan.domain.order.entity.CartItem;
 import com.manzhan.domain.order.entity.Order;
 import com.manzhan.domain.order.entity.OrderItem;
@@ -107,6 +108,7 @@ public class OrderCreateService {
     private final CartService cartService;
     private final OrderRealnameBindingStore realnameBindingStore;
     private final CommonProperties properties;
+    private final CouponDeductService couponDeductService;
 
     public OrderCreateService(OrderMapper orderMapper,
                               OrderItemMapper orderItemMapper,
@@ -116,7 +118,8 @@ public class OrderCreateService {
                               RealnameUserService realnameUserService,
                               CartService cartService,
                               OrderRealnameBindingStore realnameBindingStore,
-                              CommonProperties properties) {
+                              CommonProperties properties,
+                              CouponDeductService couponDeductService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.ticketMapper = ticketMapper;
@@ -126,6 +129,7 @@ public class OrderCreateService {
         this.cartService = cartService;
         this.realnameBindingStore = realnameBindingStore;
         this.properties = properties;
+        this.couponDeductService = couponDeductService;
     }
 
     // ==================== API-C-013 创建订单 ====================
@@ -138,7 +142,8 @@ public class OrderCreateService {
      * @return 下单结果（PENDING_PAY）
      * @throws BizException 40110（未实名）/ 40211（限购）/ 40212（每单上限）/ 40213（场次）/
      *                      40214（入场人实名）/ 40215（封禁）/ 40218（一证一票）/
-     *                      40302（库存不足）/ 40303（部分库存不足）/ 410xx（活动与票种状态）
+     *                      40302（库存不足）/ 40303（部分库存不足）/ 410xx（活动与票种状态）/
+     *                      411xx（优惠券，BR-COUPON-001~006）
      */
     @Transactional(rollbackFor = Exception.class)
     public OrderCreateView create(Long userId, OrderCreateCommand command) {
@@ -162,6 +167,19 @@ public class OrderCreateService {
         for (OrderCreateItem item : items.items()) {
             prepared.add(prepare(userId, event, item));
         }
+
+        // 逐票种小计（优惠券适用范围 / 门槛按票种口径计算，BR-COUPON-004/005）
+        java.util.Map<Long, Long> ticketTypeSubtotals = new java.util.LinkedHashMap<>();
+        for (PreparedItem item : prepared) {
+            long subtotal = item.ticketType().getPrice() * item.quantity();
+            ticketTypeSubtotals.merge(item.ticketType().getId(), subtotal, Long::sum);
+        }
+
+        // 优惠券试算（BR-COUPON-001~006，只读不落库）：放在 Redis 预扣**之前** ——
+        // 无效券直接拒绝，不白占库存；真正核销在订单落库后（claim），同一事务内。
+        CouponDeductService.Deduction couponDeduction =
+                couponDeductService.preview(userId, command.couponGrantId(), event.getId(),
+                        ticketTypeSubtotals);
 
         // ---------- 阶段 ③：Redis 逐票种预扣 ----------
         List<PreparedItem> reserved = new ArrayList<>(prepared.size());
@@ -196,7 +214,6 @@ public class OrderCreateService {
         order.setUserId(userId);
         order.setEventId(event.getId());
         order.setStatus(Order.STATUS_PENDING_PAY);
-        order.setDiscountAmount(0L);
         order.setPaidAmount(0L);
         order.setRefundedAmount(0L);
         order.setTicketCount(0);
@@ -209,15 +226,15 @@ public class OrderCreateService {
         order.setCreatedBy(userId);
         order.setUpdatedBy(userId);
 
-        long totalAmount = 0L;
-        for (PreparedItem item : reserved) {
-            totalAmount += item.ticketType().getPrice() * item.quantity();
-        }
+        long totalAmount = ticketTypeSubtotals.values().stream()
+                .mapToLong(Long::longValue).sum();
+        long discountAmount = couponDeduction == null ? 0L : couponDeduction.discountAmount();
+
         order.setTotalAmount(totalAmount);
-        // 本期营销券未启用（discount_amount 恒 0），应付 = 总额；
-        // 保留减法形式，便于后续接入优惠券时只改这一行
-        order.setPayAmount(totalAmount - order.getDiscountAmount());
+        order.setDiscountAmount(discountAmount);
+        order.setPayAmount(totalAmount - discountAmount);
         orderMapper.insert(order);
+        couponDeductService.claim(userId, couponDeduction, order.getId());
 
         List<OrderItemView> itemViews = new ArrayList<>(reserved.size());
         for (PreparedItem item : reserved) {

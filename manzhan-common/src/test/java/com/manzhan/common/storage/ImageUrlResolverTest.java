@@ -105,23 +105,6 @@ class ImageUrlResolverTest {
     class Resolve {
 
         @Test
-        @DisplayName("演示标记 → 下沉到 /demo 的静态 svg")
-        void demoMarker() {
-            assertEquals("/demo/banner/summer.svg", resolver().resolve("demo://banner/summer"));
-            assertEquals("/demo/cover/winter.svg", resolver().resolve("demo://cover/winter"));
-        }
-
-        @Test
-        @DisplayName("形状非法的 demo 标记降级为空串，而不是原样透传")
-        void demoMarkerMalformedFallsBackToEmpty() {
-            ImageUrlResolver r = resolver();
-            // 原样透传会让浏览器拿 demo:// 去请求，必然裂图，且把「拼错了」藏起来
-            assertEquals("", r.resolve("demo://banner"));
-            assertEquals("", r.resolve("demo://banner/a/b"));
-            assertEquals("", r.resolve("demo://"));
-        }
-
-        @Test
         @DisplayName("裸 objectKey（公开）→ /api/public/file 前缀")
         void publicObjectKey() {
             assertEquals("/api/public/file/avatar/202610/u.jpg",
@@ -146,8 +129,7 @@ class ImageUrlResolverTest {
                 "data:image/svg+xml;base64,AAA",
                 "wxfile://tmp/photo.jpg",
                 "/api/admin/common/download/202610/u.png",  // 旧的管理端自上传产物（V16 会改写）
-                "/api/admin/common/download/exports/E1.csv", // 需登录的文件，绝不能被改写
-                "/demo/banner/summer.svg"                    // 已翻译过的演示图
+                "/api/admin/common/download/exports/E1.csv" // 需登录的文件，绝不能被改写
         })
         @DisplayName("绝对地址 / data URI / 已是站内路径 → 原样透传（幂等）")
         void passthrough(String raw) {

@@ -24,6 +24,7 @@ import com.manzhan.domain.order.model.OrderTab;
 import com.manzhan.domain.order.model.OrderTicketSummary;
 import com.manzhan.domain.order.model.RefundApplySummary;
 import com.manzhan.domain.event.service.StockService;
+import com.manzhan.domain.marketing.service.CouponDeductService;
 import com.manzhan.domain.ticket.entity.Ticket;
 import com.manzhan.domain.ticket.mapper.TicketMapper;
 import com.manzhan.domain.ticket.service.TicketQueryService;
@@ -65,19 +66,22 @@ public class OrderQueryService {
     private final EventMapper eventMapper;
     private final RefundApplyMapper refundApplyMapper;
     private final StockService stockService;
+    private final CouponDeductService couponDeductService;
 
     public OrderQueryService(OrderMapper orderMapper,
                              OrderItemMapper orderItemMapper,
                              TicketMapper ticketMapper,
                              EventMapper eventMapper,
                              RefundApplyMapper refundApplyMapper,
-                             StockService stockService) {
+                             StockService stockService,
+                             CouponDeductService couponDeductService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.ticketMapper = ticketMapper;
         this.eventMapper = eventMapper;
         this.refundApplyMapper = refundApplyMapper;
         this.stockService = stockService;
+        this.couponDeductService = couponDeductService;
     }
 
     // ==================== API-C-014 订单列表 ====================
@@ -326,6 +330,8 @@ public class OrderQueryService {
                 ? CLOSE_REASON_USER_CANCEL : reason.trim());
         order.setUpdatedBy(userId);
         orderMapper.updateById(order);
+        // 优惠券回滚（BR-COUPON-007）：取消订单后释放券
+        couponDeductService.rollbackByOrder(order.getId(), order.getCloseReason());
 
         return new OrderCancelView(order.getId(), order.getOrderNo(), order.getStatus(),
                 statusText(order.getStatus()), order.getCloseReason(), order.getCloseTime(), released);
