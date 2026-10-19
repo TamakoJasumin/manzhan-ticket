@@ -52,28 +52,24 @@ body{font-family:%(font)s;-webkit-font-smoothing:antialiased}
 # ---------------- 封面 750x1000 ----------------
 COVER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 %(base)s
-.cv{position:relative;width:%(w)dpx;height:%(h)dpx;background:%(ink)s;overflow:hidden}
-.grid{position:absolute;inset:0;
-  background-image:linear-gradient(rgba(250,247,242,.06) 1px,transparent 1px),
-                   linear-gradient(90deg,rgba(250,247,242,.06) 1px,transparent 1px);
-  background-size:52px 52px}
-.accent{position:absolute;right:0;top:0;bottom:182px;width:12px;background:%(acid)s}
+.cv{position:relative;width:%(w)dpx;height:%(h)dpx;overflow:hidden;
+  background:linear-gradient(158deg,#1B1815 0%%,#14110F 54%%,#0E0C0A 100%%)}
+/* 右侧 acid 竖条：全高，是这张海报唯一的强调色 */
+.accent{position:absolute;right:0;top:0;bottom:0;width:12px;background:%(acid)s}
 .body{position:absolute;left:44px;right:64px;top:56px}
 .kick{font-size:17px;font-weight:800;letter-spacing:.22em;color:rgba(250,247,242,.62)}
-.tt{margin-top:26px;font-size:54px;line-height:1.12;font-weight:800;letter-spacing:-.045em;
+.tt{margin-top:28px;font-size:66px;line-height:1.1;font-weight:800;letter-spacing:-.05em;
   color:%(paper)s}
-.meta{margin-top:20px;font-size:19px;font-weight:700;color:rgba(250,247,242,.62);letter-spacing:.02em}
-/* 水印字：填充中部留白，只当纹理；不承载信息，缩略图下也读不出字 */
-.ghost{position:absolute;left:44px;bottom:200px;font-size:152px;font-weight:900;
-  letter-spacing:-.07em;line-height:.9;color:rgba(250,247,242,.05);white-space:nowrap}
+/* 日期是这一块的视觉锚：等宽 + 收紧字距，比再加一行小字更有重量 */
+.date{margin-top:52px;font-family:ui-monospace,'SF Mono',Consolas,monospace;
+  font-size:92px;font-weight:800;letter-spacing:-.05em;line-height:1;
+  color:rgba(250,247,242,.94);white-space:nowrap}
+.city{margin-top:24px;font-size:22px;font-weight:700;letter-spacing:.02em;
+  color:rgba(250,247,242,.6)}
 
-/* 票根底：虚线 + 左右半圆缺口，缺口底色＝图底色（不是透明） */
-.perf{position:absolute;left:0;right:0;top:818px;border-top:2px dashed rgba(250,247,242,.34);
-  margin:0 44px}
-.perf::before,.perf::after{content:'';position:absolute;top:-18px;width:36px;height:36px;
-  border-radius:50%%;background:%(ink)s;border:2px solid rgba(250,247,242,.34)}
-.perf::before{left:-62px}
-.perf::after{right:-62px}
+/* 撕口：只留虚线，不画两侧缺口（750 宽下缺口会被裁成半圈，看着像断线） */
+.perf{position:absolute;left:44px;right:56px;top:812px;
+  border-top:2px dashed rgba(250,247,242,.26)}
 
 .stub{position:absolute;left:44px;right:64px;bottom:44px;
   display:flex;align-items:flex-end;justify-content:space-between}
@@ -83,13 +79,13 @@ COVER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 .dot{width:12px;height:12px;border-radius:50%%;background:%(acid)s}
 .badge{font-size:16px;font-weight:800;letter-spacing:.06em;color:rgba(250,247,242,.72)}
 </style></head><body><div class="cv">
-  <div class="grid"></div><div class="accent"></div>
+  <div class="accent"></div>
   <div class="body">
     <div class="kick">%(kick)s</div>
     <div class="tt">%(title)s</div>
-    <div class="meta">%(meta)s</div>
+    <div class="date">%(date)s</div>
+    <div class="city">%(city)s</div>
   </div>
-  <div class="ghost">%(ghost)s</div>
   <div class="perf"></div>
   <div class="stub">
     <div>
@@ -105,10 +101,6 @@ BANNER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
 %(base)s
 .bn{position:relative;width:%(w)dpx;height:%(h)dpx;overflow:hidden;
   background:linear-gradient(150deg,#1B1815 0%%,#2A2118 60%%,#3A2A1C 100%%)}
-.bg{position:absolute;inset:0;
-  background-image:linear-gradient(rgba(250,247,242,.06) 1px,transparent 1px),
-                   linear-gradient(90deg,rgba(250,247,242,.06) 1px,transparent 1px);
-  background-size:52px 52px}
 .scrim{position:absolute;inset:0;background:rgba(20,17,15,.34)}
 /* 右侧 acid 竖条：与详情页图头同一个记号，让 banner 和封面成一套 */
 .accent{position:absolute;right:0;top:0;bottom:0;width:12px;background:%(acid)s}
@@ -118,7 +110,7 @@ BANNER_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
   color:%(paper)s}
 .tt em{font-style:normal;color:%(acid)s}
 </style></head><body><div class="bn">
-  <div class="bg"></div><div class="scrim"></div><div class="accent"></div>
+  <div class="scrim"></div><div class="accent"></div>
   <div class="txt"><div class="kick">%(kick)s</div><div class="tt">%(title)s</div></div>
 </div></body></html>"""
 
@@ -130,14 +122,14 @@ TYPE_KICK = {
 
 # 4 个演示活动的封面（数据来自 GET /api/events，标题去掉「（演示活动）」后缀）
 COVERS = [
-    dict(slug='spring-sakura', ghost='SAKURA', kick=TYPE_KICK['MIXED'], title='春日樱见<br>漫展嘉年华',
-         meta='上海 · 04.18 — 04.20', stub='MIXED · 售票 + 报名', badge='5 个票种'),
-    dict(slug='guofeng-shanghai', ghost='GUOFENG', kick=TYPE_KICK['SIGNUP'], title='国风动漫<br>嘉年华',
-         meta='上海站 · 05.01 — 05.03', stub='SIGNUP · 报名专场', badge='4 个报名项'),
-    dict(slug='summer-fantasy', ghost='SUMMER', kick=TYPE_KICK['TICKET'], title='夏日漫展<br>幻境嘉年华',
-         meta='上海 · 07.12 — 07.14', stub='TICKET · 售票专场', badge='4 个票种'),
-    dict(slug='winter-starlight', ghost='WINTER', kick=TYPE_KICK['TICKET'], title='冬日漫展<br>星光剧场',
-         meta='杭州 · 12.20 — 12.22', stub='TICKET · 售票专场', badge='3 个票种'),
+    dict(slug='spring-sakura', kick=TYPE_KICK['MIXED'], title='春日樱见<br>漫展嘉年华',
+         date='04.18 — 04.20', city='上海', stub='MIXED · 售票 + 报名', badge='5 个票种'),
+    dict(slug='guofeng-shanghai', kick=TYPE_KICK['SIGNUP'], title='国风动漫<br>嘉年华',
+         date='05.01 — 05.03', city='上海站', stub='SIGNUP · 报名专场', badge='4 个报名项'),
+    dict(slug='summer-fantasy', kick=TYPE_KICK['TICKET'], title='夏日漫展<br>幻境嘉年华',
+         date='07.12 — 07.14', city='上海', stub='TICKET · 售票专场', badge='4 个票种'),
+    dict(slug='winter-starlight', kick=TYPE_KICK['TICKET'], title='冬日漫展<br>星光剧场',
+         date='12.20 — 12.22', city='杭州', stub='TICKET · 售票专场', badge='3 个票种'),
 ]
 
 # 9 条 Banner（标题里用 <em> 标一个 acid 词，全图只强调一处）
@@ -179,8 +171,8 @@ def main():
         html = COVER_HTML % dict(
             base=BASE_CSS % dict(w=COVER_W, h=COVER_H, font=FONT),
             w=COVER_W, h=COVER_H, ink=INK, paper=PAPER, acid=ACID,
-            kick=c['kick'], title=c['title'], meta=c['meta'],
-            stub=c['stub'], badge=c['badge'], ghost=c['ghost'],
+            kick=c['kick'], title=c['title'], date=c['date'], city=c['city'],
+            stub=c['stub'], badge=c['badge'],
         )
         out = os.path.join(OUT_COVER, 'demo2-%s.png' % c['slug'])
         if render(html, out, COVER_W, COVER_H):

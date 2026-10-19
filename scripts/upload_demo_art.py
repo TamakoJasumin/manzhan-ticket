@@ -35,10 +35,10 @@ REDIS_CLI = r'C:\Program Files\Redis\redis-cli'
 
 # 文件名 → 活动标题（精确匹配列表里去掉「（演示活动）」的部分在脚本里做包含匹配）
 COVER_TARGETS = [
-    ('cover/202610/demo2-spring-sakura.png', '春日樱见'),
-    ('cover/202610/demo2-guofeng-shanghai.png', '国风动漫嘉年华'),
-    ('cover/202610/demo2-summer-fantasy.png', '夏日漫展'),
-    ('cover/202610/demo2-winter-starlight.png', '冬日漫展'),
+    ('cover/202610/demo2-spring-sakura.png', '春日樱见·漫展嘉年华'),
+    ('cover/202610/demo2-guofeng-shanghai.png', '国风动漫嘉年华·上海站'),
+    ('cover/202610/demo2-summer-fantasy.png', '夏日漫展·幻境嘉年华'),
+    ('cover/202610/demo2-winter-starlight.png', '冬日漫展·星光剧场'),
 ]
 
 BANNER_TARGETS = [
@@ -119,12 +119,12 @@ def upload(token, rel_path):
 
 
 def list_events(token):
-    _, res = api('GET', '/api/admin/events/list?pageNum=1&pageSize=50', token)
+    _, res = api('GET', '/api/admin/event/list?pageNum=1&pageSize=50', token)
     return ((res.get('data') or {}).get('list')) or []
 
 
 def event_detail(token, event_id):
-    _, res = api('GET', '/api/admin/events/' + str(event_id), token)
+    _, res = api('GET', '/api/admin/event/' + str(event_id), token)
     return res.get('data') or {}
 
 
@@ -146,9 +146,9 @@ def save_event(token, detail, cover_url):
         'announcement': detail.get('announcement'),
         'sort': detail.get('sort'),
         'remark': detail.get('remark'),
-        'version': detail.get('version'),
+        'version': int(detail.get('version') or 1),
     }
-    return api('PUT', '/api/admin/events/' + str(detail.get('eventId')), token, body)
+    return api('PUT', '/api/admin/event/' + str(detail.get('id')), token, body)
 
 
 def list_banners(token):
@@ -167,9 +167,9 @@ def save_banner(token, b, image_url):
         'startTime': b.get('startTime'),
         'endTime': b.get('endTime'),
         'sort': b.get('sort'),
-        'version': b.get('version'),
+        'version': int(b.get('version') or 1),
     }
-    return api('PUT', '/api/admin/cms/banners/' + str(b.get('bannerId')), token, body)
+    return api('PUT', '/api/admin/cms/banners/' + str(b.get('id')), token, body)
 
 
 def main():
@@ -205,9 +205,9 @@ def main():
             print('SKIP(未匹配到活动):', rel, keyword)
             continue
         url = upload(token, rel)
-        detail = event_detail(token, hit['eventId'])
+        detail = event_detail(token, hit['id'])
         code, res = save_event(token, detail, url)
-        print('event', hit['eventId'], 'PUT', code, res.get('code'), res.get('message'))
+        print('event', hit['id'], 'PUT', code, res.get('code'), res.get('message'))
 
     # ---- Banner ----
     for rel, title in BANNER_TARGETS:
@@ -217,7 +217,7 @@ def main():
             continue
         url = upload(token, rel)
         code, res = save_banner(token, hit, url)
-        print('banner', hit['bannerId'], 'PUT', code, res.get('code'), res.get('message'))
+        print('banner', hit['id'], 'PUT', code, res.get('code'), res.get('message'))
 
 
 if __name__ == '__main__':
