@@ -169,16 +169,27 @@ covers = [
 os.makedirs(OUT_BANNER, exist_ok=True)
 os.makedirs(OUT_COVER, exist_ok=True)
 
-for name, c1, c2, ac, acl, t, s in banners:
-    img = build_banner(c1, c2, ac, acl, t, s)
-    p = os.path.join(OUT_BANNER, 'demo-' + name + '.png')
-    img.save(p)
-    print('wrote', p)
+def main():
+    """生成全部旧版演示图（banner + cover）。"""
+    os.makedirs(OUT_BANNER, exist_ok=True)
+    os.makedirs(OUT_COVER, exist_ok=True)
+    for name, c1, c2, ac, acl, t, s in banners:
+        img = build_banner(c1, c2, ac, acl, t, s)
+        p = os.path.join(OUT_BANNER, 'demo-' + name + '.png')
+        img.save(p)
+        print('wrote', p)
 
-for name, c1, c2, ac, acl, t, s, seq, stars, ticket in covers:
-    img = build_cover(c1, c2, ac, acl, t, s, seq, stars, ticket)
-    p = os.path.join(OUT_COVER, 'demo-' + name + '.png')
-    img.save(p)
-    print('wrote', p)
+    for name, c1, c2, ac, acl, t, s, seq, stars, ticket in covers:
+        img = build_cover(c1, c2, ac, acl, t, s, seq, stars, ticket)
+        p = os.path.join(OUT_COVER, 'demo-' + name + '.png')
+        img.save(p)
+        print('wrote', p)
 
-print('DONE')
+    print('DONE')
+
+
+# ⚠️ 必须有 main 保护：gen_ui_images.py / gen_icons.py 会 import 本模块
+# 复用 font / hx / rrect / circle / text 等绘制原语，没有保护的话
+# 一 import 就会重写一遍旧素材（2026-10-19 实测踩到）。
+if __name__ == '__main__':
+    main()
