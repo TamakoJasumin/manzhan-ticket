@@ -847,6 +847,16 @@
       <span class="blk">大图标 → 订单信息 → 正向出口</span>
       <span>闭环落点</span><span class="bat">B4</span>
     </a>
+    <a class="index-row" href="#s21">
+      <span class="num">21</span><span class="nm">报名 tab（备选稿）</span>
+      <span class="blk">墨底快照条 → 提醒开关 → 可报名列表</span>
+      <span>未采用，见 03</span><span class="bat">P5</span>
+    </a>
+    <a class="index-row" href="#s22">
+      <span class="num">22</span><span class="nm">志愿者档案</span>
+      <span class="blk">深色金卡 → 等级 / 出勤 / 专属资格 → 逐届申证</span>
+      <span>荣誉语义，不做纸感</span><span class="bat">P5</span>
+    </a>
     <a class="index-row" href="#s20">
       <span class="num">20</span><span class="nm">登录</span>
       <span class="blk">品牌头 → 一键登录 → 协议</span>
@@ -2519,9 +2529,12 @@
     <!-- ==================== S21 报名 tab ==================== -->
     <div id="s21">
       <div class="col-head">
-        <div class="idx"><i>21</i> 报名 tab</div>
+        <div class="idx"><i>21</i> 报名 tab（<b>备选稿</b>）</div>
         <div class="col-name">二级 tab，只做「发现可报名的活动」</div>
-        <div class="col-note">墨底快照条（唯一深色块）· 提醒开关 · 列表与首页同构</div>
+        <div class="col-note">墨底快照条（唯一深色块）· 提醒开关 · 列表与首页同构
+          <br><b>⚠️ 当前实现按 03（白卡三数并列），本屏未采用</b> —— 同一页面存在两稿，
+          是因为 03 的「记录卡三数」比分段更依赖 <code>signupSummary</code> 的三个计数；
+          若要启用本稿，需同步改 `pages/signup/index`（记录卡 + 提醒条两块）</div>
       </div>
       <div class="phone"><div class="screen">
         <div class="sbar">
