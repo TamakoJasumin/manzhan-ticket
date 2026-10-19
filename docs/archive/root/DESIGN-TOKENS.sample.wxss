@@ -1,0 +1,92 @@
+/* ============================================================
+ * 设计令牌（P0 落地件）—— 直接替换 manzhan-miniapp/app.wxss 的 page 段
+ * 说明：微信小程序 CSS 变量定义在 page 上会继承进所有自定义组件，无需重复声明
+ * ============================================================ */
+page {
+  /* ---- 色 ---- */
+  --c-ink: #14110F;          /* 主文字 / 墨线边框 */
+  --c-ink-2: #4A443E;        /* 次级文字（对比度 8.2:1） */
+  --c-ink-3: #8A8078;        /* 弱化文字（仅 ≥24rpx 使用） */
+  --c-ink-4: #B4ACA2;        /* 占位 / 禁用 */
+  --c-paper: #FAF7F2;        /* 页面底：暖白纸感（替 #f6f6f6） */
+  --c-surface: #FFFFFF;      /* 卡片面 */
+  --c-primary: #FF4D57;      /* 品牌红，从 #FF5A5F 收敛（白底对比 3.9 → 4.1） */
+  --c-primary-soft: #FFE8E9;
+  --c-acid: #D9F73C;         /* 全站唯一强调色，仅用于「限时/剩余」类标签 */
+  --c-success: #0F7B3F;
+  --c-warn: #B8530B;
+  --c-danger: #D92D20;
+  --c-line: rgba(20, 17, 15, 0.12);
+  --c-line-strong: #14110F;  /* 1.5px 墨线（替代阴影做分隔） */
+
+  /* ---- 字阶：6 档（原 13 档全在用） ---- */
+  --fs-display: 56rpx;
+  --fs-h1: 40rpx;
+  --fs-h2: 32rpx;
+  --fs-body: 28rpx;
+  --fs-sub: 24rpx;
+  --fs-cap: 20rpx;
+  --lh-tight: 1.15;
+  --lh-body: 1.6;
+  --ls-tight: -0.03em;       /* 大标题收紧，替代「没有字体可换」 */
+
+  /* ---- 间距：8 的倍数，6 档 ---- */
+  --sp-1: 8rpx;  --sp-2: 16rpx; --sp-3: 24rpx;
+  --sp-4: 32rpx; --sp-5: 48rpx; --sp-6: 64rpx;
+
+  /* ---- 圆角：4 档（原 14 档） ---- */
+  --r-sm: 8rpx; --r-md: 14rpx; --r-lg: 20rpx; --r-pill: 999rpx;
+
+  /* ---- 阴影：硬投影，不用模糊阴影（安卓低端机更稳、不发灰） ---- */
+  --sh-hard: 4rpx 4rpx 0 var(--c-ink);
+  --sh-hard-primary: 4rpx 4rpx 0 var(--c-primary);
+  --sh-float: 0 8rpx 24rpx -8rpx rgba(20, 17, 15, 0.18);
+
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-base: 280ms;
+
+  background-color: var(--c-paper);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--c-ink);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- 基础层：收口 147 处重复类名（.card×8 .btn×5 .tab×5 .section-title×6） ---- */
+.mz-card {
+  padding: var(--sp-3);
+  background: var(--c-surface);
+  border: 1px solid var(--c-line);
+  border-radius: var(--r-md);
+}
+.mz-card--stub {            /* 票根卡：右侧虚线 + 缺口 */
+  position: relative;
+  border: 1.5px solid var(--c-line-strong);
+  border-radius: var(--r-md);
+}
+.mz-section-title {
+  font-size: var(--fs-h2);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  line-height: var(--lh-tight);
+  color: var(--c-ink);
+}
+.mz-num {                   /* 价格 / 时间 / 票号统一等宽对齐 */
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.mz-tap {                   /* 全局按压反馈：补上当前 119-77=42 个裸点击 */
+  transition: transform var(--dur-fast) var(--ease-out),
+              opacity var(--dur-fast) var(--ease-out);
+}
+.mz-tap-hover { transform: scale(0.97); opacity: 0.86; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mz-tap { transition: none; }
+}

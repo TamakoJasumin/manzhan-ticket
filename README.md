@@ -61,7 +61,9 @@
 
 ## 四、文档导航
 
-📌 **正式文档共 6 份**（2026-10-15 由 15 份活跃文档 + 12 份历史归档合并收敛而来，原文内容逐字保留在对应篇内）：
+📌 **正式文档共 9 份**（2026-10-15 首轮合并 15 份 → 6 份；2026-10-19 二次收敛：
+补入测试指南 / UI 稿 / UI 基线，同时把已并入 `ARCHITECTURE.md` 的 `DATA-MODEL.md`、
+三份专项设计与四张类图时序图移入 `docs/archive/legacy/`。原文一律保留，不删内容）：
 
 | 文档 | 性质 | 作用 |
 |---|---|---|
@@ -70,7 +72,10 @@
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 🔴 设计基线 | 架构设计 + 数据模型 43 表字段级（原 `ARCHITECTURE.md` + `DATA-MODEL.md`） |
 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 🔴 规则基线 | 状态机与**冻结参数权威登记册**，引用优先级最高 |
 | [`docs/API-CONTRACTS.md`](docs/API-CONTRACTS.md) | 🔴 契约基线 | 管理端 149 条 + C 端接口契约（原 `API-CONTRACT-ADMIN.md` + `API-CONTRACT-MINIAPP.md`） |
-| [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) | ✅ 现状与待办 | 两份路线图 + 进度看板 + 完整度审计 + 测试调试指南 + 外部合规事项 + 12 份历史归档 |
+| [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) | ✅ 现状与待办 | 两份路线图 + 进度看板 + 完整度审计 + 外部合规事项 + 12 份历史归档 |
+| [`docs/TESTING-DEBUG-GUIDE.md`](docs/TESTING-DEBUG-GUIDE.md) | 🔧 操作指南 | 怎么跑起来 / 怎么把接口调通 / 出问题先看哪里（HOWTO，不定义需求也不报进度） |
+| [`docs/UI-SCREENS.html`](docs/UI-SCREENS.html) | 🎨 视觉基线 | **22 屏设计稿**（P1~P5），单文件、双击即看；实现以此为准 |
+| [`docs/UI-BASELINE.md`](docs/UI-BASELINE.md) | 🎨 视觉验收 | 全局口径表 + 22 页逐页验收点 + **8 条「有意偏离稿子」清单** + 截图要求 |
 
 速记（省一次跳转）：
 
@@ -78,6 +83,7 @@
 - 完成度只认 → `docs/ROADMAP-AND-STATUS.md` **第四篇**（完整度审计，文首含 2026-10-14 复核块）
 - 外部材料（商户号 / 模板 ID / 域名 / 演出许可证）→ `docs/ROADMAP-AND-STATUS.md` **第六篇**
 - 怎么跑 / 怎么调 / 出问题看哪里 → `docs/ROADMAP-AND-STATUS.md` **第五篇**
+- 视觉怎么长 → `docs/UI-SCREENS.html`（稿）+ `docs/UI-BASELINE.md`（验收口径与有意偏离）
 - 原始竞品界面截图 → `docs/screenshots/`（第三方素材，**不得对外传播**）
 
 > 📌 **引用优先级**：`BUSINESS-RULES.md` §10.1（冻结参数） > `ARCHITECTURE.md` 第二篇（字段） > `API-CONTRACTS.md`（接口） > `PRD.md`（需求）。参数口径冲突时以 `BUSINESS-RULES.md` 为准。
@@ -96,7 +102,7 @@
 | `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | **唯一 SQL 初始化文件**：43 张表权威 DDL + 全部种子数据 |
 | `docs/tests/seed.sql` | 开发库种子脚本（演示数据 + 运营/核销员账号 + CMS 验证数据，**仅本地库**，严禁进生产） |
 | `reinit-db.ps1` | 一键重建本地库（DROP → CREATE → 执行基线） |
-| `docs/class-diagram-*.mermaid` / `sequence-diagram-*.mermaid` | C 端 / 管理端清尾类图与时序图 |
+| `docs/archive/` | 归档区：`legacy/`（已并入主文档的旧稿 + 类图时序图）、`root/`（容器根目录的中间产物与专项分析） |
 | `docs/screenshots/` | 竞品界面截图（第三方，仅内部留档） |
 
 ---

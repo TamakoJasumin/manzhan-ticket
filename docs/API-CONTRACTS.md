@@ -8482,7 +8482,7 @@ SIGNUP
 > ① `API-C-013` 请求体新增可选 `couponGrantId`（优惠券抵扣启用，响应 `discountAmount` 不再恒 0），错误码新增
 > `411xx` 号段（见 §3.10）；② 新增 `API-C-126 GET /api/redeem/records`；③ `API-C-106` 响应补充
 > `minAmount` / `validEndTime`（券门槛与有效期展示）；④ 券使用与回滚规则见 `BUSINESS-RULES.md` §4.11
-> BR-COUPON-001~007；⑤ 缺口范围、除外清单与批次计划见 `FEATURE-GAP-CLOSURE-ROADMAP.md`（施工路线图，落地后删除）。
+> BR-COUPON-001~007；⑤ 缺口范围、除外清单与批次计划见 `docs/archive/legacy/FEATURE-GAP-CLOSURE-ROADMAP.md`（施工路线图，已归档）。
 
 > **明确排除（本期不提供接口）**：积分中心 / 积分账户 / 积分流水 / 积分抵扣（`PTS-001~004`，本期不做）；黑卡会员与等级权益（`ME-017`，本期不做）；实体票认证（`ME-016`，本期不做）；多主办方 / 租户相关接口（单体主办方自营）。
 

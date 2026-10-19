@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫展票务小程序 · UI 升级实施稿 v2</title>
+<style>
+  /* ============================================================
+     评审页外壳（与小程序无关，仅用于展示 4 屏）
+     屏内一律使用「票根体系」真实 token，且只使用 WXSS 能做到的能力：
+     系统字 + 字重 + 字距 + 等宽数字 + 1.5px 墨线 + 硬投影，无网络字体。
+     ============================================================ */
+  :root{
+    --ink:#14110F; --ink2:#4A443E; --ink3:#8A8078; --ink4:#B4ACA2;
+    --paper:#FAF7F2; --surface:#FFFFFF;
+    --coral:#FF4D57; --coral-soft:#FFE8E9;
+    --acid:#D9F73C; --success:#0F7B3F; --warn:#B8530B; --danger:#D92D20;
+    --line:rgba(20,17,15,.12);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:#EFEBE4; color:var(--ink); padding:52px 34px 72px;
+    font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1680px;margin:0 auto}
+
+  /* ---------- 标题区 ---------- */
+  .kicker{display:inline-flex;align-items:center;gap:9px;font-size:11.5px;font-weight:700;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--ink2);margin-bottom:18px}
+  .kicker::before{content:'';width:30px;height:2px;background:var(--coral)}
+  h1{font-size:44px;line-height:1.05;letter-spacing:-.035em;font-weight:800;margin-bottom:16px}
+  h1 em{font-style:normal;color:var(--coral)}
+  .lede{font-size:15px;line-height:1.75;color:var(--ink2);max-width:820px}
+  .lede b{color:var(--ink);font-weight:700}
+  .meta{display:flex;gap:26px;flex-wrap:wrap;margin-top:22px;padding-top:18px;
+    border-top:1px solid rgba(20,17,15,.16)}
+  .meta div{font-size:11.5px;line-height:1.6;color:var(--ink3)}
+  .meta b{display:block;font-size:12.5px;color:var(--ink);font-weight:700;letter-spacing:-.01em;margin-bottom:2px}
+
+  /* ---------- 4 屏栅格 ---------- */
+  .row{display:grid;grid-template-columns:repeat(4,375px);gap:30px;margin-top:38px;align-items:start}
+  .col-head{margin-bottom:12px;height:52px}
+  .idx{display:inline-flex;align-items:center;gap:7px;font-size:11px;font-weight:700;
+    letter-spacing:.09em;padding:4px 9px;border:1.5px solid var(--ink);border-radius:999px;margin-bottom:7px}
+  .idx i{font-style:normal;color:var(--coral)}
+  .col-name{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
+  .col-note{font-size:11px;line-height:1.5;color:var(--ink3);margin-top:3px}
+
+  /* ---------- 手机外框 ---------- */
+  .phone{width:375px;height:812px;border-radius:40px;overflow:hidden;position:relative;
+    background:var(--paper);
+    box-shadow:0 0 0 9px #1B1815, 0 0 0 10px rgba(255,255,255,.09),
+               0 26px 52px -20px rgba(20,17,15,.42);}
+  .screen{width:375px;height:812px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+
+  /* 状态栏 */
+  .sbar{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;
+    padding:0 22px;font-size:11px;font-weight:700;letter-spacing:.02em}
+  .sbar .r{display:flex;gap:5px;align-items:center}
+  .sbar .bar{width:3px;background:currentColor;border-radius:1px}
+  .sbar .bar:nth-child(1){height:3px}.sbar .bar:nth-child(2){height:5px}
+  .sbar .bar:nth-child(3){height:7px}.sbar .bar:nth-child(4){height:9px}
+
+  /* 导航 */
+  .nav{height:44px;flex:none;display:flex;align-items:center;padding:0 16px;
+    font-size:15px;font-weight:700;letter-spacing:-.02em;gap:8px}
+  .nav .sp{flex:1}
+  .nav .ic{width:30px;height:30px;border:1.5px solid var(--ink);border-radius:999px;
+    display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+  .nav .plain{width:30px;height:30px;display:flex;align-items:center;justify-content:center;font-size:17px}
+
+  .body{flex:1;overflow:hidden;position:relative}
+
+  /* ---------- 通用 ---------- */
+  .mono{font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;
+    letter-spacing:-.03em}
+  .thin{height:1px;background:var(--line)}
+  .dash{height:0;border-top:1px dashed rgba(20,17,15,.28)}
+
+  /* 标签：只做 4 类语义，绝不用渐变 */
+  .tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:3px;
+    font-size:10px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+  .tag-acid{background:var(--acid);color:var(--ink)}
+  .tag-off{background:var(--coral-soft);color:var(--coral)}
+  .tag-line{border:1.5px solid var(--ink);color:var(--ink)}
+  .tag-mute{background:rgba(20,17,15,.07);color:var(--ink3)}
+
+  /* 价格三段式 */
+  .price{display:inline-flex;align-items:baseline;gap:1px;color:var(--ink)}
+  .price .cur{font-size:11px;font-weight:700;opacity:.75}
+  .price .num{font-size:20px;font-weight:800;letter-spacing:-.045em}
+  .price .from{font-size:10px;font-weight:600;color:var(--ink3);margin-left:2px}
+
+  /* 硬投影 */
+  .hard{box-shadow:4px 4px 0 var(--ink)}
+
+  /* ================= S1 首页 ================= */
+  .s1-search{margin:2px 16px 0;height:40px;border:1.5px solid var(--ink);border-radius:8px;
+    display:flex;align-items:center;gap:8px;padding:0 11px;background:var(--surface)}
+  .s1-search .glass{font-size:13px;font-weight:800;opacity:.5}
+  .s1-search .ph{font-size:12.5px;color:var(--ink3);font-weight:500}
+
+  .sec{display:flex;align-items:baseline;gap:8px;padding:24px 16px 10px}
+  .sec h2{font-size:17px;font-weight:800;letter-spacing:-.035em}
+  .sec .n{font-size:11px;font-weight:700;color:var(--ink3);letter-spacing:.04em}
+  .sec .more{margin-left:auto;font-size:11px;font-weight:700;color:var(--ink2);letter-spacing:-.01em}
+
+  /* 横滑：露半张 */
+  .rail{display:flex;gap:12px;padding-left:16px;overflow:hidden}
+  .rcard{width:148px;flex:none}
+  .poster{position:relative;border-radius:8px;overflow:hidden;background:var(--ink);
+    display:flex;flex-direction:column;justify-content:space-between;padding:11px}
+  .poster .pk{font-size:8px;font-weight:800;letter-spacing:.2em;color:rgba(250,247,242,.62)}
+  .poster .pt{font-size:19px;line-height:1.02;font-weight:800;letter-spacing:-.055em;color:var(--paper)}
+  .poster .pd{font-size:9px;font-weight:700;letter-spacing:.06em;color:rgba(250,247,242,.72)}
+  .poster.alt{background:#2A2F86}
+  .poster.alt2{background:#7A2B2B}
+  .poster .acidbar{position:absolute;left:0;bottom:0;width:100%;height:4px;background:var(--acid)}
+  .rcard .rt{margin-top:9px;font-size:12.5px;font-weight:700;line-height:1.35;letter-spacing:-.02em;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+  /* 竖列表：3:4 封面 */
+  .item{display:flex;gap:12px;padding:14px 16px}
+  .item + .item{border-top:1px solid var(--line)}
+  .thumb{width:76px;height:100px;flex:none;border-radius:8px;overflow:hidden;position:relative;
+    background:var(--ink);display:flex;flex-direction:column;justify-content:space-between;padding:7px 6px}
+  .thumb .tk{font-size:6px;font-weight:800;letter-spacing:.18em;color:rgba(250,247,242,.6)}
+  .thumb .tt{font-size:12px;line-height:1.05;font-weight:800;letter-spacing:-.05em;color:var(--paper)}
+  .thumb .tb{width:14px;height:2px;background:var(--acid)}
+  .thumb.v2{background:#1F4D3A}
+  .thumb.v3{background:#5B2E6B}
+  .ibody{flex:1;min-width:0;display:flex;flex-direction:column}
+  .it-title{font-size:14px;font-weight:700;line-height:1.4;letter-spacing:-.025em;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .it-tags{display:flex;gap:5px;margin-top:7px;flex-wrap:wrap}
+  .it-meta{font-size:11px;color:var(--ink3);font-weight:500;margin-top:6px;letter-spacing:-.01em}
+  .it-foot{display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto;padding-top:7px}
+  .it-stock{font-size:10px;font-weight:700;color:var(--ink3);letter-spacing:-.01em}
+
+  /* tabbar */
+  .tabbar{height:76px;flex:none;display:grid;grid-template-columns:repeat(3,1fr);
+    border-top:1.5px solid var(--ink);background:var(--paper);padding-bottom:14px}
+  .tabbar .t{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    font-size:9.5px;font-weight:700;color:var(--ink4);letter-spacing:.02em}
+  .tabbar .t.on{color:var(--ink)}
+  /* 图标直取 constants/icons.js 的真实 path，1.6 描边，随 currentColor */
+  .gi{width:21px;height:21px;display:block;fill:none;stroke:currentColor;stroke-width:1.6;
+    stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+
+  /* ================= S2 详情 ================= */
+  .hero{height:208px;background:var(--ink);position:relative;padding:18px 20px;
+    display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
+  .hero .hgrid{position:absolute;inset:0;
+    background-image:linear-gradient(rgba(250,247,242,.07) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(250,247,242,.07) 1px,transparent 1px);
+    background-size:24px 24px}
+  .hero .hbadge{position:absolute;top:56px;left:20px;font-size:9px;font-weight:800;letter-spacing:.22em;
+    color:rgba(250,247,242,.65)}
+  .hero .haccent{position:absolute;right:0;top:0;bottom:0;width:7px;background:var(--acid)}
+  .hero h2{position:relative;font-size:32px;line-height:.98;font-weight:800;letter-spacing:-.06em;color:var(--paper)}
+  .hero h2 span{color:var(--acid)}
+  .hero .hsub{position:relative;font-size:11px;margin-bottom:6px;font-weight:600;color:rgba(250,247,242,.7);margin-top:8px;letter-spacing:.02em}
+
+  .sheet-r{background:var(--paper);border-radius:20px 20px 0 0;margin-top:-20px;position:relative;
+    flex:1;display:flex;flex-direction:column;overflow:hidden}
+  .pad{padding:16px}
+  .t-row{display:flex;align-items:center;gap:8px}
+  .t-title{font-size:19px;font-weight:800;letter-spacing:-.045em;line-height:1.2}
+  .t-org{font-size:11px;color:var(--ink3);font-weight:600;margin-top:5px}
+  .kv{display:flex;gap:10px;padding:11px 0;font-size:12.5px;align-items:baseline}
+  .kv .k{width:52px;flex:none;color:var(--ink3);font-weight:600}
+  .kv .v{font-weight:600;letter-spacing:-.01em}
+  .kv + .kv{border-top:1px solid var(--line)}
+  .promise{display:flex;gap:9px;padding:12px 16px;background:rgba(20,17,15,.035)}
+  .promise .pi{width:16px;height:16px;flex:none;border:1.5px solid var(--ink2);border-radius:999px;
+    display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;color:var(--ink2)}
+  .promise .pt{font-size:11px;line-height:1.55;color:var(--ink2);font-weight:600;letter-spacing:-.01em}
+  .promise .pt b{color:var(--ink);font-weight:800}
+
+  .tk-card{margin:0 16px;border:1.5px solid var(--ink);border-radius:14px;background:var(--surface);
+    padding:12px 13px;position:relative}
+  .tk-card.sel{box-shadow:4px 4px 0 var(--ink);border-width:2px;background:#FBFAEE;padding-left:16px}
+  .tk-card.sel::before{content:'';position:absolute;left:0;top:12px;bottom:12px;width:5px;
+    background:var(--acid);border-radius:0 2px 2px 0}
+  .tk-card.off{background:rgba(20,17,15,.045);border-color:rgba(20,17,15,.3)}
+  .tk-card.off .tk-n{color:var(--ink2)}
+  .tk-card.off .price .num{text-decoration:line-through;text-decoration-thickness:2px;opacity:.6}
+  .tk-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+  .tk-n{font-size:13.5px;font-weight:800;letter-spacing:-.025em}
+  .tk-note{font-size:10.5px;color:var(--ink3);font-weight:600;margin-top:3px}
+
+  .footer{flex:none;border-top:1.5px solid var(--ink);background:var(--paper);padding:10px 16px 30px}
+  .f-total{display:flex;align-items:baseline;gap:7px;padding-bottom:9px}
+  .f-total .lab{font-size:10.5px;color:var(--ink3);font-weight:700;letter-spacing:.04em}
+  .f-total .amt{font-size:23px;font-weight:800;letter-spacing:-.05em}
+  .f-total .off{margin-left:auto;font-size:10.5px;font-weight:700;color:var(--coral)}
+  .btns{display:flex;gap:10px;align-items:stretch}
+  .btn-sec{flex:0 0 78px;height:44px;border:1.5px solid var(--ink);border-radius:999px;
+    display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;background:transparent}
+  .btn-pri{flex:1;height:44px;border-radius:999px;background:var(--ink);color:var(--paper);
+    display:flex;align-items:center;justify-content:center;font-size:14.5px;font-weight:800;
+    letter-spacing:-.01em;box-shadow:3px 3px 0 var(--coral)}
+
+  /* ================= S3 选券 ================= */
+  .mask{position:absolute;inset:0;background:rgba(20,17,15,.38)}
+  .sheet-b{position:absolute;left:0;right:0;bottom:0;background:var(--paper);
+    border-radius:20px 20px 0 0;border-top:1.5px solid var(--ink);
+    display:flex;flex-direction:column}
+  .sh-h{padding:14px 16px 10px;display:flex;align-items:center;gap:8px}
+  .sh-h h3{font-size:16px;font-weight:800;letter-spacing:-.035em}
+  .sh-h .x{margin-left:auto;font-size:15px;font-weight:700;color:var(--ink3)}
+  .grp{padding:0 16px;display:flex;align-items:baseline;gap:7px;margin:5px 0 1px}
+  .grp .gn{font-size:10.5px;font-weight:800;letter-spacing:.1em;color:var(--ink3)}
+  .grp .gc{font-size:9.5px;font-weight:700;color:var(--ink4)}
+  .cp{display:flex;align-items:center;gap:11px;padding:11px 16px;border-top:1px dashed rgba(20,17,15,.26)}
+  .cp .rd{width:18px;height:18px;flex:none;border:1.5px solid var(--ink3);border-radius:999px;
+    display:flex;align-items:center;justify-content:center}
+  .cp.on .rd{border-color:var(--ink);background:var(--ink)}
+  .cp.on .rd::after{content:'';width:6px;height:6px;background:var(--acid);border-radius:999px}
+  .cp .cm{flex:1;min-width:0}
+  .cp .cn{font-size:13px;font-weight:500;letter-spacing:-.02em}
+  .cp .cd{font-size:10.5px;color:var(--ink3);font-weight:500;margin-top:2px}
+  .cp .cv{font-size:15px;font-weight:800;letter-spacing:-.04em;color:var(--coral)}
+  .cp.dis{opacity:.45}
+  .sheet-f{flex:none;border-top:1.5px dashed rgba(20,17,15,.28);padding:11px 16px 26px;
+    display:flex;align-items:center;gap:12px}
+  .sheet-f .sf-l{font-size:10.5px;font-weight:700;color:var(--ink3);letter-spacing:.04em}
+  .sheet-f .sf-v{font-size:19px;font-weight:800;letter-spacing:-.05em;color:var(--coral)}
+  .sheet-f .btn-pri{flex:0 0 148px;height:44px;box-shadow:none}
+
+  /* ================= S4 票券 ================= */
+  .seg{display:flex;gap:0;margin:2px 16px 0;border:1.5px solid var(--ink);border-radius:8px;overflow:hidden}
+  .seg .s{flex:1;text-align:center;padding:7px 0;font-size:11.5px;font-weight:700;letter-spacing:-.01em;color:var(--ink2)}
+  .seg .s.on{background:var(--ink);color:var(--paper)}
+
+  .stub{margin:16px 16px 0;background:var(--surface);border:1.5px solid var(--ink);border-radius:14px;
+    box-shadow:5px 5px 0 var(--ink);position:relative;overflow:hidden}
+  .stub .top{padding:14px 14px 12px;position:relative}
+  .stub .code{position:absolute;right:12px;top:12px;font-size:9px;font-weight:800;letter-spacing:.14em;color:var(--ink4)}
+  .stub .ev{font-size:15.5px;font-weight:800;letter-spacing:-.04em;line-height:1.2;padding-right:34px}
+  .stub .info{display:flex;gap:16px;margin-top:9px}
+  .stub .info div{font-size:10px;color:var(--ink3);font-weight:600;line-height:1.5}
+  .stub .info b{display:block;font-size:11.5px;color:var(--ink);font-weight:700;letter-spacing:-.01em}
+  .perf{position:relative;border-top:1.5px dashed rgba(20,17,15,.4)}
+  .stub::before,.stub::after{content:'';position:absolute;top:78px;width:18px;height:18px;
+    background:var(--paper);border:1.5px solid var(--ink);border-radius:999px;z-index:3}
+  .stub::before{left:-10px}
+  .stub::after{right:-10px}
+  .stub .bot{display:flex;align-items:center;gap:12px;padding:12px 14px}
+  .qr{width:58px;height:58px;flex:none;border:1.5px solid var(--ink);border-radius:6px;
+    background-color:#fff;background-repeat:no-repeat;background-position:center;
+    background-size:46px 46px;background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNSAyNSIgc2hhcGUtcmVuZGVyaW5nPSJjcmlzcEVkZ2VzIj48cmVjdCB3aWR0aD0iMjUiIGhlaWdodD0iMjUiIGZpbGw9IiNGRkZGRkYiLz48ZyBmaWxsPSIjMTQxMTBGIj48cmVjdCB4PSIwIiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMSIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIiIHk9IjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjUiIHk9IjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOSIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEzIiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE5IiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMSIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIyIiB5PSIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyNCIgeT0iMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjAiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEyIiB5PSIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTgiIHk9IjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyNCIgeT0iMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjAiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMyIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjQiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOSIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjExIiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTIiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNiIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE4IiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMSIgeT0iMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIyIiB5PSIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjQiIHk9IjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIwIiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMiIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjMiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI0IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI5IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTIiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIwIiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMiIgeT0iMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjI0IiB5PSIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjYiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI4IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIwIiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMiIgeT0iNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjI0IiB5PSI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjYiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMSIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE0IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iNSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjI0IiB5PSI1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMyIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI1IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMCIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEyIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNiIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE4IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMCIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIxIiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjIiIHk9IjYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMyIgeT0iNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjI0IiB5PSI2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTAiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMiIgeT0iNyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEzIiB5PSI3IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjYiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI3IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTAiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE4IiB5PSI4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMyIgeT0iOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjAiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI0IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTEiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMiIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE1IiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjkiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMSIgeT0iOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIzIiB5PSI5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjUiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iMTAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI3IiB5PSIxMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjkiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTMiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTciIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTgiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjIiIHk9IjEwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMSIgeT0iMTEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSIxMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjQiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTEiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTciIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTgiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjExIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxIiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIiIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIxMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjciIHk9IjEyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNyIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMSIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyNCIgeT0iMTIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjMiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMTMiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI3IiB5PSIxMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTUiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTciIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjEzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjQiIHk9IjE0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iMTQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI3IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE2IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE3IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE4IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIwIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIxIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIyIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIzIiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjI0IiB5PSIxNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjAiIHk9IjE1IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNCIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNiIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMCIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMiIgeT0iMTUiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxIiB5PSIxNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjUiIHk9IjE2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI3IiB5PSIxNiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjE2IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOSIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMiIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMyIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNCIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNyIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOSIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMCIgeT0iMTYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iMTciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMTciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOSIgeT0iMTciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMCIgeT0iMTciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMiIgeT0iMTciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIwIiB5PSIxOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEiIHk9IjE4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMiIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIzIiB5PSIxOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjQiIHk9IjE4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIxOCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjE4IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMCIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMiIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNCIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNiIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMCIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMSIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMyIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyNCIgeT0iMTgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIwIiB5PSIxOSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjYiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTEiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjIiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjE5IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSIyMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjMiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMjAiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIyMCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjkiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTIiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTMiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTUiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjIiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjIwIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSIyMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjMiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMjEiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIyMSIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTIiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTUiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTciIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTgiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjIiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjMiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjQiIHk9IjIxIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyIiB5PSIyMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjMiIHk9IjIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNCIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI2IiB5PSIyMiIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjgiIHk9IjIyIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iOSIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMCIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxMiIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxNiIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxOCIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyMiIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIyNCIgeT0iMjIiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIwIiB5PSIyMyIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjYiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTAiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTEiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTMiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTQiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTYiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTciIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMTkiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjAiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjEiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMjQiIHk9IjIzIiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMCIgeT0iMjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSIxIiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIiIHk9IjI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iMyIgeT0iMjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI0IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjUiIHk9IjI0IiB3aWR0aD0iMSIgaGVpZ2h0PSIxIi8+PHJlY3QgeD0iNiIgeT0iMjQiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiLz48cmVjdCB4PSI4IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjEzIiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE0IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE1IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE2IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE3IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjE4IiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIyIiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjxyZWN0IHg9IjIzIiB5PSIyNCIgd2lkdGg9IjEiIGhlaWdodD0iMSIvPjwvZz48L3N2Zz4=")}
+  .stub .tinfo{flex:1;min-width:0}
+  .stub .tno{font-size:11px;font-weight:700;letter-spacing:.02em}
+  .stub .tk-hint{font-size:9.5px;color:var(--ink3);font-weight:600;margin-top:4px;line-height:1.5}
+  .stub .badge{position:absolute;left:0;top:0;width:5px;height:100%;background:var(--acid)}
+  .stub.used{opacity:.42;box-shadow:none}
+  .stub.used .badge{background:var(--ink4)}
+
+  .note{margin-top:30px;display:grid;grid-template-columns:repeat(4,375px);gap:30px}
+  .note div{font-size:10.5px;line-height:1.7;color:var(--ink3);border-top:1px solid rgba(20,17,15,.16);padding-top:9px}
+  .note b{color:var(--ink2);font-weight:700}
+
+  .foot{margin-top:34px;padding-top:18px;border-top:1.5px solid var(--ink);
+    display:flex;gap:34px;flex-wrap:wrap;font-size:11px;line-height:1.65;color:var(--ink3);max-width:1680px}
+  .foot b{color:var(--ink);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="kicker">UI Upgrade · Implementation Draft v2</div>
+  <h1>把「票根」做成<em>可交易的纸</em></h1>
+  <p class="lede">
+    这一版不是重画皮肤，而是把 <b>§10 的链路结论</b> 与 <b>§11 的 10 条视觉手法</b> 落进 4 个真实页面：
+    3:4 封面贯穿、块级重轻节奏、价格三段式、标签四类语义、74:26 主次按钮、露半张横滑、上圆角面板、墨线替代阴影。
+    <b>所有数值都是 WXSS 可实现的</b>——1.5px 墨线、4px 硬投影、系统字 + 字重字距 + 等宽数字，不含任何需要联网加载的字体。
+  </p>
+  <div class="meta">
+    <div><b>方向</b>Editorial / 印刷票根（单一定调，不混搭）</div>
+    <div><b>记忆点</b>撕票缺口 + 等宽票号 + 硬投影</div>
+    <div><b>主色 60%</b>纸 #FAF7F2 / 墨 #14110F</div>
+    <div><b>强调 10%</b>酸性黄 #D9F73C（仅限时/剩余）</div>
+    <div><b>禁止</b>渐变皮肤 · 模糊阴影 · 圆角糊 · 网络字体</div>
+  </div>
+
+  <div class="row">
+
+    <!-- ==================== S1 首页 ==================== -->
+    <div>
+      <div class="col-head">
+        <div class="idx"><i>01</i> 购票首页</div>
+        <div class="col-name">先看海报，再看价格</div>
+        <div class="col-note">3:4 封面贯穿 · 搜索前置 · 露半张横滑</div>
+      </div>
+      <div class="phone"><div class="screen">
+
+        <div class="sbar">
+          <span class="mono">9:41</span>
+          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
+        </div>
+
+        <div class="nav">
+          <span style="font-size:13.5px">成都</span>
+          <span style="font-size:9px;opacity:.5">▼</span>
+          <span class="sp"></span>
+          <span class="plain">✉</span>
+        </div>
+
+        <div class="s1-search">
+          <span class="glass">⌕</span>
+          <span class="ph">搜漫展名称</span>
+        </div>
+
+        <div class="body">
+          <div class="sec">
+            <h2>本周推荐</h2><span class="n">03</span>
+            <span class="more">全部 ›</span>
+          </div>
+
+          <div class="rail">
+            <div class="rcard">
+              <div class="poster" style="height:197px">
+                <div class="pk">COMIC CON 2026</div>
+                <div><div class="pt">春日<br>漫游</div><div class="pd">04.18 — 04.20</div></div>
+                <div class="acidbar"></div>
+              </div>
+              <div class="rt">春日漫游 · 同人展 2026</div>
+            </div>
+            <div class="rcard">
+              <div class="poster alt" style="height:197px">
+                <div class="pk">COSPLAY ONLY</div>
+                <div><div class="pt">霓虹<br>回声</div><div class="pd">05.02 — 05.03</div></div>
+              </div>
+              <div class="rt">霓虹回声 · Cos 专场</div>
+            </div>
+            <div class="rcard">
+              <div class="poster alt2" style="height:197px">
+                <div class="pk">INDIE ART</div>
+                <div><div class="pt">纸上<br>集会</div><div class="pd">05.24</div></div>
+              </div>
+              <div class="rt">纸上集会 · 独立插画</div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <h2>在售活动</h2><span class="n">12</span>
+          </div>
+
+          <div class="item">
+            <div class="thumb">
+              <div class="tk">COMIC 2026</div>
+              <div class="tt">春日<br>漫游</div>
+              <div class="tb"></div>
+            </div>
+            <div class="ibody">
+              <div class="it-title">春日漫游 · 同人展 2026 成都站</div>
+              <div class="it-tags">
+                <span class="tag tag-acid">仅剩 8 张</span>
+                <span class="tag tag-line">官方主办</span>
+              </div>
+              <div class="it-meta mono">04.18 — 04.20 · 世纪城 2 号馆</div>
+              <div class="it-foot">
+                <span class="price"><span class="cur">¥</span><span class="num">128</span><span class="from">起</span></span>
+                <span class="it-stock">3 种票</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="item">
+            <div class="thumb v2">
+              <div class="tk">COS ONLY</div>
+              <div class="tt">霓虹<br>回声</div>
+              <div class="tb"></div>
+            </div>
+            <div class="ibody">
+              <div class="it-title">霓虹回声 · Cos 专场</div>
+              <div class="it-tags">
+                <span class="tag tag-off">早鸟 −30</span>
+                <span class="tag tag-mute">预售中</span>
+              </div>
+              <div class="it-meta mono">05.02 — 05.03 · 东郊记忆</div>
+              <div class="it-foot">
+                <span class="price"><span class="cur">¥</span><span class="num">88</span><span class="from">起</span></span>
+                <span class="it-stock">2 种票</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar">
+          <div class="t on"><svg class="gi" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M13 6v12" stroke-dasharray="2 2"/></svg>购票</div>
+          <div class="t"><svg class="gi" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/><path d="M16.5 13.5l3 3-4 1 1-4z"/></svg>报名</div>
+          <div class="t"><svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>我的</div>
+        </div>
+
+      </div></div>
+    </div>
+
+    <!-- ==================== S2 详情 ==================== -->
+    <div>
+      <div class="col-head">
+        <div class="idx"><i>02</i> 活动详情</div>
+        <div class="col-name">块级节奏：重—轻—重</div>
+        <div class="col-note">上圆角面板 · 服务承诺行 · 底栏给金额</div>
+      </div>
+      <div class="phone"><div class="screen">
+
+        <div class="sbar" style="position:absolute;left:0;right:0;top:0;z-index:3;color:#FAF7F2">
+          <span class="mono">9:41</span>
+          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
+        </div>
+
+        <div class="hero">
+          <div class="hgrid"></div>
+          <div class="hbadge">COMIC CON · CHENGDU</div>
+          <div class="haccent"></div>
+          <h2>春日漫游<br><span>同人展</span> 2026</h2>
+          <div class="hsub mono">04.18 — 04.20 · 世纪城 2 号馆</div>
+        </div>
+
+        <div class="sheet-r">
+          <div class="pad" style="padding-bottom:6px">
+            <div class="t-row">
+              <div class="t-title" style="font-size:17.5px">春日漫游 · 同人展 2026 成都站</div>
+            </div>
+            <div class="t-org">主办 · 漫展工作室　<span class="tag tag-line" style="height:16px;font-size:9px">官方</span></div>
+          </div>
+
+          <div style="padding:0 16px">
+            <div class="kv"><span class="k">售票</span><span class="v mono">04.01 12:00 — 04.17 23:59</span></div>
+            <div class="kv"><span class="k">入场</span><span class="v">凭身份证 + 电子票二维码</span></div>
+          </div>
+
+          <div class="promise">
+            <span class="pi">i</span>
+            <span class="pt"><b>实名制 · 一票一证</b>　电子票当场核销<br>退款需人工审核（<span style="text-decoration:underline">规则</span>），非即时到账</span>
+          </div>
+
+          <div class="sec" style="padding:16px 16px 8px">
+            <h2 style="font-size:14px">选择票种</h2>
+            <span class="more" style="font-size:10.5px">限购 4 张</span>
+          </div>
+
+          <div class="tk-card sel">
+            <div class="tk-h">
+              <span class="tk-n">单日票 · 4/18</span>
+              <span class="price"><span class="cur">¥</span><span class="num">128</span></span>
+            </div>
+            <div class="tk-note">含入场 + 同人区通票　余 8 张</div>
+          </div>
+
+          <div class="tk-card off" style="margin-top:9px">
+            <div class="tk-h">
+              <span class="tk-n">三日通票</span>
+              <span class="price"><span class="cur">¥</span><span class="num">298</span></span>
+            </div>
+            <div class="tk-note">已售罄　04.10 开售下一批</div>
+          </div>
+
+          <div class="sec" style="padding:18px 16px 9px">
+            <h2 style="font-size:14px">入场人</h2>
+            <span class="more" style="font-size:10.5px">1 人已实名</span>
+          </div>
+
+          <div style="margin:0 16px;border:1.5px solid var(--ink);border-radius:14px;padding:11px 13px;
+                      display:flex;align-items:center;gap:9px;background:var(--surface)">
+            <svg viewBox="0 0 24 24" style="width:17px;height:17px;flex:none;fill:var(--ink)">
+              <circle cx="12" cy="12" r="11"/>
+              <path d="M7 12.4l3.2 3.2L17 8.8" fill="none" stroke="#FAF7F2" stroke-width="2.4"
+                    stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span style="font-size:12.5px;font-weight:700;letter-spacing:-.02em">张*明</span>
+            <span class="tag tag-mute" style="height:17px;font-size:9px">身份证已核</span>
+            <span style="margin-left:auto;font-size:10px;color:var(--ink3);font-weight:700">更换 ›</span>
+          </div>
+
+          <div style="padding:12px 16px 0">
+            <div style="font-size:10px;line-height:1.6;color:var(--ink3);font-weight:600">
+              每张票需绑定 1 位实名入场人，入场时人证票三者一致
+            </div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <div class="f-total">
+            <span class="lab">合计</span>
+            <span class="amt mono">¥128</span>
+            <span class="off">券可再减 ¥40</span>
+          </div>
+          <div class="btns">
+            <div class="btn-sec">购物车</div>
+            <div class="btn-pri">立即购买</div>
+          </div>
+        </div>
+
+      </div></div>
+    </div>
+
+    <!-- ==================== S3 选券 ==================== -->
+    <div>
+      <div class="col-head">
+        <div class="idx"><i>03</i> 确认订单 · 选券</div>
+        <div class="col-name">把已有能力接出来</div>
+        <div class="col-note">显式单选 · 虚线分组 · 券不静默生效</div>
+      </div>
+      <div class="phone"><div class="screen">
+
+        <div class="sbar">
+          <span class="mono">9:41</span>
+          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
+        </div>
+        <div class="nav"><span class="plain">‹</span>确认订单<span class="sp"></span></div>
+
+        <div class="body" style="padding:0">
+          <div class="pad" style="padding-bottom:0">
+            <div style="border:1.5px solid var(--ink);border-radius:14px;padding:12px;display:flex;gap:11px;background:var(--surface)">
+              <div class="thumb" style="width:56px;height:74px;border-radius:6px;padding:5px">
+                <div class="tk" style="font-size:5px">COMIC</div>
+                <div class="tt" style="font-size:10px">春日<br>漫游</div>
+              </div>
+              <div style="flex:1">
+                <div style="font-size:13px;font-weight:800;letter-spacing:-.03em;line-height:1.35">春日漫游 · 同人展 2026 成都站</div>
+                <div style="font-size:10.5px;color:var(--ink3);font-weight:600;margin-top:4px">单日票 · 4/18　共 1 张</div>
+                <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px">
+                  <span style="font-size:10px;color:var(--ink3);font-weight:700">原价</span>
+                  <span class="price"><span class="cur">¥</span><span class="num" style="font-size:16px">128</span></span>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;padding:14px 2px 12px">
+              <span style="width:15px;height:15px;border:1.5px solid var(--ink2);border-radius:999px;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;color:var(--ink2)">!</span>
+              <span style="font-size:10.5px;color:var(--ink2);font-weight:600">不支持自行退票，退款需人工审核</span>
+              <span style="margin-left:auto;font-size:10px;color:var(--ink3);font-weight:700">须知 ›</span>
+            </div>
+          </div>
+
+          <div style="padding:6px 16px 0">
+            <div style="display:flex;align-items:baseline;gap:6px;padding:6px 0 9px">
+              <span style="font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--ink3)">优惠券</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line)">
+              <span style="font-size:12.5px;font-weight:600">已选 · 新用户立减</span>
+              <span style="font-size:13px;font-weight:800;color:var(--coral);letter-spacing:-.03em">−¥40</span>
+            </div>
+
+            <div style="display:flex;align-items:baseline;gap:6px;padding:14px 0 9px">
+              <span style="font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--ink3)">其他</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line)">
+              <span style="font-size:12.5px;font-weight:600">积分抵扣</span>
+              <span style="font-size:11.5px;font-weight:700;color:var(--ink3)">可用 900 分 ›</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line)">
+              <span style="font-size:12.5px;font-weight:600">手机号</span>
+              <span class="mono" style="font-size:12px;font-weight:700;color:var(--ink2)">138****6021 ›</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line)">
+              <span style="font-size:12.5px;font-weight:600">入场人</span>
+              <span style="font-size:12px;font-weight:700;color:var(--ink2)">张*明 <span style="font-size:9.5px;font-weight:700;color:var(--success);margin-left:4px">已实名</span></span>
+            </div>
+
+            <div style="height:18px"></div>
+          </div>
+        </div>
+
+        <div class="mask"></div>
+
+        <div class="sheet-b">
+          <div class="sh-h"><h3>选择优惠券</h3><span class="x">✕</span></div>
+
+          <div class="grp"><span class="gn">可用券</span><span class="gc">2 张</span></div>
+
+          <div class="cp on">
+            <span class="rd"></span>
+            <span class="cm">
+              <span class="cn">新用户立减</span>
+              <span class="cd">满 100 可用 · 有效期至 05.31</span>
+            </span>
+            <span class="cv mono">−40</span>
+          </div>
+
+          <div class="cp">
+            <span class="rd"></span>
+            <span class="cm">
+              <span class="cn">早鸟补贴</span>
+              <span class="cd">满 200 可用 · 本单差 ¥72</span>
+            </span>
+            <span class="cv mono">−30</span>
+          </div>
+
+          <div class="grp" style="margin-top:10px"><span class="gn">不可用</span><span class="gc">1 张</span></div>
+
+          <div class="cp dis">
+            <span class="rd"></span>
+            <span class="cm">
+              <span class="cn">Cos 专场券</span>
+              <span class="cd">仅限「霓虹回声」活动</span>
+            </span>
+            <span class="cv mono">−50</span>
+          </div>
+
+          <div class="sheet-f">
+            <span class="sf-l">已减</span>
+            <span class="sf-v mono">¥40</span>
+            <span style="flex:1"></span>
+            <div class="btn-pri">确定</div>
+          </div>
+        </div>
+
+      </div></div>
+    </div>
+
+    <!-- ==================== S4 票券 ==================== -->
+    <div>
+      <div class="col-head">
+        <div class="idx"><i>04</i> 我的票券</div>
+        <div class="col-name">记忆点：撕票缺口</div>
+        <div class="col-note">硬投影 + 虚线撕口 + 等宽票号</div>
+      </div>
+      <div class="phone"><div class="screen">
+
+        <div class="sbar">
+          <span class="mono">9:41</span>
+          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
+        </div>
+        <div class="nav"><span class="plain">‹</span>我的票券<span class="sp"></span></div>
+
+        <div class="body">
+          <div class="seg">
+            <div class="s on">待使用 2</div>
+            <div class="s">已使用</div>
+            <div class="s">已失效</div>
+          </div>
+
+          <div class="stub">
+            <div class="badge"></div>
+            <div class="top">
+              <div class="code mono">NO.0318</div>
+              <div class="ev">春日漫游 · 同人展 2026</div>
+              <div class="info">
+                <div>日期<b class="mono">04.18 SAT</b></div>
+                <div>入场<b class="mono">09:00</b></div>
+                <div>票种<b>单日票</b></div>
+              </div>
+            </div>
+            <div class="perf"></div>
+            <div class="bot">
+              <div class="qr"></div>
+              <div class="tinfo">
+                <div class="tno mono">T2026-0418-00817</div>
+                <div class="tk-hint">入场出示此码 · 需同时核验身份证</div>
+                <div class="tk-hint" style="margin-top:5px;color:var(--coral);font-weight:700">距开展 3 天</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stub" style="margin-top:22px">
+            <div class="badge"></div>
+            <div class="top">
+              <div class="code mono">NO.0319</div>
+              <div class="ev">霓虹回声 · Cos 专场</div>
+              <div class="info">
+                <div>日期<b class="mono">05.02 SAT</b></div>
+                <div>入场<b class="mono">10:30</b></div>
+                <div>票种<b>早鸟票</b></div>
+              </div>
+            </div>
+            <div class="perf"></div>
+            <div class="bot">
+              <div class="qr"></div>
+              <div class="tinfo">
+                <div class="tno mono">T2026-0502-00433</div>
+                <div class="tk-hint">入场出示此码 · 需同时核验身份证</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stub used" style="margin-top:22px">
+            <div class="badge"></div>
+            <div class="top">
+              <div class="code mono">NO.0298</div>
+              <div class="ev">纸上集会 · 独立插画</div>
+              <div class="info">
+                <div>日期<b class="mono">03.22 SUN</b></div>
+                <div>入场<b class="mono">09:30</b></div>
+                <div>票种<b>全日票</b></div>
+              </div>
+            </div>
+            <div class="perf"></div>
+            <div class="bot">
+              <div class="qr"></div>
+              <div class="tinfo">
+                <div class="tno mono">T2026-0322-00901</div>
+                <div class="tk-hint">已于 03.22 10:14 核销</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar">
+          <div class="t"><svg class="gi" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M13 6v12" stroke-dasharray="2 2"/></svg>购票</div>
+          <div class="t"><svg class="gi" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/><path d="M16.5 13.5l3 3-4 1 1-4z"/></svg>报名</div>
+          <div class="t on"><svg class="gi" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>我的</div>
+        </div>
+
+      </div></div>
+    </div>
+
+  </div>
+
+  <div class="note">
+    <div><b>3:4 贯穿</b><br>封面 76×100，横滑卡同比例；海报不再被拦腰裁断（§11.2-1）</div>
+    <div><b>块级重轻</b><br>图头 → 行组 → 弱提示 → 票种卡，块高起伏取代 8 卡堆叠（§11.2-2）</div>
+    <div><b>能力接线</b><br>券不再"只能看"：显式单选 + 传 couponGrantId（§10 P0-1）</div>
+    <div><b>身份感</b><br>撕口 + 墨线 + 硬投影 + 等宽票号，让"票"本身成为记忆点</div>
+  </div>
+
+  <div class="foot">
+    <div><b>可落地性</b>　屏内仅用系统字 + 字重/字距 + ui-monospace + 1.5px 墨线 + 4px 硬投影，全部 WXSS 可写；无网络字体、无 backdrop-filter。</div>
+    <div><b>占位说明</b>　封面与海报为 CSS 排版的示意海报，非真实素材；二维码为点阵占位，上线替换为微信小程序码。</div>
+    <div><b>未覆盖</b>　报名 tab、志愿者档案、通行证三处沿用现深色金卡语言，本稿不动。</div>
+  </div>
+
+</div>
+</body>
+</html>

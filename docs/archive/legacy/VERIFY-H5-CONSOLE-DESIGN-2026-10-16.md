@@ -185,23 +185,19 @@ CREATE TABLE `verify_revoke_apply` (
 
 ---
 
-## 5. 志愿者签到（零后端改动，可进首批）
+## 5. 志愿者签到
 
 | 项 | 结论 |
 |---|---|
-| 端点 | `POST /api/admin/signup/records/{id}/checkin` + `GET /api/admin/signup/checkins` **已存在** |
-| 归档 | 事务尾部 `incrementAttendance` → `recalcExclusive`，幂等（`uk(signup_record_id)`） |
+| 签到动作 | `POST /api/admin/signup/records/{id}/checkin` **已存在**（`remark` 必填） |
+| 出勤归档 | 事务尾部 `incrementAttendance` → `recalcExclusive`，幂等（`uk(signup_record_id)`） |
 | Mapper | 全部在 api-admin，**不涉及 `MiniAppApplication` 的窄 `@MapperScan` 白名单** |
+| 待签到名单 | **V4 新增** `GET /api/admin/signup/checkin-queue`（见 §9.1） |
 
-**唯一缺口**：`adm:signup:checkin`（menu_id **2151**）当前只绑给 OPERATOR（6.2）与 AUDITOR（6.3），**未绑 VERIFIER**。需在 V2 中补一条 `admin_role_menu` 绑定：
+**两个缺口的处置**：
 
-```sql
-INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
-SELECT 1005 * 100000 + m.`id`, 1005, m.`id`, 1
-FROM `admin_menu` m
-WHERE m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
-  AND m.`perm_code` = 'adm:signup:checkin';
-```
+1. `adm:signup:checkin`（menu_id **2151**）原只绑 OPERATOR（6.2）/ AUDITOR（6.3），**未绑 VERIFIER** —— 已由 **V2** 补绑。
+2. 名单端点 `GET /admin/signup/records` 需 `adm:signup:view`，而 VERIFIER **无此权限** —— 已由 **V4** 新增专用队列端点解决（方案 B）。详见 §9.1。
 
 ---
 
@@ -215,7 +211,7 @@ WHERE m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
 ├── 核销台  扫码/手工核销 + 通行证查验 + 大字结果
 ├── 我的记录  /verify/records（后端已强制只看自己）
 ├── 工作台  /verify/workbench
-└── 志愿者签到  /signup/checkins + 签到操作
+└── 志愿者签到  /signup/checkin-queue + 签到操作
 ```
 
 ### 6.2 复用策略
@@ -267,6 +263,7 @@ WHERE m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
 | 3 | `VerifyRevokeApplyService` + Mapper/Entity | 新增（照 `PassApplyAdminService`） | 低 |
 | 4 | `VerifyRevokeApplyController` | 新增 5 端点 | 低 |
 | 5 | 权限种子：`adm:verify:revoke:apply`(BUTTON) + VERIFIER 绑 `adm:signup:checkin` | **V2 迁移** | 低 |
+| 6 | 待签到队列端点（方案 B） | **无迁移**（复用既有权限点） | 低 |
 
 > ⚠️ **实施后修正（2026-10-16 实测）**：V2 漏了「把 `adm:verify:revoke:apply` 绑给 VERIFIER 角色」
 > —— 只插了菜单节点、没插 `admin_role_menu`，导致 verifier01 调用发起端点返回 40021。
@@ -283,26 +280,32 @@ WHERE m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
 
 ## 9. 未决 / 风险
 
-1. **🔴 志愿者签到的「读」侧权限缺口（2026-10-16 实施时发现，待裁决）**
-   - 签到**动作** `POST /admin/signup/records/{id}/checkin` 需 `adm:signup:checkin` —— V2 已补绑 VERIFIER ✅
-   - 但签到**名单** `GET /admin/signup/records` 需 `adm:signup:view` —— **VERIFIER 未授予** ⚠️
-   - 结果：核销员「能签到但看不到该签到谁」，H5 签到页会返回 40021。
-   - 另外 `remark` **必填**（BR-SIG-011，错误码 40724），前端已按此改造。
-   - **三个选项**（需用户裁决）：
-     - **A. 给 VERIFIER 补授 `adm:signup:view`** —— 一行迁移，但会暴露全部报名记录（含 `form_data`、材料、审核意见），超出「签到」最小必要；
-     - **B. 新增专用端点** `GET /api/admin/signup/checkin-queue`（权限 `adm:signup:checkin`，只返回 APPROVED + 未签到 + 可按 itemId/sessionId 过滤）—— 最小权限，但要写后端；
-     - **C. 维持现状** —— 签到由运营在管理端代操作，H5 不展示签到页。
-   - 倾向 **B**（与 VERIFIER 的最小权限纪律一致，且「待签到队列」本身就是现场真实需求）。
+1. ~~**🔴 志愿者签到的「读」侧权限缺口**~~ → **已按方案 B 解决（2026-10-16）**
+   - 新增 `GET /api/admin/signup/checkin-queue`，权限 **`adm:signup:checkin`**（VERIFIER 已持有），
+     核销员不再需要 `adm:signup:view` 即可看到待签到名单。
+   - 队列过滤条件与 `manualCheckin` 校验链**严格一致**（`status=APPROVED` + `checkedIn != true`），
+     保证队列里每一条点签到都能成功。
+   - ⚠️ `checkedIn` 用 `ne(true)` 而非 `eq(false)`：历史数据 `checked_in` 可为 NULL，
+     `eq(false)` 会漏掉那些**能签到**的记录。
+   - ⚠️ **不按 `signup_item.checkin_enabled` 过滤**：该开关尚未接入 `manualCheckin`
+     （只在项目增改时写入）。若队列按它过滤，会出现「队列没有、但直接调签到仍成功」的不一致。
+     故仅在 VO 中透出 `itemCheckinEnabled`，由前端提示、不禁用按钮。
+   - **实测通过**（verifier01）：队列 200（无需 signup:view）→ 签到成功 → 队列 6→5 →
+     重复签到 40701 → 已签到记录离开队列 → 缺 remark 被拒。
 
 2. **核销台场次来源的局限**：H5 的可选场次取自 `GET /admin/verify/workbench` 的 `sessions`（仅**今日有票**场次，权限 `adm:verify:view` 已授 VERIFIER）。未来场次的提前核销无法在 H5 完成，需回管理端。已在前端 hint 中明示。
 
 3. **`emptyOutDir: false` 导致 dist 脏产物**：`vite.config.prod.ts` 因本机删除保护 fail-closed 而关闭清空目录，当前 dist 已堆积 1635 文件、5 个 hash 并存的同名 `chart.js`。**勿引用 dist 总量评估体积**；建议手动 `rm -rf dist` 后重建。
 
-4. **`npm run build` 本机必失败**（esbuild 二进制报 `winmm.dll not found`，沙箱限制加载 System32 DLL）。npm 安装需 `--ignore-scripts` + 单独装 `@esbuild/win32-x64`；验证走 `vue-tsc --noEmit`（已通过）。
+4. **`npm run build` / `npm run dev` 本机均失败**：esbuild 二进制报 `winmm.dll not found`（沙箱限制加载 System32 DLL），连 `vite.config.ts` 的加载都需要 esbuild。npm 安装需 `--ignore-scripts` + 单独装 `@esbuild/win32-x64`（仍无效）。**本机验证上限为 `vue-tsc --noEmit`**。
 
 5. **审批时效**：申请到批准可能有延迟，期间核销员无法自行撤销。若现场需要更快，可考虑「超管在场时一键直接批」，但这属运营流程非技术问题。
 
 6. **驳回后的体验**：核销员被驳回后应能重新发起（新建 PENDING 行），前端需明确提示而非静默失败。
+
+7. **签到 `remark` 缺填的错误码是 40002 而非 40724**：`SignupCheckinRequest.remark` 上的 `@NotBlank`
+   在 Controller 入口先于 Service 层触发，故走通用参数错误 40002（文案同为「请填写补签原因」）。
+   Service 层的 40724（`CHECKIN_REMARK_REQUIRED`）仍保留，供绕过 `@Valid` 的直调场景兜底。
 
 ---
 
@@ -338,5 +341,11 @@ WHERE m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
 | 13 | operator 批准 | ✅ `ticket: USED/1 → UNUSED/0`，`verify_record.is_revoked=1`，撤销原因带申请单号 |
 | 14 | 已撤销记录再申请 | ✅ 40507（窗口校验链复用生效） |
 | 15 | 图形验证码接口 | ✅ PNG 300×88（`iVBOR...AAASwAAABY`） |
+| 16 | `verifier01` 调待签到队列（方案 B，无需 `adm:signup:view`） | ✅ 200 |
+| 17 | 从队列签到一条 | ✅ 成功，`checkinType=ADMIN`，remark 留痕 |
+| 18 | 签到后队列总数 | ✅ 6 → 5，已签到记录离开队列 |
+| 19 | 对已签到记录重复签到 | ✅ 40701 拒绝 |
+| 20 | 缺 remark 签到 | ✅ 被拒（错误码 **40002**，`@NotBlank` 先于 Service 触发） |
+| 21 | 非志愿者类项目签到不出勤 | ✅ `category=NORMAL`，`volunteer_attendance` 0 行（正确） |
 
 **结论**：撤销申请链路端到端可用，权限边界与设计完全一致。

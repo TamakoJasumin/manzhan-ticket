@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫展票务小程序 · UI 改造方向对比</title>
+<style>
+  /* ================= 评审页外壳（与小程序无关） ================= */
+  :root{
+    --ink:#14110F; --ink-2:#4A443E; --ink-3:#8A8078;
+    --paper:#FAF7F2; --surface:#fff; --coral:#FF4D57; --coral-soft:#FFE8E9;
+    --acid:#D9F73C; --line:rgba(20,17,15,.12);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:#EFEBE4;
+    font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI',sans-serif;
+    color:var(--ink); padding:48px 32px 80px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .head{max-width:1480px;margin:0 auto 40px}
+  .kicker{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--ink-2);font-weight:600;margin-bottom:16px;
+  }
+  .kicker::before{content:'';width:28px;height:2px;background:var(--coral)}
+  h1{font-size:42px;line-height:1.1;letter-spacing:-.03em;font-weight:800;margin-bottom:14px}
+  h1 em{font-style:normal;color:var(--coral)}
+  .sub{font-size:15px;line-height:1.7;color:var(--ink-2);max-width:760px}
+  .sub b{color:var(--ink);font-weight:700}
+
+  .row{max-width:1480px;margin:0 auto;display:grid;
+    grid-template-columns:repeat(4,1fr);gap:26px;align-items:start}
+  @media(max-width:1200px){.row{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:680px){.row{grid-template-columns:1fr}}
+
+  .col-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;padding-left:2px}
+  .col-tag{font-size:11px;font-weight:700;letter-spacing:.08em;
+    padding:4px 9px;border-radius:999px;background:var(--ink);color:#fff}
+  .col-tag.old{background:#B9B2A8;color:#fff}
+  .col-tag.new{background:var(--coral)}
+  .col-name{font-size:14px;font-weight:700;letter-spacing:-.01em}
+  .col-note{font-size:11.5px;color:var(--ink-3);margin:-6px 0 14px;padding-left:2px;line-height:1.5}
+
+  /* ================= 手机外框 ================= */
+  .phone{
+    width:100%;max-width:340px;min-height:690px;margin:0 auto;
+    border-radius:36px;overflow:hidden;position:relative;
+    background:var(--paper);
+    box-shadow:0 1px 0 rgba(255,255,255,.9) inset, 0 24px 48px -18px rgba(20,17,15,.35),
+               0 0 0 8px #1B1815, 0 0 0 9px rgba(255,255,255,.08);
+  }
+  .screen{height:690px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+
+  /* 状态栏 + 导航 */
+  .statusbar{height:26px;display:flex;align-items:center;justify-content:space-between;
+    padding:0 20px;font-size:10.5px;font-weight:600;letter-spacing:.02em;flex:none}
+  .statusbar .r{display:flex;gap:4px;align-items:center;opacity:.85}
+  .nav{height:42px;display:flex;align-items:center;padding:0 16px;font-size:14px;
+    font-weight:700;letter-spacing:-.01em;flex:none}
+  .nav .back{font-size:16px;margin-right:8px;opacity:.55}
+  .body{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+  .body::-webkit-scrollbar{display:none}
+
+  /* tabbar */
+  .tabbar{
+    height:54px;flex:none;display:grid;grid-template-columns:repeat(3,1fr);
+    align-items:center;background:#fff;border-top:1px solid var(--line);
+  }
+  .tabbar .t{display:flex;flex-direction:column;align-items:center;gap:3px;
+    font-size:9.5px;font-weight:600;color:#B4ACA2}
+  .tabbar .t.on{color:var(--coral)}
+  .tabbar .dot{width:17px;height:17px;border-radius:5px;background:currentColor;opacity:.9}
+
+  /* ============ 现状复刻（严格照搬现有 WXSS 度量） ============ */
+  .old-screen{background:#F6F6F6}
+  .old-screen .nav{background:#fff;color:#000;font-weight:600;font-size:15px;justify-content:center}
+  .old-wrap{padding:12px 12px 24px}
+  .old-banner{height:140px;border-radius:8px;overflow:hidden;margin-bottom:10px;
+    background:linear-gradient(120deg,#8f8f8f,#c9c9c9);position:relative}
+  .old-banner span{position:absolute;left:12px;bottom:12px;font-size:11px;color:#fff;
+    background:rgba(0,0,0,.45);padding:3px 9px;border-radius:10px}
+  .old-grid{background:#fff;border-radius:10px;padding:16px 8px;display:grid;
+    grid-template-columns:repeat(4,1fr);gap:8px 0;margin-bottom:0}
+  .old-gitem{display:flex;flex-direction:column;align-items:center;gap:7px}
+  .old-gicon{width:52px;height:52px;border-radius:14px;background:#FFF1F1;
+    display:flex;align-items:center;justify-content:center;color:#FF5A5F;font-size:19px}
+  .old-glabel{font-size:11px;color:#666}
+  .old-sec{padding:16px 0 8px;font-size:15px;font-weight:600;color:#222}
+  .old-card{background:#fff;border-radius:10px;padding:12px;display:flex;gap:12px;margin-bottom:12px}
+  .old-cover{width:100px;height:70px;border-radius:6px;flex:none;
+    background:linear-gradient(135deg,#dcdcdc,#f0f0f0)}
+  .old-info{flex:1;min-width:0;display:flex;flex-direction:column}
+  .old-title{font-size:14px;font-weight:600;color:#222;line-height:1.35}
+  .old-venue{font-size:11px;color:#999;margin-top:5px}
+  .old-foot{display:flex;align-items:baseline;gap:3px;margin-top:8px}
+  .old-price{font-size:16px;font-weight:600;color:#FF5A5F}
+  .old-price i{font-size:10px;font-style:normal}
+  .old-tip{font-size:11px;color:#999}
+  .old-debug{margin-top:12px;border:1px dashed #ddd;border-radius:8px;padding:12px;
+    text-align:center;font-size:11px;color:#999}
+
+  /* ============ 提案：票根体系 ============ */
+  .new-screen{background:var(--paper)}
+  .new-screen .nav{color:var(--ink)}
+  .new-head{padding:4px 20px 18px}
+  .new-eyebrow{font-size:10px;letter-spacing:.16em;font-weight:700;color:var(--coral);
+    text-transform:uppercase;margin-bottom:6px}
+  .new-h1{font-size:27px;line-height:1.08;letter-spacing:-.035em;font-weight:800}
+  .new-h1 span{display:block;color:var(--ink-3);font-weight:600;font-size:20px;letter-spacing:-.02em}
+
+  /* 主推 Banner：带撕票缺口 */
+  .stub{position:relative;margin:0 16px 20px;background:var(--ink);border-radius:16px;
+    padding:18px 18px 16px;color:#fff;overflow:hidden}
+  .stub::before,.stub::after{content:'';position:absolute;width:20px;height:20px;
+    border-radius:50%;background:var(--paper);top:50%;transform:translateY(-50%)}
+  .stub::before{left:-10px}.stub::after{right:-10px}
+  .stub .tagrow{display:flex;gap:6px;margin-bottom:12px}
+  .pill{font-size:9.5px;font-weight:700;letter-spacing:.04em;padding:3.5px 8px;border-radius:999px}
+  .pill.acid{background:var(--acid);color:var(--ink)}
+  .pill.ghost{border:1px solid rgba(255,255,255,.28);color:rgba(255,255,255,.82)}
+  .stub h2{font-size:22px;line-height:1.16;letter-spacing:-.03em;font-weight:800}
+  .stub .meta{font-size:11px;color:rgba(255,255,255,.6);margin-top:7px;letter-spacing:.01em}
+  .stub .cut{border-top:1px dashed rgba(255,255,255,.28);margin:14px 0 12px}
+  .stub .priceRow{display:flex;align-items:flex-end;justify-content:space-between}
+  .stub .num{font-family:ui-monospace,'SF Mono',monospace;font-variant-numeric:tabular-nums;
+    font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1}
+  .stub .num i{font-size:12px;font-style:normal;font-weight:600;margin-right:1px}
+  .stub .num small{font-size:10px;color:rgba(255,255,255,.5);font-weight:500;margin-left:5px}
+  .stub .go{background:var(--coral);color:#fff;font-size:11.5px;font-weight:700;
+    padding:8px 15px;border-radius:999px;letter-spacing:.02em}
+
+  /* 快捷入口：墨线方块 */
+  .quick{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:0 16px 22px}
+  .q{aspect-ratio:1;border:1.5px solid var(--ink);border-radius:12px;background:#fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+  .q .qi{font-size:17px;color:var(--coral);line-height:1}
+  .q span{font-size:9.5px;font-weight:600;color:var(--ink-2)}
+
+  /* 区块标题：编辑风 */
+  .secbar{display:flex;align-items:center;justify-content:space-between;
+    padding:0 16px 12px}
+  .secbar h3{font-size:16px;font-weight:800;letter-spacing:-.02em}
+  .secbar h3 em{font-style:normal;font-size:10px;font-weight:600;color:var(--ink-3);
+    margin-left:6px;letter-spacing:.02em}
+  .secbar .more{font-size:10.5px;color:var(--ink-3);font-weight:600}
+
+  /* 活动卡：左图右文 + 票根虚线 */
+  .ecard{display:flex;gap:12px;background:#fff;border:1.5px solid var(--ink);
+    border-radius:14px;padding:10px;margin:0 16px 12px;position:relative}
+  .ecard .thumb{width:86px;height:98px;border-radius:9px;flex:none;position:relative;overflow:hidden;
+    background:linear-gradient(150deg,#C8B9A6,#E6DCCB)}
+  .ecard .thumb .date{position:absolute;left:0;bottom:0;right:0;background:var(--ink);color:#fff;
+    font-family:ui-monospace,monospace;font-size:8.5px;font-weight:700;text-align:center;padding:3px 0;letter-spacing:.04em}
+  .ecard .txt{flex:1;min-width:0;display:flex;flex-direction:column;padding-top:2px}
+  .ecard .cat{font-size:9px;font-weight:700;color:var(--coral);letter-spacing:.1em;text-transform:uppercase}
+  .ecard h4{font-size:14.5px;line-height:1.28;letter-spacing:-.015em;font-weight:700;margin-top:5px}
+  .ecard .loc{font-size:10.5px;color:var(--ink-3);margin-top:5px;display:flex;gap:4px;align-items:center}
+  .ecard .foot{margin-top:auto;display:flex;align-items:flex-end;justify-content:space-between}
+  .ecard .p{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;
+    font-size:17px;font-weight:700;letter-spacing:-.02em}
+  .ecard .p i{font-size:10px;font-style:normal}
+  .ecard .p small{font-size:9.5px;color:var(--ink-3);font-weight:500;margin-left:4px}
+  .ecard .stock{font-size:9.5px;font-weight:700;color:var(--coral);
+    border:1px solid var(--coral);border-radius:999px;padding:2.5px 7px}
+
+  /* ============ 活动详情 ============ */
+  .hero{position:relative;height:210px;background:linear-gradient(160deg,#2B2620,#14110F);
+    overflow:hidden;flex:none}
+  .hero .glow{position:absolute;width:220px;height:220px;border-radius:50%;
+    background:radial-gradient(circle,rgba(255,77,87,.55),transparent 68%);
+    right:-60px;top:-70px}
+  .hero .lines{position:absolute;inset:0;opacity:.10;
+    background:repeating-linear-gradient(115deg,#fff 0 1px,transparent 1px 9px)}
+  .hero .mask{position:absolute;left:0;right:0;bottom:0;height:96px;
+    background:linear-gradient(transparent,var(--paper))}
+  .hero .topbar{position:relative;display:flex;justify-content:space-between;
+    padding:14px 16px;color:#fff;font-size:11px;font-weight:600}
+  .hero .chip{border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 9px}
+  .hero .ttl{position:relative;padding:0 18px;color:#fff;margin-top:26px}
+  .hero .cat{font-size:9.5px;letter-spacing:.16em;font-weight:700;color:var(--acid);text-transform:uppercase}
+  .hero .ttl h2{font-size:25px;line-height:1.14;letter-spacing:-.035em;font-weight:800;margin-top:7px}
+  .hero .ttl .sm{font-size:11px;color:rgba(255,255,255,.6);margin-top:8px}
+
+  .facts{display:flex;gap:0;margin:-14px 16px 16px;background:#fff;
+    border:1.5px solid var(--ink);border-radius:14px;overflow:hidden;position:relative;z-index:2}
+  .fact{flex:1;padding:12px 10px;text-align:center;border-right:1px solid rgba(20,17,15,.1)}
+  .fact:last-child{border-right:none}
+  .fact .k{font-size:8.5px;letter-spacing:.1em;font-weight:700;color:var(--ink-3);text-transform:uppercase}
+  .fact .v{font-family:ui-monospace,monospace;font-size:13px;font-weight:700;margin-top:5px;letter-spacing:-.01em}
+  .fact .v.tiny{font-size:11px;font-family:-apple-system,'PingFang SC',sans-serif}
+
+  .panel{margin:0 16px 12px;background:#fff;border-radius:14px;padding:14px 15px;
+    border:1px solid rgba(20,17,15,.1)}
+  .panel .ph{font-size:12px;font-weight:800;letter-spacing:-.01em;margin-bottom:10px;
+    display:flex;align-items:center;gap:7px}
+  .panel .ph::before{content:'';width:3px;height:12px;border-radius:2px;background:var(--coral)}
+  .panel p{font-size:11.5px;line-height:1.75;color:var(--ink-2)}
+
+  /* 票档选择：单选卡 */
+  .tier{display:flex;align-items:center;gap:11px;border:1.5px solid rgba(20,17,15,.14);
+    border-radius:11px;padding:11px 12px;margin-bottom:8px;background:#fff}
+  .tier.on{border-color:var(--ink);background:#FFFDF9;box-shadow:2px 2px 0 var(--ink)}
+  .tier .radio{width:16px;height:16px;border-radius:50%;border:1.5px solid #C6BEB4;flex:none;
+    display:flex;align-items:center;justify-content:center}
+  .tier.on .radio{border-color:var(--ink);background:var(--ink)}
+  .tier.on .radio::after{content:'';width:6px;height:6px;border-radius:50%;background:var(--acid)}
+  .tier .ti{flex:1;min-width:0}
+  .tier .tn{font-size:12.5px;font-weight:700;letter-spacing:-.01em}
+  .tier .td{font-size:9.5px;color:var(--ink-3);margin-top:3px}
+  .tier .tp{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;
+    font-size:15px;font-weight:700}
+  .tier .tp i{font-size:9.5px;font-style:normal}
+  .tier .sold{font-size:9px;font-weight:700;color:#fff;background:#B4ACA2;
+    border-radius:999px;padding:2px 6px;margin-left:6px}
+
+  /* 底部操作条 */
+  .dock{position:absolute;left:0;right:0;bottom:0;background:rgba(255,255,255,.94);
+    backdrop-filter:blur(12px);border-top:1px solid rgba(20,17,15,.1);
+    padding:10px 14px 14px;display:flex;gap:11px;align-items:center}
+  .dock .sum{flex:1;min-width:0}
+  .dock .sum .k{font-size:8.5px;color:var(--ink-3);font-weight:700;letter-spacing:.08em}
+  .dock .sum .v{font-family:ui-monospace,monospace;font-size:19px;font-weight:700;
+    letter-spacing:-.02em;line-height:1.15}
+  .dock .sum .v i{font-size:11px;font-style:normal}
+  .dock .cta{background:var(--ink);color:#fff;font-size:13px;font-weight:700;
+    padding:13px 26px;border-radius:12px;letter-spacing:.02em;
+    box-shadow:3px 3px 0 var(--coral)}
+
+  /* ============ 票券（深色入场券） ============ */
+  .tk-screen{background:#12100C}
+  .tk-screen .nav{color:#F5E6C8;justify-content:center;font-size:14px}
+  .tk-screen .statusbar{color:#F5E6C8}
+  .tk-wrap{padding:6px 16px 20px}
+  .ticket{position:relative;border-radius:18px;overflow:hidden;
+    background:linear-gradient(150deg,#2E2719 0%,#1A1610 100%);
+    border:1px solid rgba(212,175,105,.34)}
+  .ticket .tk-top{padding:16px 17px 0}
+  .ticket .row1{display:flex;justify-content:space-between;align-items:flex-start}
+  .ticket .cat{font-size:9px;letter-spacing:.2em;font-weight:700;color:#D4AF69;text-transform:uppercase}
+  .ticket .st{font-size:9px;font-weight:700;color:#12100C;background:#D4AF69;
+    border-radius:999px;padding:3px 8px}
+  .ticket h3{font-size:19px;line-height:1.2;letter-spacing:-.025em;font-weight:800;
+    color:#F5E6C8;margin-top:9px}
+  .ticket .sub{font-size:10.5px;color:#9E937E;margin-top:6px}
+  .ticket .stubcut{position:relative;margin:15px 0 0;border-top:1.5px dashed rgba(212,175,105,.34)}
+  .ticket .stubcut::before,.ticket .stubcut::after{content:'';position:absolute;width:18px;height:18px;
+    border-radius:50%;background:#12100C;top:-9px}
+  .ticket .stubcut::before{left:-26px}.ticket .stubcut::after{right:-26px}
+  .ticket .tk-bot{padding:14px 17px 16px;display:flex;gap:14px;align-items:flex-end}
+  .qr{width:74px;height:74px;background:#F5E6C8;border-radius:8px;flex:none;padding:5px}
+  .qr .grid9{width:100%;height:100%;
+    background-image:linear-gradient(90deg,#12100C 50%,transparent 50%),
+                     linear-gradient(#12100C 50%,transparent 50%);
+    background-size:7px 7px;opacity:.88;border-radius:2px}
+  .tinfo{flex:1;min-width:0}
+  .tinfo .r{display:flex;justify-content:space-between;padding:3.5px 0}
+  .tinfo .r .k{font-size:9.5px;color:#8A8078}
+  .tinfo .r .v{font-family:ui-monospace,monospace;font-size:10px;font-weight:700;
+    color:#E8DCC2;letter-spacing:.01em}
+
+  .lux-badge{margin:18px 0 0;display:flex;align-items:center;gap:11px;
+    border:1px solid rgba(212,175,105,.26);border-radius:14px;padding:13px 14px;
+    background:rgba(212,175,105,.055)}
+  .lux-badge .bi{width:34px;height:34px;border-radius:10px;flex:none;
+    background:rgba(212,175,105,.16);border:1px solid rgba(212,175,105,.4);
+    display:flex;align-items:center;justify-content:center;font-size:15px;color:#D4AF69}
+  .lux-badge .bt{font-size:12px;font-weight:700;color:#F5E6C8}
+  .lux-badge .bd{font-size:9.5px;color:#8A8078;margin-top:3px;line-height:1.5}
+
+  .tip{margin:18px 0 0;padding:11px 13px;border-left:2px solid rgba(212,175,105,.5);
+    background:rgba(212,175,105,.05);border-radius:0 8px 8px 0}
+  .tip p{font-size:10px;line-height:1.7;color:#8A8078}
+
+  /* ============ 说明区 ============ */
+  .foot{max-width:1480px;margin:56px auto 0;display:grid;
+    grid-template-columns:1fr 1fr;gap:32px}
+  @media(max-width:900px){.foot{grid-template-columns:1fr}}
+  .box{background:#fff;border-radius:16px;padding:26px 28px;border:1px solid rgba(20,17,15,.08)}
+  .box h5{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--coral);
+    font-weight:700;margin-bottom:14px}
+  .box ul{list-style:none;display:flex;flex-direction:column;gap:11px}
+  .box li{font-size:13px;line-height:1.65;color:var(--ink-2);padding-left:16px;position:relative}
+  .box li::before{content:'';position:absolute;left:0;top:8px;width:5px;height:5px;
+    border-radius:50%;background:var(--ink)}
+  .box li b{color:var(--ink);font-weight:700}
+  code{font-family:ui-monospace,'SF Mono',monospace;font-size:11.5px;
+    background:#F3EFE8;padding:1.5px 5px;border-radius:4px;color:#B0313A}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <div class="kicker">Manzhan Ticket · UI Direction Review</div>
+  <h1>票根体系 <em>/</em> Ticket Stub</h1>
+  <p class="sub">
+    左一是<b>按现有 WXSS 逐项复刻</b>的首页（#F6F6F6 底 + 白卡 + 20rpx 圆角 + #FF5A5F 强调，全站 0 处 box-shadow、0 处 transition）。
+    右三屏是同一套数据、同一套结构，只换视觉层。<b>结构没动、交互没动、数据流没动</b> —— 这是"改造"而不是"推倒"的证据。
+  </p>
+</div>
+
+<div class="row">
+
+  <!-- ========== 1. 现状 ========== -->
+  <div>
+    <div class="col-head"><span class="col-tag old">现状</span><span class="col-name">首页 · 当前实现</span></div>
+    <div class="col-note">纯白卡片 + 珊瑚红图标 = 通用电商皮肤，与"漫展"无文化关联</div>
+    <div class="phone">
+      <div class="screen old-screen">
+        <div class="statusbar"><span>9:41</span><span class="r">●●● ▮</span></div>
+        <div class="nav">漫展票务</div>
+        <div class="body">
+          <div class="old-wrap">
+            <div class="old-banner"><span>夏日同人祭 · 早鸟开售</span></div>
+            <div class="old-grid">
+              <div class="old-gitem"><div class="old-gicon">票</div><span class="old-glabel">我的票券</span></div>
+              <div class="old-gitem"><div class="old-gicon">单</div><span class="old-glabel">我的订单</span></div>
+              <div class="old-gitem"><div class="old-gicon">证</div><span class="old-glabel">实名管理</span></div>
+              <div class="old-gitem"><div class="old-gicon">码</div><span class="old-glabel">通行证</span></div>
+            </div>
+            <div class="old-sec">在售活动</div>
+            <div class="old-card">
+              <div class="old-cover"></div>
+              <div class="old-info">
+                <div class="old-title">夏日同人祭 2026</div>
+                <div class="old-venue">上海 · 国家会展中心</div>
+                <div class="old-foot"><span class="old-price"><i>¥</i>128</span><span class="old-tip">起</span></div>
+              </div>
+            </div>
+            <div class="old-card">
+              <div class="old-cover"></div>
+              <div class="old-info">
+                <div class="old-title">东方 Project 例会</div>
+                <div class="old-venue">上海 · 世博展览馆</div>
+                <div class="old-foot"><span class="old-price"><i>¥</i>68</span><span class="old-tip">起</span></div>
+              </div>
+            </div>
+            <div class="old-debug">调试面板（仅开发环境）</div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="t on"><div class="dot"></div>购票</div>
+          <div class="t"><div class="dot"></div>报名</div>
+          <div class="t"><div class="dot"></div>我的</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 2. 提案首页 ========== -->
+  <div>
+    <div class="col-head"><span class="col-tag new">提案 A</span><span class="col-name">首页 · 票根体系</span></div>
+    <div class="col-note">墨线 + 纸感底 + 撕票缺口;主色保留,只提升对比与骨架清晰度</div>
+    <div class="phone">
+      <div class="screen new-screen">
+        <div class="statusbar"><span>9:41</span><span class="r">●●● ▮</span></div>
+        <div class="nav">漫展票务</div>
+        <div class="body">
+          <div class="new-head">
+            <div class="new-eyebrow">Shanghai · Oct 2026</div>
+            <div class="new-h1">今天，去哪里<span>逛展？</span></div>
+          </div>
+
+          <!-- 主推：票根卡 -->
+          <div class="stub">
+            <div class="tagrow">
+              <span class="pill acid">早鸟 8 折</span>
+              <span class="pill ghost">剩 3 天</span>
+            </div>
+            <h2>夏日同人祭<br>2026 上海</h2>
+            <div class="meta">10.24 – 10.26 · 国家会展中心 · 6 个馆</div>
+            <div class="cut"></div>
+            <div class="priceRow">
+              <div class="num"><i>¥</i>128<small>起 / 单日</small></div>
+              <div class="go">立即购票 →</div>
+            </div>
+          </div>
+
+          <!-- 快捷入口 -->
+          <div class="quick">
+            <div class="q"><div class="qi">◫</div><span>我的票券</span></div>
+            <div class="q"><div class="qi">▤</div><span>我的订单</span></div>
+            <div class="q"><div class="qi">◉</div><span>实名管理</span></div>
+            <div class="q"><div class="qi">⬡</div><span>通行证</span></div>
+          </div>
+
+          <div class="secbar">
+            <h3>在售活动<em>24 场</em></h3>
+            <span class="more">全部 →</span>
+          </div>
+
+          <div class="ecard">
+            <div class="thumb"><div class="date">10.24</div></div>
+            <div class="txt">
+              <div class="cat">Comic · 同人</div>
+              <h4>夏日同人祭 2026</h4>
+              <div class="loc">国家会展中心 · 6 馆</div>
+              <div class="foot">
+                <div class="p"><i>¥</i>128<small>起</small></div>
+                <span class="stock">余票紧张</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ecard">
+            <div class="thumb" style="background:linear-gradient(150deg,#A8B6C8,#D3DDE8)"><div class="date">11.01</div></div>
+            <div class="txt">
+              <div class="cat">Touhou · 例会</div>
+              <h4>东方 Project 秋季例会</h4>
+              <div class="loc">世博展览馆 · 2 馆</div>
+              <div class="foot">
+                <div class="p"><i>¥</i>68<small>起</small></div>
+                <span class="stock" style="color:#0F7B3F;border-color:#0F7B3F">热卖</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="t on"><div class="dot"></div>购票</div>
+          <div class="t"><div class="dot"></div>报名</div>
+          <div class="t"><div class="dot"></div>我的</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 3. 活动详情 ========== -->
+  <div>
+    <div class="col-head"><span class="col-tag new">提案 B</span><span class="col-name">活动详情 · 信息层级</span></div>
+    <div class="col-note">票档成为视觉主角;价格用等宽数字;CTA 用"墨块+错位红影"取代纯色按钮</div>
+    <div class="phone">
+      <div class="screen new-screen">
+        <div class="statusbar"><span>9:41</span><span class="r">●●● ▮</span></div>
+        <div class="body" style="position:relative">
+          <div class="hero">
+            <div class="glow"></div>
+            <div class="lines"></div>
+            <div class="topbar"><span class="chip">‹ 返回</span><span class="chip">分享</span></div>
+            <div class="ttl">
+              <div class="cat">Comic Convention</div>
+              <h2>夏日同人祭<br>2026 上海</h2>
+              <div class="sm">10.24 – 10.26 · 国家会展中心</div>
+            </div>
+            <div class="mask"></div>
+          </div>
+
+          <div class="facts">
+            <div class="fact"><div class="k">场次</div><div class="v">3</div></div>
+            <div class="fact"><div class="k">票档</div><div class="v">4</div></div>
+            <div class="fact"><div class="k">余量</div><div class="v">1,284</div></div>
+            <div class="fact"><div class="k">状态</div><div class="v tiny" style="color:#FF4D57">热售中</div></div>
+          </div>
+
+          <div class="panel">
+            <div class="ph">选票档</div>
+            <div class="tier on">
+              <div class="radio"></div>
+              <div class="ti"><div class="tn">单日票 · 10.24</div><div class="td">当日 9:00 入场 · 可退</div></div>
+              <div class="tp"><i>¥</i>128</div>
+            </div>
+            <div class="tier">
+              <div class="radio"></div>
+              <div class="ti"><div class="tn">三日通票</div><div class="td">全程入场 · 含限定周边</div></div>
+              <div class="tp"><i>¥</i>298</div>
+            </div>
+            <div class="tier" style="opacity:.5">
+              <div class="radio"></div>
+              <div class="ti"><div class="tn">VIP 优先入场<span class="sold">售罄</span></div><div class="td">提前 1 小时 · 专属通道</div></div>
+              <div class="tp"><i>¥</i>488</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="ph">入场须知</div>
+            <p>需实名购票，入场时出示本人身份证与电子票二维码。每人限购 4 张，同行人需分别填写证件信息。</p>
+          </div>
+          <div style="height:100px"></div>
+
+          <div class="dock">
+            <div class="sum"><div class="k">合计</div><div class="v"><i>¥</i>128</div></div>
+            <div class="cta">立即购票</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 4. 票券 ========== -->
+  <div>
+    <div class="col-head"><span class="col-tag new">提案 C</span><span class="col-name">票券 · 深色入场券</span></div>
+    <div class="col-note">真·票根形态:二维码区与信息区用虚线+缺口分隔,一眼认出这是"票"</div>
+    <div class="phone">
+      <div class="screen tk-screen">
+        <div class="statusbar"><span>9:41</span><span class="r">●●● ▮</span></div>
+        <div class="nav">我的票券</div>
+        <div class="body">
+          <div class="tk-wrap">
+            <div class="ticket">
+              <div class="tk-top">
+                <div class="row1">
+                  <div class="cat">Comic Convention</div>
+                  <div class="st">待入场</div>
+                </div>
+                <h3>夏日同人祭 2026</h3>
+                <div class="sub">2026.10.24 周六 09:00 · 国家会展中心 6 号馆</div>
+                <div class="sub" style="margin-top:4px">单日票 · 成人票</div>
+              </div>
+              <div class="stubcut"></div>
+              <div class="tk-bot">
+                <div class="qr"><div class="grid9"></div></div>
+                <div class="tinfo">
+                  <div class="r"><span class="k">持票人</span><span class="v">张*明</span></div>
+                  <div class="r"><span class="k">票号</span><span class="v">T2610240088</span></div>
+                  <div class="r"><span class="k">座位</span><span class="v">—</span></div>
+                  <div class="r"><span class="k">核验</span><span class="v" style="color:#D4AF69">未使用</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="lux-badge">
+              <div class="bi">✦</div>
+              <div>
+                <div class="bt">志愿者专属资格 · 已点亮</div>
+                <div class="bd">累计出勤 5 次 · 可申请本届通行证</div>
+              </div>
+            </div>
+
+            <div class="tip">
+              <p>入场请提前打开本页并调高屏幕亮度。截图无效，二维码每 60 秒刷新一次。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="foot">
+  <div class="box">
+    <h5>这套方向解决什么</h5>
+    <ul>
+      <li><b>文化相关性</b>：撕票缺口 / 虚线 / 墨线边框 —— 母题直接来自"实体门票"，不需要插画或大图素材。</li>
+      <li><b>层级</b>：从 13 档字号收敛到 6 档，标题用 800 字重 + <code>letter-spacing:-.03em</code> 拉开，价格与时间用等宽数字对齐。</li>
+      <li><b>性能与一致性</b>：用 1.5px 墨线 + 2–3px 硬投影代替 <code>box-shadow</code>，安卓低端机渲染更稳，也不会出现阴影发灰。</li>
+      <li><b>可扩展</b>：深色只用在"票券/通行证"这类身份场景，浅色留给购买流程，两套共用同一套 token。</li>
+    </ul>
+  </div>
+  <div class="box">
+    <h5>落地时不用碰的东西</h5>
+    <ul>
+      <li>21 个页面的 <code>.js</code>：四态状态机、分页、<code>need-login</code> behavior、请求层全部原样保留。</li>
+      <li>10 个组件的交互契约：<code>empty-state</code> / <code>skeleton</code> / <code>price</code> / <code>countdown</code> 只改内部样式。</li>
+      <li>接口与字段：页面里 <code>{{item.xxx}}</code> 的绑定路径不变，只换外层 class 与包裹结构。</li>
+      <li>图标语义：<code>constants/icons.js</code> 的 key 与调用点不变，只换"如何渲染"（见下批方案）。</li>
+    </ul>
+  </div>
+</div>
+
+</body>
+</html>
