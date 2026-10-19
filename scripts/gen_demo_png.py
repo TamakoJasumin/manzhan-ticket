@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """生成演示图 PNG（微信 <image> 不支持 SVG，SVG 方案已废弃）。
 
-产物输出到 scripts/demo-assets/{banner,cover}/ 交付目录（demo-<key>.png），
+产物输出到 scripts/images/{banner,cover}/202610/ 交付目录（demo-<key>.png），
 由运维手动拷入 uploads/banner|cover/202610/，经 /api/public/file/** 提供；
-不再写入 classpath 静态资源（static/demo 已删除）。"""
+不再写入 classpath 静态资源（static/demo 已删除）。
+
+⚠️ 2026-10-19 订正输出路径：原先写死 scripts/demo-assets/{banner,cover}（无月份段），
+   而交付目录已统一为 scripts/images/{bizType}/{yyyyMM}/（与 uploads 的存储布局同构，
+   免得拷进 uploads 时还要手工补月份目录）。两处旧目录已下线，别再往 demo-assets 生成。"""
 import os
 import math
 import numpy as np
@@ -13,8 +17,11 @@ FONT_DIR = r'C:\Windows\Fonts'
 REG = (os.path.join(FONT_DIR, 'msyh.ttc'), 0)      # Microsoft YaHei 常规
 BOLD = (os.path.join(FONT_DIR, 'msyhbd.ttc'), 0)   # Microsoft YaHei 粗体
 
-OUT_BANNER = r'f:\ticket\manzhan-ticket\scripts\demo-assets\banner'
-OUT_COVER = r'f:\ticket\manzhan-ticket\scripts\demo-assets\cover'
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 交付目录与 uploads 存储布局同构：{bizType}/{yyyyMM}/，拷进 uploads 时可直接整目录覆盖
+MONTH = '202610'
+OUT_BANNER = os.path.join(REPO, 'scripts', 'images', 'banner', MONTH)
+OUT_COVER = os.path.join(REPO, 'scripts', 'images', 'cover', MONTH)
 
 
 def font(spec, size):
@@ -72,7 +79,7 @@ def text(d, x, y, s, fnt, rgb, a):
 
 
 W_B, H_B = 750, 280
-W_C, H_C = 750, 420
+W_C, H_C = 750, 1000   # 3:4 竖版：小程序列表/横滑卡都是 3:4 容器，横图会被 aspectFill 裁掉上下
 
 
 def build_banner(c1, c2, accent, accent_lt, title, sub):
@@ -97,24 +104,28 @@ def build_cover(c1, c2, accent, accent_lt, title, sub, flag_seq, stars=None, tic
         col, a = flag_seq[i]
         x = x0 + i * step
         tri(d, [(x, 14), (x + tw, 14), (x + tw / 2, 14 + th)], col, a)
-    # 背景圆
-    circle(d, 668, 70, 120, (255, 255, 255), 0.10)
-    circle(d, 720, 330, 86, (255, 255, 255), 0.08)
-    circle(d, 620, 300, 30, accent, 0.40)
-    circle(d, 690, 220, 14, accent_lt, 0.60)
+    # 背景圆（3:4 竖版的装饰重心：右上大圆 + 左下中圆 + 两粒点）
+    circle(d, 590, 300, 220, (255, 255, 255), 0.10)
+    circle(d, 700, 560, 120, (255, 255, 255), 0.08)
+    circle(d, 640, 520, 34, accent, 0.40)
+    circle(d, 150, 880, 150, (255, 255, 255), 0.06)
+    circle(d, 690, 420, 16, accent_lt, 0.60)
     if stars:
         for (cx, cy, R, r, a) in stars:
             star(d, cx, cy, R, r, (255, 255, 255), a)
     if ticket:
         tk = overlay((W_C, H_C))
         td = ImageDraw.Draw(tk)
-        rrect(td, 536 - 85, 140 - 60, 170, 120, (255, 255, 255), 0.16, radius=14)
-        circle(td, 536 + 60, 140, 16, accent, 0.5)
-        tk = tk.rotate(-10, center=(536, 140), resample=Image.BICUBIC)
+        rrect(td, 560 - 85, 300 - 60, 170, 120, (255, 255, 255), 0.16, radius=14)
+        circle(td, 560 + 60, 300, 16, accent, 0.5)
+        tk = tk.rotate(-10, center=(560, 300), resample=Image.BICUBIC)
         ov = Image.alpha_composite(ov, tk)
-    text(d, 48, 216, title, font(BOLD, 52), (255, 255, 255), 1.0)
-    text(d, 48, 272, sub, font(REG, 26), (255, 255, 255), 0.85)
-    rrect(d, 48, 304, 104, 7, accent, 1.0, radius=3.5)
+        # ⚠️ alpha_composite 返回新图像：必须重绑绘图句柄，否则后面的标题
+        # 会画在旧图层上（表现为「封面只有装饰、没有文字」）
+        d = ImageDraw.Draw(ov)
+    text(d, 48, 742, title, font(BOLD, 52), (255, 255, 255), 1.0)
+    text(d, 48, 806, sub, font(REG, 26), (255, 255, 255), 0.85)
+    rrect(d, 48, 852, 104, 7, accent, 1.0, radius=3.5)
     return comp(gradient(W_C, H_C, c1, c2), ov)
 
 
