@@ -701,7 +701,20 @@
   border-radius:4px;padding:2px 6px}
 .sg-go{flex:none;font-size:10.5px;font-weight:800;color:var(--ink)}
 
-/* ---- S22 志愿者档案（深色金卡：荣誉语义，与票根纸感刻意分开） ---- */
+/* ---- S22 关于我们（纸感：方章 + 行组 + 版权） ---- */
+  .ab-brand{display:flex;flex-direction:column;align-items:center;padding:26px 16px 4px;text-align:center}
+  .ab-logo{width:66px;height:66px;display:flex;align-items:center;justify-content:center;
+    border:1.5px solid var(--ink);border-radius:18px;background:var(--acid);
+    box-shadow:5px 5px 0 var(--ink);font-size:26px;font-weight:800;color:var(--ink)}
+  .ab-name{margin-top:16px;font-size:19px;font-weight:800;letter-spacing:-.04em}
+  .ab-ver{margin-top:6px;font-size:10px;font-weight:700;color:var(--ink3);letter-spacing:.06em}
+  .ab-slogan{margin-top:8px;font-size:10.5px;font-weight:600;color:var(--ink3);line-height:1.6}
+  .ab-pending{color:var(--ink4);font-weight:700}
+  .ab-foot{margin:22px 16px 0;padding-top:14px;border-top:1.5px solid var(--line);
+    display:flex;align-items:baseline;gap:8px;font-size:9.5px;color:var(--ink3);font-weight:600}
+  .ab-foot-sub{margin-left:auto;color:var(--ink4)}
+
+  /* ---- S22 志愿者档案（深色金卡：荣誉语义，与票根纸感刻意分开） ---- */
 .screen.dark{background:#100E0C}
 .sbar.dark,.nav.dark{color:var(--paper);border-color:rgba(250,247,242,.14)}
 .sbar.dark .bar{background:rgba(250,247,242,.7)}
@@ -847,20 +860,20 @@
       <span class="blk">大图标 → 订单信息 → 正向出口</span>
       <span>闭环落点</span><span class="bat">B4</span>
     </a>
-    <a class="index-row" href="#s21">
-      <span class="num">21</span><span class="nm">报名 tab（备选稿）</span>
-      <span class="blk">墨底快照条 → 提醒开关 → 可报名列表</span>
-      <span>未采用，见 03</span><span class="bat">P5</span>
-    </a>
-    <a class="index-row" href="#s22">
-      <span class="num">22</span><span class="nm">志愿者档案</span>
-      <span class="blk">深色金卡 → 等级 / 出勤 / 专属资格 → 逐届申证</span>
-      <span>荣誉语义，不做纸感</span><span class="bat">P5</span>
-    </a>
     <a class="index-row" href="#s20">
       <span class="num">20</span><span class="nm">登录</span>
       <span class="blk">品牌头 → 一键登录 → 协议</span>
       <span>唯一无底栏页</span><span class="bat">B4</span>
+    </a>
+    <a class="index-row" href="#s21">
+      <span class="num">21</span><span class="nm">志愿者档案</span>
+      <span class="blk">深色金卡 → 等级 / 出勤 / 专属资格 → 逐届申证</span>
+      <span>荣誉语义，不做纸感</span><span class="bat">P5</span>
+    </a>
+    <a class="index-row" href="#s22">
+      <span class="num">22</span><span class="nm">关于我们</span>
+      <span class="blk">方章 + 版本 → 产品 / 数据 / 协议三组行组 → 版权</span>
+      <span>不放点不动的外链</span><span class="bat">P5</span>
     </a>
   </div>
 
@@ -2526,81 +2539,10 @@
 
   <div class="row">
 
-    <!-- ==================== S21 报名 tab ==================== -->
+    <!-- ==================== S21 志愿者档案 ==================== -->
     <div id="s21">
       <div class="col-head">
-        <div class="idx"><i>21</i> 报名 tab（<b>备选稿</b>）</div>
-        <div class="col-name">二级 tab，只做「发现可报名的活动」</div>
-        <div class="col-note">墨底快照条（唯一深色块）· 提醒开关 · 列表与首页同构
-          <br><b>⚠️ 当前实现按 03（白卡三数并列），本屏未采用</b> —— 同一页面存在两稿，
-          是因为 03 的「记录卡三数」比分段更依赖 <code>signupSummary</code> 的三个计数；
-          若要启用本稿，需同步改 `pages/signup/index`（记录卡 + 提醒条两块）</div>
-      </div>
-      <div class="phone"><div class="screen">
-        <div class="sbar">
-          <span class="mono">9:41</span>
-          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
-        </div>
-        <div class="nav">报名</div>
-        <div class="body">
-
-          <!-- 墨底快照条：整页唯一的深色块，也是唯一的「我的」入口 -->
-          <div class="sg-snap">
-            <div>
-              <div class="sg-snap-k">M Y · 我 的 报 名</div>
-              <div class="sg-snap-v"><b class="mono">3</b> 项待处理</div>
-            </div>
-            <div class="sg-snap-arr">›</div>
-          </div>
-
-          <div class="sg-remind">
-            <div>
-              <div class="sg-remind-t">报名提醒</div>
-              <div class="sg-remind-d">审核结果与截止前 24 小时提醒</div>
-            </div>
-            <div class="sg-switch"><i></i></div>
-          </div>
-
-          <div class="sg-sec">可报名活动 <span class="mono">6</span></div>
-
-          <div class="sg-item">
-            <div class="sg-thumb"></div>
-            <div class="sg-main">
-              <div class="sg-title">春日樱见·漫展嘉年华</div>
-              <div class="sg-meta">3 个报名项目 · 截止 04.20</div>
-              <div class="sg-tags"><span class="sg-tag">COSER 自由行</span><span class="sg-tag">官方摄影</span></div>
-            </div>
-            <div class="sg-go">报名 ›</div>
-          </div>
-
-          <div class="sg-item">
-            <div class="sg-thumb"></div>
-            <div class="sg-main">
-              <div class="sg-title">国风动漫嘉年华·上海站</div>
-              <div class="sg-meta">2 个报名项目 · 截止 05.02</div>
-              <div class="sg-tags"><span class="sg-tag">摊位招募</span></div>
-            </div>
-            <div class="sg-go">报名 ›</div>
-          </div>
-
-          <div class="sg-item">
-            <div class="sg-thumb"></div>
-            <div class="sg-main">
-              <div class="sg-title">夏日漫展·幻境嘉年华</div>
-              <div class="sg-meta">1 个报名项目 · 已截止</div>
-              <div class="sg-tags"><span class="sg-tag">志愿者</span></div>
-            </div>
-            <div class="sg-go" style="color:var(--ink4)">已截止</div>
-          </div>
-
-        </div>
-      </div></div>
-    </div>
-
-    <!-- ==================== S22 志愿者档案 ==================== -->
-    <div id="s22">
-      <div class="col-head">
-        <div class="idx"><i>22</i> 志愿者档案</div>
+        <div class="idx"><i>21</i> 志愿者档案</div>
         <div class="col-name">荣誉卡用深色金卡，与票根纸感刻意分开</div>
         <div class="col-note">一人一档 · 等级两档（0–2 新 / ≥3 老）· 每届仍需逐届申证</div>
       </div>
@@ -2653,6 +2595,60 @@
         </div>
       </div></div>
     </div>
+
+    <!-- ==================== S22 关于我们 ==================== -->
+    <div id="s22">
+      <div class="col-head">
+        <div class="idx"><i>22</i> 关于我们</div>
+        <div class="col-name">一屏读完：这是什么、谁在运营、数据拿去做什么</div>
+        <div class="col-note">方章 + 版本 → 三组行组 → 版权。不放任何点不动的外链</div>
+      </div>
+      <div class="phone"><div class="screen">
+        <div class="sbar">
+          <span class="mono">9:41</span>
+          <span class="r"><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span></span>
+        </div>
+        <div class="nav"><span class="back">‹</span>关于我们</div>
+        <div class="body">
+
+          <!-- 记号：与登录页同一个方章，是全站的缩略标识 -->
+          <div class="ab-brand">
+            <div class="ab-logo">票</div>
+            <div class="ab-name">漫展票务</div>
+            <div class="ab-ver mono">v1.0.0</div>
+            <div class="ab-slogan">买票、报名、通行证，一个入口</div>
+          </div>
+
+          <div class="sec"><h2>关于这个产品</h2></div>
+          <div class="rows">
+            <div class="r"><span class="k">提供什么</span><span class="v">漫展门票、活动报名、通行证与现场核销</span></div>
+            <div class="r"><span class="k">运营主体</span><span class="v">个人主体运营</span></div>
+            <div class="r"><span class="k">资质说明</span><span class="v">活动资质以各活动详情页公示为准</span></div>
+          </div>
+
+          <div class="sec"><h2>你的数据</h2></div>
+          <div class="rows">
+            <div class="r"><span class="k">收集什么</span><span class="v">昵称、手机号、实名信息（姓名 / 证件 / 手机号）</span></div>
+            <div class="r"><span class="k">用来做什么</span><span class="v">购票限购校验、出场入场核验、退款与开具凭证</span></div>
+            <div class="r"><span class="k">不能做什么</span><span class="v">不向第三方出售；除核验与退款外不对外提供</span></div>
+          </div>
+
+          <!-- 协议未上线：给状态，不给假链接 -->
+          <div class="sec"><h2>协议与条款</h2></div>
+          <div class="rows">
+            <div class="r"><span class="k">用户协议</span><span class="v ab-pending">即将开放</span></div>
+            <div class="r"><span class="k">隐私政策</span><span class="v ab-pending">即将开放</span></div>
+          </div>
+
+          <div class="ab-foot">
+            <span class="mono">© 2026 漫展票务</span>
+            <span class="ab-foot-sub">本页内容随版本更新</span>
+          </div>
+
+        </div>
+      </div></div>
+    </div>
+
 
   </div>
 
