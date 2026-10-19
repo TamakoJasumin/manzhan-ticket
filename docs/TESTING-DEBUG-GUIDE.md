@@ -320,6 +320,31 @@ GET /api/banners
 
 ---
 
+## 8.5 示例数据：把自己的账号铺满（小程序验收用）
+
+`docs/tests/seed.sql` 是把演示数据铺在 20 个 `oDEMOmanzhan_*` 账号上的，
+而小程序登录拿的是**你自己的 openid** —— 于是我的票券 / 订单 / 报名全是空的。
+
+```bash
+cd manzhan-ticket
+python scripts/seed_user_demo.py --target 风            # 昵称或 user.id 都行
+python scripts/seed_user_demo.py --target 风 --dry-run  # 只生成 SQL 不执行
+```
+
+它按「一个状态至少一条」从演示账号挑样本**整单克隆**到目标账号（演示账号不受影响，可重复跑）：
+
+| 表 | 覆盖 |
+|---|---|
+| `order` | PENDING_PAY / PAID / COMPLETED / CLOSED / REFUND_APPLYING / REFUNDED |
+| `ticket` | UNUSED / USED / EXPIRED / TRANSFERRING / TRANSFERRED / VOIDED |
+| `signup_record` | PENDING / APPROVED / RETURNED / REJECTED（含签到与材料） |
+| `coupon_grant` | UNUSED / USED / EXPIRED / VOIDED |
+| `pass` / `pass_apply` | 6 类证件 + 4 种审核态 |
+| 其他 | 转让记录 / 购物车 / 志愿者档案与出勤 / 实名 / 活动留言 |
+
+生成的 SQL 落在 `docs/tests/seed-user-<userId>.sql`，可提交、可回放。
+⚠️ 新数据主键从 `5e18` 起，和 `seed.sql` 的 `9.0xE17` 段不冲突。
+
 ## 9. 维护规则
 
 1. 本文的**易变数字**（版本号、命令结果、测试计数）改动后**必须复测再落笔** —— 与 `docs/README.md` 硬规则 #1 一致。
