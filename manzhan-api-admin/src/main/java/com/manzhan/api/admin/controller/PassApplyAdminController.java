@@ -8,6 +8,7 @@ import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
 import com.manzhan.domain.ticket.model.PassApplyAdminDetail;
 import com.manzhan.domain.ticket.model.PassApplyAdminItem;
+import com.manzhan.domain.ticket.model.PassApplySummary;
 import com.manzhan.domain.ticket.service.PassApplyAdminService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -69,7 +70,27 @@ public class PassApplyAdminController {
                 page.getCurrent(), page.getSize()));
     }
 
-    /** API-PASS-02 申证详情（含材料元数据）。 */
+    /**
+     * 申证列表统计（V7 新增）：本届已通过 / 待审 / 已退回 / 未通过份数。
+     *
+     * <p><b>刻意不接收 {@code auditStatus}</b>：列表默认只查 {@code PENDING}，
+     * 若统计跟着列表的状态过滤，「已通过」会恒为 0。运营看这个数字是为了判断
+     * 「本届还能放多少人」，所以状态维度必须由服务端自己遍历。
+     *
+     * <p>路径 {@code /summary} 是字面量，Spring 的 PathPattern 会优先于
+     * {@code /{id}} 匹配，不会把 summary 当成申请 ID。
+     */
+    @GetMapping("/summary")
+    @PreAuthorize("@admAuth.has('adm:pass:apply:list')")
+    @Operation(summary = "申证统计",
+            description = "按 eventId + passType 统计四态份数；不受 auditStatus 过滤，供运营判断本届放行量")
+    public R<PassApplySummary> summary(
+            @RequestParam(required = false) Long eventId,
+            @RequestParam(required = false) String passType) {
+        return R.ok(passApplyAdminService.summary(eventId, passType));
+    }
+
+    /** API-PASS-02 申证详情（含材料元数据；VOLUNTEER 额外带志愿者档案与最近出勤）。 */
     @GetMapping("/{id}")
     @PreAuthorize("@admAuth.has('adm:pass:apply:detail')")
     @Operation(summary = "通行证申证详情",

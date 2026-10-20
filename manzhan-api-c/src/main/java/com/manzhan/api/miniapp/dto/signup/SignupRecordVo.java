@@ -2,6 +2,7 @@ package com.manzhan.api.miniapp.dto.signup;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * API-C-024 提交结果 / 025 列表项 / 027 详情（契约三处字段一致）。
@@ -24,7 +25,9 @@ import java.util.List;
  * @param checkinTime    签到时间
  * @param realnameMask   姓名脱敏
  * @param notifyStatus   订阅消息推送状态
- * @param formData       表单值（仅详情返回）
+ * @param formData       表单值（仅详情返回；库内 JSON 字符串解析后的对象，
+ *                       键与 {@code formSchema.fieldKey} 对应）
+ * @param formSchema     报名表单字段定义（仅详情返回；用于按 label 展示动态字段）
  * @param materials      材料列表（仅详情返回）
  */
 public record SignupRecordVo(
@@ -46,7 +49,8 @@ public record SignupRecordVo(
         LocalDateTime checkinTime,
         String realnameMask,
         String notifyStatus,
-        String formData,
+        Map<String, Object> formData,
+        List<Map<String, Object>> formSchema,
         List<MaterialVo> materials) {
 
     /**

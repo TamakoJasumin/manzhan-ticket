@@ -8,8 +8,6 @@ import com.manzhan.domain.crypto.SensitiveCrypto;
 import com.manzhan.common.error.BizException;
 import com.manzhan.domain.event.entity.Event;
 import com.manzhan.domain.event.mapper.EventMapper;
-import com.manzhan.domain.signup.entity.SignupMaterial;
-import com.manzhan.domain.signup.mapper.SignupMaterialMapper;
 import com.manzhan.domain.ticket.entity.Pass;
 import com.manzhan.domain.ticket.entity.PassApply;
 import com.manzhan.domain.ticket.error.CTicketErrorCode;
@@ -36,20 +34,22 @@ import java.util.UUID;
 /**
  * C 端通行证领域服务（API-C-036 ~ 039，ME-009）。
  *
- * <p><b>★ 三条最易写错的口径（架构师交接第 1/2/3 条）</b>：
+ * <p><b>★ 三条最易写错的口径</b>：
  * <ol>
- *   <li><b>{@code pass.type} 八值</b>（V2 新增 VOLUNTEER），八类持证人<b>一律免门票</b>（BR-PASS-009）；</li>
- *   <li><b>{@code pass_apply.pass_type} 只接受 3 值</b>（COSER_FREE / OFFICIAL_PHOTOGRAPHER /
- *       VOLUNTEER），其余 5 类<b>不产生申请记录</b>（BR-PASS-005 / BR-PASS-006）；
- *       校验用 {@link PassApply#applyableType(String)}，它与 {@link Pass#ALL_TYPES} 是<b>不同集合</b>；</li>
+ *   <li><b>{@code pass.type} 八值</b>，八类持证人<b>一律免门票</b>（BR-PASS-009）；
+ *       2026-10-20 起类型语义 = <b>现场通道</b>（STAFF 含执勤志愿者，VOLUNTEER 专指老志愿者观众入场）；</li>
+ *   <li><b>{@code pass_apply.pass_type} 只受理 1 值</b>（{@code VOLUNTEER}）——
+ *       COSER / 摄影师改由报名审核直发、执勤志愿者签到发 STAFF，都不再产生申请单
+ *       （BR-PASS-012）。校验用 {@link PassApply#applyableType(String)}，
+ *       它与 {@link Pass#ALL_TYPES} 是<b>不同集合</b>；</li>
  *   <li><b>{@code pass.status} 独立三值</b>（UNUSED / EXPIRED / VOIDED），
  *       <b>不复用</b> {@code ticket.status} 六值，<b>无 USED</b>（核验只认身份不改状态）、
  *       <b>无 TRANSFERRING/TRANSFERRED</b>（通行证不可转让，BR-PASS-010）。</li>
  * </ol>
  *
- * <p><b>写入边界</b>：本类<b>不 INSERT {@code pass}</b> —— 凭证由主办方在审核通过后发放；
- * C 端只写 {@code pass_apply}（{@code audit_status = PENDING}）。
- * 两者分离正是 BR-PASS-006「独立 pass_apply 表」的目的：申请与凭证生命周期不同。
+ * <p><b>写入边界</b>：本类<b>不 INSERT {@code pass}</b> —— 凭证由
+ * {@code PassIssueService}（报名/签到联动）与 {@code PassApplyAdminService}（申证审核）发放；
+ * 本类只写 {@code pass_apply}（{@code audit_status = PENDING}）。
  *
  * <p><b>不读 SecurityContextHolder</b>：{@code userId} 由 Controller 传入。
  */
@@ -65,15 +65,8 @@ public class PassService {
     /** 申请单号日期格式 */
     private static final String APPLY_NO_DATE_PATTERN = "yyyyMMdd";
 
-    /** 材料类型：COSER 作品照片 */
-    private static final String MATERIAL_PHOTO = "PHOTO";
-
-    /** 材料类型：作品集 */
-    private static final String MATERIAL_PORTFOLIO = "PORTFOLIO";
-
     private final PassMapper passMapper;
     private final PassApplyMapper passApplyMapper;
-    private final SignupMaterialMapper signupMaterialMapper;
     private final EventMapper eventMapper;
     private final RealnameUserService realnameUserService;
     private final QrTokenService qrTokenService;
@@ -82,7 +75,6 @@ public class PassService {
 
     public PassService(PassMapper passMapper,
                        PassApplyMapper passApplyMapper,
-                       SignupMaterialMapper signupMaterialMapper,
                        EventMapper eventMapper,
                        RealnameUserService realnameUserService,
                        QrTokenService qrTokenService,
@@ -90,7 +82,6 @@ public class PassService {
                        VolunteerProfileService volunteerProfileService) {
         this.passMapper = passMapper;
         this.passApplyMapper = passApplyMapper;
-        this.signupMaterialMapper = signupMaterialMapper;
         this.eventMapper = eventMapper;
         this.realnameUserService = realnameUserService;
         this.qrTokenService = qrTokenService;
@@ -159,26 +150,43 @@ public class PassService {
         if (command == null || command.eventId() == null) {
             throw new BizException(40002, "缺少活动信息");
         }
-        // 1. 类型守卫（三值白名单）
+        // 1. 类型守卫（2026-10-20 起 C 端只能申请 VOLUNTEER）
+        //
+        //    历史：这里曾是三值白名单（COSER_FREE / OFFICIAL_PHOTOGRAPHER / VOLUNTEER），
+        //    并配了「STAFF 需主办方发放」的 40905 分支。COSER 与摄影师的资质审核
+        //    已前移到「报名项审核」，通过即发证（BR-PASS-012）；再留着这两个申请入口
+        //    等于给「绕过报名直接拿证」留后门，故收窄为单值。
+        //
+        //    调用方只剩 VolunteerController（固定传 VOLUNTEER）。C 端自助申请端点
+        //    已随 PassController 的写接口一并删除。
         String passType = command.passType();
-        if (!Pass.validType(passType)) {
-            throw new BizException(CTicketErrorCode.PASS_TYPE_INVALID);
-        }
         if (!PassApply.applyableType(passType)) {
-            // 七值之一但需主办方发放：给出更准确的提示
-            if (Pass.TYPE_STAFF.equals(passType)) {
-                throw new BizException(CTicketErrorCode.PASS_STAFF_BY_ORGANIZER_ONLY);
-            }
             throw new BizException(CTicketErrorCode.PASS_TYPE_INVALID);
         }
-        // 1.5 志愿者申证守卫（BR-VOL-006）：须有档案且在册；不自动建档（避免脏档）
+        // 1.5 志愿者申证守卫（BR-VOL-006，2026-10-20 重写）
+        //
+        //     VOLUNTEER 证的新语义：只发给「够资深（SENIOR）+ 本届不执勤」、
+        //     想以**观众身份**入场的志愿者。志愿者招募报名本身不再产生证
+        //     （执勤者签到成功后走 STAFF 通道，见 PassIssueService），
+        //     所以「有档案」不再是唯一门槛，下面三条缺一不可。
         if (PassApply.PASS_TYPE_VOLUNTEER.equals(passType)) {
             VolunteerProfile volunteerProfile = volunteerProfileService.findByUserId(userId);
+            // 守卫 ①：须有在册档案（C 端不自动建档，无档案说明从未服务过）
             if (volunteerProfile == null) {
                 throw new BizException(VolunteerErrorCode.APPLY_NEED_PROFILE);
             }
-            if (VolunteerProfile.STATUS_BLACKLISTED.equals(volunteerProfile.getStatus())) {
+            if (!VolunteerProfile.isActive(volunteerProfile)) {
                 throw new BizException(VolunteerErrorCode.PROFILE_BLACKLISTED);
+            }
+            // 守卫 ②：等级须为 SENIOR（累计有效出勤 ≥ volunteer.elite_threshold）
+            if (!VolunteerProfile.LEVEL_SENIOR.equals(
+                    volunteerProfileService.level(volunteerProfile))) {
+                throw new BizException(VolunteerErrorCode.NOT_SENIOR);
+            }
+            // 守卫 ③：本届已在执勤名单 → 应凭签到发放的 STAFF 证走 staff 通道，
+            //          不能再领一张观众证（否则同一届会出现两种身份）
+            if (volunteerProfileService.isOnDutyInEvent(userId, command.eventId())) {
+                throw new BizException(VolunteerErrorCode.ON_DUTY_THIS_EVENT);
             }
         }
 
@@ -203,19 +211,51 @@ public class PassService {
         }
 
         // 5. 非终态申请（BR-PASS-002：同活动同类型仅 1 条非终态）
-        Long pending = passApplyMapper.selectCount(new LambdaQueryWrapper<PassApply>()
+        //
+        //    ★ 2026-10-20：C 端独立的重提端点（API-C-110）已删除，所以这里必须
+        //    把「退回后重提」合并进来，否则运营退回一次，用户就再也申不了
+        //    （RETURNED 属非终态会阻断新申请，而前端又没有第二个入口）。
+        //
+        //    现在的语义：档案页点「申证」= 新建（无记录）或**复用退回单重提**。
+        //    复用而不是新建，是为了让管理端的申证列表不出现同一届多条废单。
+        PassApply last = passApplyMapper.selectOne(new LambdaQueryWrapper<PassApply>()
                 .eq(PassApply::getUserId, userId)
                 .eq(PassApply::getEventId, command.eventId())
                 .eq(PassApply::getPassType, passType)
-                .in(PassApply::getAuditStatus, PassApply.NON_FINAL_AUDIT_STATUSES));
-        if (pending != null && pending > 0) {
-            throw new BizException(CTicketErrorCode.PASS_DUPLICATE_APPLY);
+                .in(PassApply::getAuditStatus, PassApply.NON_FINAL_AUDIT_STATUSES)
+                .orderByDesc(PassApply::getCreatedAt)
+                .orderByDesc(PassApply::getId)
+                .last("LIMIT 1"));
+        if (last != null) {
+            if (!PassApply.AUDIT_RETURNED.equals(last.getAuditStatus())) {
+                // PENDING：重复点击 / 弱网重试，直接拒绝（已有幂等键在网关层兜底）
+                throw new BizException(CTicketErrorCode.PASS_DUPLICATE_APPLY);
+            }
+            int used = last.getReturnCount() == null ? 0 : last.getReturnCount();
+            int max = maxResubmit();
+            if (used >= max) {
+                throw new BizException(CTicketErrorCode.PASS_RESUBMIT_LIMIT_EXCEEDED, max);
+            }
+            last.setAuditStatus(PassApply.AUDIT_PENDING);
+            last.setReturnCount(used + 1);
+            // 清空上一轮的结论，避免前端同时显示「已退回：xxx」与「审核中」
+            last.setAuditOpinion(null);
+            last.setAuditTime(null);
+            last.setAuditorId(null);
+            last.setAuditorName(null);
+            if (command.formData() != null) {
+                last.setFormData(command.formData());
+            }
+            last.setUpdatedBy(userId);
+            passApplyMapper.updateById(last);
+            return toApplyListItem(last);
         }
 
-        // 6. 材料校验（按类型）
-        validateMaterials(passType, command.materials());
-
-        // 7. 落库（PENDING）
+        // 6. 落库（PENDING）
+        //
+        //    ⚠️ 2026-10-20：原来这里有一条「材料校验（按类型）」——COSER 需 PHOTO、
+        //    摄影师需 PORTFOLIO。收窄为仅 VOLUNTEER 后该分支不可达（志愿者无材料要求），
+        //    已随 validateMaterials / hasMaterial 一并删除。
         PassApply apply = new PassApply();
         apply.setApplyNo(generateApplyNo());
         apply.setUserId(userId);
@@ -231,9 +271,6 @@ public class PassService {
         apply.setCreatedBy(userId);
         apply.setUpdatedBy(userId);
         passApplyMapper.insert(apply);
-
-        // 8. 材料落 signup_material（与报名材料同构，故复用同表）
-        saveMaterials(userId, apply, command.materials());
 
         return toApplyListItem(apply);
     }
@@ -285,16 +322,39 @@ public class PassService {
      * 通行证状态中文名（<b>独立三值</b>）。
      *
      * <p>刻意不处理 USED —— 通行证<b>无此状态</b>，核验后仍停留 UNUSED（BR-PASS-008）。
+     *
+     * <p>⚠️ <b>UNUSED 的文案是「有效」不是「待使用」</b>（2026-10-20 口径修正）：
+     * 通行证是<b>资格凭证</b>而非可消耗票据 —— 不存在票券那种「用一次即消耗」的动作，
+     * UNUSED 永远不会变成「已使用」。「待使用」是 ticket 六值里的词，
+     * 搬到通行证上会让用户以为「有个使用次数在等着被扣」。
      */
     public static String statusText(String status) {
         if (status == null) {
             return null;
         }
         return switch (status) {
-            case Pass.STATUS_UNUSED -> "待使用";
+            case Pass.STATUS_UNUSED -> "有效";
             case Pass.STATUS_EXPIRED -> "已失效";
             case Pass.STATUS_VOIDED -> "已作废";
             default -> status;
+        };
+    }
+
+    /**
+     * 通行证来源中文名（V7 新增，三值）。
+     *
+     * <p>颜色不是业务语义，所以文案刻意用「谁发的」而不是「什么状态」：
+     * 运营在发放记录页看到「报名发放」就知道这张证没经过申证审核。
+     */
+    public static String sourceText(String source) {
+        if (source == null) {
+            return null;
+        }
+        return switch (source) {
+            case Pass.SOURCE_APPLY -> "用户申证";
+            case Pass.SOURCE_SIGNUP -> "报名发放";
+            case Pass.SOURCE_ADMIN -> "主办方直发";
+            default -> source;
         };
     }
 
@@ -332,43 +392,6 @@ public class PassService {
         return pass;
     }
 
-    /**
-     * API-C-110：通行证申请退回后重新提交（{@code RETURNED → PENDING}）。
-     *
-     * <p>与报名重提（API-C-103）同一套约束：只有 {@code RETURNED} 能重提、
-     * 受 {@code pass.max_resubmit} 次数限制。区别在于状态码字段是
-     * {@code audit_status} 而非 {@code status}（通行证申请用审核状态语义）。
-     *
-     * <p>重提后<b>清空上一次的审核结论</b>，避免前端同时展示
-     * 「已退回：作品不清晰」与「审核中」两种互相矛盾的状态。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public PassApplyListItem resubmit(Long userId, Long applyId, String formData) {
-        PassApply apply = passApplyMapper.selectById(applyId);
-        if (apply == null || !userId.equals(apply.getUserId())) {
-            throw new BizException(CTicketErrorCode.PASS_NOT_FOUND);
-        }
-        if (!PassApply.AUDIT_RETURNED.equals(apply.getAuditStatus())) {
-            throw new BizException(CTicketErrorCode.PASS_RESUBMIT_NOT_ALLOWED);
-        }
-        int max = maxResubmit();
-        int used = apply.getReturnCount() == null ? 0 : apply.getReturnCount();
-        if (used >= max) {
-            throw new BizException(CTicketErrorCode.PASS_RESUBMIT_LIMIT_EXCEEDED, max);
-        }
-        if (formData == null || formData.isBlank()) {
-            throw new BizException(CTicketErrorCode.PASS_COSER_MATERIAL_MISSING);
-        }
-
-        apply.setFormData(formData);
-        apply.setAuditStatus(PassApply.AUDIT_PENDING);
-        apply.setReturnCount(used + 1);
-        apply.setAuditOpinion(null);
-        apply.setAuditTime(null);
-        passApplyMapper.updateById(apply);
-        return toApplyListItem(apply);
-    }
-
     private PassListItem toListItem(Pass pass) {
         Event event = eventMapper.selectById(pass.getEventId());
         // qrAvailable：有效期内 + UNUSED。EXPIRED（有效期自然届满）与 VOIDED（被吊销）
@@ -404,67 +427,9 @@ public class PassService {
                 apply.getAuditOpinion(),
                 apply.getReturnCount() == null ? 0 : apply.getReturnCount(),
                 canResubmit, apply.getPassId(), apply.getAuditTime(), apply.getCreatedAt(),
-                listMaterials(apply.getId()));
-    }
-
-    /** 材料缩略列表（无签名 URL）。 */
-    private List<PassApplyListItem.PassMaterialItem> listMaterials(Long passApplyId) {
-        // 通行证的材料与报名材料同构落在 signup_material，
-        // 但报名记录 id 与申请单 id 是不同命名空间，故此处按 user_id + 类型前缀匹配会不准确 ——
-        // 为避免误取，材料详情随详情接口返回，列表不重复查库
-        return List.of();
-    }
-
-    /** 材料按类型校验（BR-PASS-003 / 004）。 */
-    private void validateMaterials(String passType,
-                                   List<PassApplyCommand.PassMaterialCommand> materials) {
-        boolean hasPhoto = hasMaterial(materials, MATERIAL_PHOTO);
-        boolean hasPortfolio = hasMaterial(materials, MATERIAL_PORTFOLIO);
-        if (PassApply.PASS_TYPE_COSER_FREE.equals(passType) && !hasPhoto) {
-            throw new BizException(CTicketErrorCode.PASS_COSER_MATERIAL_MISSING);
-        }
-        if (PassApply.PASS_TYPE_OFFICIAL_PHOTOGRAPHER.equals(passType) && !hasPortfolio) {
-            throw new BizException(CTicketErrorCode.PASS_PHOTOGRAPHER_MATERIAL_MISSING);
-        }
-    }
-
-    private boolean hasMaterial(List<PassApplyCommand.PassMaterialCommand> materials, String type) {
-        if (materials == null) {
-            return false;
-        }
-        return materials.stream().anyMatch(m -> m != null && type.equals(m.materialType())
-                && m.fileUrl() != null && !m.fileUrl().isBlank());
-    }
-
-    /** 材料落库（{@code signup_material}：报名与通行证材料同构）。 */
-    private void saveMaterials(Long userId, PassApply apply,
-                               List<PassApplyCommand.PassMaterialCommand> materials) {
-        if (materials == null || materials.isEmpty()) {
-            return;
-        }
-        int sort = 0;
-        for (PassApplyCommand.PassMaterialCommand command : materials) {
-            if (command == null || command.fileUrl() == null || command.fileUrl().isBlank()) {
-                continue;
-            }
-            SignupMaterial material = new SignupMaterial();
-            // signup_material.signup_record_id 为 NOT NULL，通行证材料借用申请单 id 占位；
-            // 同一活动下 id 唯一，不会与真实报名记录冲突
-            material.setSignupRecordId(apply.getId());
-            material.setUserId(userId);
-            material.setMaterialType(command.materialType() == null
-                    ? MaterialType.OTHER : command.materialType());
-            material.setMaterialName(normalize(command.materialName(), 255));
-            material.setFileUrl(command.fileUrl());
-            material.setFileName(normalize(command.fileName(), 255));
-            material.setFileSize(command.fileSize());
-            material.setFileType(command.fileType());
-            material.setSort(command.sort() == null ? sort : command.sort());
-            material.setCreatedBy(userId);
-            material.setUpdatedBy(userId);
-            signupMaterialMapper.insert(material);
-            sort++;
-        }
+                // 2026-10-20：志愿者申证无材料要求，列表恒为空。
+                // 历史 COSER 申请单的材料仍在 signup_material，管理端详情接口照旧可读。
+                List.of());
     }
 
     /** 今日是否已核验（按天多次核验场景）。 */
@@ -499,28 +464,7 @@ public class PassService {
      */
     public static final String ACTION_VIEW_QR = "VIEW_QR";
 
-    /** 报名 / 通行证材料类型常量（两处同构，避免各写一份）。 */
-    public static final class MaterialType {
-        /** 身份证件 */
-        public static final String ID_CARD = "ID_CARD";
-
-        /** 个人照片 / cos 作品 */
-        public static final String PHOTO = "PHOTO";
-
-        /** 工作或任职证明 */
-        public static final String WORK_PROOF = "WORK_PROOF";
-
-        /** 作品集 */
-        public static final String PORTFOLIO = "PORTFOLIO";
-
-        /** 其他 */
-        public static final String OTHER = "OTHER";
-
-        private MaterialType() {
-        }
-    }
-
-    /** 供核销端复用：生成通行证二维码（管理端发放通行证时调用）。 */
+    /** 供核销端复用：生成通行证二维码（管理端发放 / 报名发证 / 打印实体证时调用）。 */
     public String signPassQrToken(String passNo, int qrVersion, LocalDateTime validEnd) {
         long expireEpoch = validEnd == null ? 0L : validEnd.atZone(ZONE).toEpochSecond();
         return qrTokenService.signPass(passNo, qrVersion, expireEpoch);

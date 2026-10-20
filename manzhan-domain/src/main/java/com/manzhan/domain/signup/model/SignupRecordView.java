@@ -27,7 +27,8 @@ import java.util.List;
  * @param checkinTime    签到时间
  * @param realnameMask   姓名脱敏（项目要求实名时非空）
  * @param notifyStatus   订阅消息推送状态
- * @param formData       表单值（详情接口返回；列表可省略）
+ * @param formData       表单值（详情接口返回；库内原始 JSON 字符串，解析在 api-c 控制器层）
+ * @param formSchema     报名表单字段定义原始 JSON（详情接口返回；解析在 api-c 控制器层）
  * @param materials      材料列表（详情接口返回）
  */
 public record SignupRecordView(
@@ -50,6 +51,7 @@ public record SignupRecordView(
         String realnameMask,
         String notifyStatus,
         String formData,
+        String formSchema,
         List<MaterialView> materials) {
 
     /**

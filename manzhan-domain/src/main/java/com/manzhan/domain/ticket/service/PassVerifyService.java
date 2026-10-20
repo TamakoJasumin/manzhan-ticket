@@ -289,7 +289,14 @@ public class PassVerifyService {
                 verifiedToday(pass));
     }
 
-    /** 今日是否已核验（按 Asia/Shanghai 自然日；对应 C 端「今日已核验」徽标）。 */
+    /**
+     * 今日是否已核验（按 Asia/Shanghai 自然日）。
+     *
+     * <p><b>仅服务管理端核销台</b>：工作人员需要知道「这个人今天扫过了没有」。
+     * C 端**刻意不展示**核验痕迹 —— 通行证是资格，没有「用几次」的概念，
+     * 向持证人展示 verify_count / 今日已核验会引发「是不是按次扣」的误解
+     * （2026-10-20 用户口径，C 端 detail 已 removing 核验记录分区）。
+     */
     private boolean verifiedToday(Pass pass) {
         if (pass.getLastVerifyTime() == null) {
             return false;

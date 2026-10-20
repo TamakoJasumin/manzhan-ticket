@@ -794,16 +794,30 @@
 > **只返回身份不改状态**（BR-PASS-008 明确：通行证核验是「只认身份不改状态」，
 > `pass.status` 因此只有 `UNUSED` / `EXPIRED` / `VOIDED` **三值**，无 `USED`）。
 
-### 4.18 `/pass-applies/**` 通行证申证审核（**V2 新增**，2026-10-13）
+### 4.18 `/pass-applies/**` 通行证申证审核（**V2 新增**，2026-10-13；**V7 收窄**）
 
-> 补齐既有闭环缺口：此前 `pass_apply` 只有 C 端提交（API-C-038），管理端无审核 / 发证端点
-> —— COSER 自由行与官方摄影师的审核缺口一并补齐。业务规则见 `BUSINESS-RULES.md` §4.10 BR-VOL。
+> 补齐既有闭环缺口：此前 `pass_apply` 只有 C 端提交（API-C-038），管理端无审核 / 发证端点。
+> **2026-10-20 起本组只服务 `VOLUNTEER`**：COSER / 摄影师改由「报名审核通过即发证」
+> （BR-PASS-012），不再产生申请单；执勤志愿者签到后发 `STAFF` 证，同样不经此处。
+> 业务规则见 `BUSINESS-RULES.md` §4.9 BR-PASS / §4.10 BR-VOL。
 
 | 编号 | 方法 | 路径 | 用途 | 权限 | 错误码 |
 |---|---|---|---|---|---|
 | API-PASS-02 | GET | `/pass-applies` | 申证分页（`eventId` / `passType` / `auditStatus` 精确、`realnameMask` 模糊；VOLUNTEER 行带 `quickLane` 老志愿者快速通道标记——实时计算不落库） | `adm:pass:apply:list` | — |
-| API-PASS-02 | GET | `/pass-applies/{id}` | 申证详情（含材料元数据；预览 / 下载走 SIG-08/09 签名 URL 通道） | `adm:pass:apply:detail` | `40914` |
+| API-PASS-02b | GET | `/pass-applies/summary` | **统计（V7 新增）**：按 `eventId` + `passType` 返回 `approved / pending / returned / rejected` 四个计数。**刻意不接收 `auditStatus`** —— 列表默认筛 `PENDING`，若统计跟着筛「已通过」恒为 0 | `adm:pass:apply:list` | — |
+| API-PASS-02 | GET | `/pass-applies/{id}` | 申证详情（含材料元数据；**V7 起 `VOLUNTEER` 额外内嵌志愿者档案 `volunteer` 与最近 10 条出勤 `attendance`**） | `adm:pass:apply:detail` | `40914` |
 | API-PASS-03 | POST | `/pass-applies/{id}/audit` | 审核：`action ∈ {APPROVED, RETURNED, REJECTED}`；退回 / 未通过 `opinion` 必填；**APPROVED 同事务发证**（`valid_end = event.end_time`，`uk_pass_apply` 幂等——重复审核返回既有证；`physicalPassNo` 可选，`uk_pass_physical` 重号报 `40917`） | `adm:pass:audit` | `40914` / `40915` / `40916` / `40917` |
+
+### 4.18b `/passes` 通行证发放记录（**V7 新增**，只读）
+
+> 存在的理由：报名直发的三类证（COSER / 摄影师 / 执勤志愿者 STAFF）不再进 `pass_apply`，
+> 申证审核台看不到它们。没有这个入口，发证就是黑盒 —— 线下对账只能连库查。
+
+| 编号 | 方法 | 路径 | 用途 | 权限 | 错误码 |
+|---|---|---|---|---|---|
+| API-PASS-04 | GET | `/passes` | 发放记录分页：`eventId` / `type` / `status` 精确，`keyword` 模糊匹配 `passNo` 或 `realnameMask`。返回含 `source`（APPLY 申证 / SIGNUP 报名 / ADMIN 直发）、`physicalPassNo`、`verifyCount`。**只读**，不提供「凭空建证」的写入口 | `adm:pass:list` | — |
+| API-PASS-05 | GET | `/passes/{id}/card` | **实体证制卡（2026-10-20 新增）**：返回卡面物料 `passNo / typeText / eventTitle / realnameMask / orgName / validStart / validEnd / status / qrPngBase64`。`qrPngBase64` 是服务端用 ZXing 渲染的二维码 PNG（内容 = `pass.qr_token`），**token 不下发给前端**。已作废（VOIDED）的证拒绝打印 | `adm:pass:list` | `40002` / `40906` |
+| API-PASS-05 | POST | `/passes/cards` | 批量制卡：body `{ ids: [...] }`，按入参顺序返回，单次上限 100 张；任一张已作废则整批拒绝 | `adm:pass:list` | `40002` |
 
 ### 4.19 `/volunteers/**` 志愿者档案管理（**V2 新增**，2026-10-13）
 
@@ -3173,10 +3187,12 @@
 |---|---|---|---|
 | `eventId` | bigint | 是 | 所属活动 |
 | `name` | string | 是 | 项目名称（≤128） |
+| `category` | string | 否 | **报名类别（V7 新增）**：`NORMAL` 普通 / `VOLUNTEER` 志愿者招募；空 = 保持原值（新建走库默认 `NORMAL`）。此前该字段无入口，导致管理端建不出志愿者招募项 |
+| `grantPassType` | string | 否 | **通过后发证类型（V7 新增，BR-PASS-012）**：空 = 不发证；`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER`（报名审核通过后发）；`STAFF`（现场签到后发）。**不接受 `VOLUNTEER`** —— 该类型只走档案页逐届申证 |
 | `coverUrl` | string | 否 | 项目封面 |
 | `description` | string | 否 | 项目说明 |
 | `formSchema` | object | 否 | **报名表单字段定义**（JSON：字段名/类型/必填/选项），C 端据此渲染 |
-| `requireRealname` | boolean | 否 | 是否要求实名，默认 `false` |
+| `requireRealname` | boolean | 否 | 是否要求实名，默认 `false`。**`grantPassType` 非空时必须为 `true`**（`pass.realname_id` NOT NULL，缺实名发不出证） |
 | `requireMaterial` | boolean | 否 | 是否要求上传材料，默认 `false` |
 | `materialDesc` | string | 否 | 材料要求说明 |
 | `quota` | int | 否 | 名额上限（`null` = 不限） |
@@ -3191,7 +3207,10 @@
 { "code": 0, "message": "success", "data": { "id": 9002, "status": "DRAFT" }, "traceId": "b5c6d7e8f90a1b2c" }
 ```
 
-**错误码**：`40002`（时间/JSON 非法）
+**错误码**：`40002`（时间/JSON 非法 / 发证配置非法）
+- 配置发证但 `requireRealname != true` → 「配置发证的报名项必须要求实名（通行证需绑定实名信息）」
+- `grantPassType = STAFF` 但 `category != VOLUNTEER` → 「工作人员证仅适用于志愿者招募项」
+- `grantPassType` 不在白名单（含误传 `VOLUNTEER`）→ 「发证类型不合法：仅支持 COSER_FREE / OFFICIAL_PHOTOGRAPHER / STAFF」
 
 #### API-SIG-03 编辑报名项目
 
@@ -4526,10 +4545,10 @@
 | `message_report.reason_type` | `TRADE` 交易内容 / `AD` 广告 / `ABUSE` 辱骂 / `PORN` 色情 / `FRAUD` 诈骗 / `OTHER` |
 | `user.status` | `NORMAL` 正常 / `BANNED` 已封禁 / `CANCELLED` 已注销 |
 | `pass.type` | `COSER_FREE` COSER 自由行 / `OFFICIAL_PHOTOGRAPHER` 官方摄影师 / `STAFF` 工作人员 / `VOLUNTEER` 志愿者（**V2 自 STAFF 拆分**）/ `EXHIBITOR` 摊位摊主与参展商 / `PARTNER` 合作伙伴 / `GUEST` 嘉宾 / `PRESS` 媒体（八类**一律免门票**；其中五类由主办方直接发放，`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `VOLUNTEER` 走审核） |
-| `pass.status`（**独立三值**） | `UNUSED` 待使用 / `EXPIRED` 已失效 / **`VOIDED` 已作废**（通行证**不可转让**，故不含 `TRANSFERRING`/`TRANSFERRED`；**核验不改状态**，故不含 `USED`） |
+| `pass.status`（**独立三值**） | `UNUSED` **有效**（⚠️ 不是「待使用」：通行证是资格，不是可消耗票据，核验不改状态，UNUSED 永远不会变「已使用」）/ `EXPIRED` 已失效 / **`VOIDED` 已作废**（通行证**不可转让**，故不含 `TRANSFERRING`/`TRANSFERRED`；**核验不改状态**，故不含 `USED`） |
 | `pass_apply.audit_status` | `PENDING`/`APPROVED`/`RETURNED`/`REJECTED` |
 | `transfer_record.status` | `PENDING` 待领取 / `CLAIMED` 已领取 / `CANCELLED` 已取消 / `EXPIRED` 已过期 |
-| `banner.position` | `HOME_TOP`/`EVENT_DETAIL`/`SIGNUP_TOP` |
+| `banner.position` | `HOME_TOP`（**2026-10-20 起仅此一值**，V6；`EVENT_DETAIL`/`SIGNUP_TOP` 移除——前者已由 `event_image` 详情图集接管、后者历史无消费方） |
 | `banner.jump_type` | `EVENT`/`URL`/`PAGE`/`NONE` |
 | `banner.status` | `ONLINE` / `OFFLINE` |
 | `cms_config.group` | `AGREEMENT`/`CUSTOMER_SERVICE`/`PAGE`/`ANNOUNCEMENT`/`PAY` |
@@ -7158,7 +7177,7 @@ GET /api/events/1880011223344556677/signup-items
 |---|---|---|---|---|---|
 | `signupItemId` | string | 是 | `1880011223344590001` | 报名项目 ID | 存在且 `SIGNING`（`BR-SIG-002`） |
 | `realnameId` | string | 条件 | `1880011223344559001` | 实名 ID；项目 `requireRealname = true` 时必填 | `BR-SIG-004` |
-| `formData` | object | 是 | `{"skill":"摄影"}` | 表单提交值，键与 `formSchema.fieldKey` 对应 | 按 schema 逐项校验（`BR-SIG-004`） |
+| `formData` | string | 是 | `"{\"skill\":\"摄影\"}"` | 表单提交值，键与 `formSchema.fieldKey` 对应；**按约定为 JSON 文本字符串**（前端 `JSON.stringify` 后发送，后端 `SignupSubmitRequest.formData` 为 String） | 按 schema 逐项校验（`BR-SIG-004`） |
 | `materials` | array | 条件 | — | 材料数组；项目 `requireMaterial = true` 时至少 1 项 | `BR-SIG-005` |
 
 **`materials[]` 元素**
@@ -7194,7 +7213,7 @@ X-Idempotency-Key: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
 {
   "signupItemId": "1880011223344590001",
   "realnameId": "1880011223344559001",
-  "formData": { "skill": "摄影与日语翻译" },
+  "formData": "{\"skill\": \"摄影与日语翻译\"}",
   "materials": [
     { "materialType": "ID_CARD", "materialName": "身份证正面", "fileUrl": "https://oss.manzhan.example.com/signup/a1.jpg", "fileName": "idcard.jpg", "fileSize": 204800, "fileType": "IMAGE", "sort": 0 },
     { "materialType": "PHOTO", "materialName": "个人近照", "fileUrl": "https://oss.manzhan.example.com/signup/a2.jpg", "fileName": "photo.jpg", "fileSize": 180000, "fileType": "IMAGE", "sort": 1 }
@@ -7391,7 +7410,8 @@ Authorization: Bearer <accessToken>
 | `status` | string | 报名状态 |
 | `statusText` | string | 状态中文名 |
 | `realnameId` / `realnameMask` | string | 实名 ID / 姓名脱敏 |
-| `formData` | object | 表单提交值 |
+| `formData` | object | 表单提交值（**2026-10-20 起**由库内 JSON 文本解析为对象下发，键与 `formSchema.fieldKey` 对应；此前误传 JSON 字符串，前端 `formData[fieldKey]` 会得到 `undefined`） |
+| `formSchema` | array | 报名表单字段定义（与 C-023 同结构，含 `fieldKey`/`label`/`fieldType` 等），前端据此直接按中文 label 渲染动态字段，无需再回查 C-023 |
 | `materials` | array | 已上传材料（`materialId`/`materialType`/`materialName`/`fileUrl`/`fileType`/`fileSize`） |
 | `auditOpinion` | string | 审核意见 |
 | `auditorName` | string | 审核人姓名快照（可空） |
@@ -7428,7 +7448,11 @@ Authorization: Bearer <accessToken>
     "statusText": "已退回",
     "realnameId": "1880011223344559001",
     "realnameMask": "张*",
-    "formData": { "skill": "摄影与日语翻译" },
+    "formData": { "serviceDate": "2026-11-14", "skill": "摄影与日语翻译" },
+    "formSchema": [
+      { "fieldKey": "serviceDate", "label": "可服务日期", "fieldType": "DATE", "required": true, "options": [], "placeholder": "请选择可服务日期", "maxLength": null, "maxCount": null },
+      { "fieldKey": "skill", "label": "特长", "fieldType": "TEXTAREA", "required": false, "options": [], "placeholder": "如：摄影、日语翻译", "maxLength": 200, "maxCount": null }
+    ],
     "materials": [
       { "materialId": "1880011223344610001", "materialType": "ID_CARD", "materialName": "身份证正面", "fileUrl": "https://oss.manzhan.example.com/signup/a1.jpg", "fileType": "IMAGE", "fileSize": 204800 }
     ],
@@ -7691,6 +7715,13 @@ Authorization: Bearer <accessToken>
 | `canPublish` | boolean | 当前是否可发布（登录 + 活动未 `FINISHED`；游客为 `false`） |
 | `list` | array | 留言列表（**仅 `VISIBLE`**，置顶优先，时间倒序） |
 | `total` / `pageNum` / `pageSize` / `hasNext` | — | 分页字段 |
+
+> **实现口径（2026-10-20 补记）**：`notice` 取自配置 `manzhan.c.message.notice`
+> （`CommonProperties.C.Message#notice`，取值即 `BR-MSG-005` 冻结文案，可运维覆盖）；
+> `canPublish` = **已登录 且 活动未 `FINISHED`**，活动状态由
+> `MessagePublishService#boardOpen` 判定（与发布接口 `40805` 的拦截谓词**同一个方法**，
+> 保证「列表说能发、发布就能发」）。前端**不可**用 `canPublish` 判「活动已结束」——
+> 游客态它恒为 `false`，只读态应由 `GET /api/events/{id}` 的 `status` 派生。
 
 **`list[]` 元素**
 
@@ -8124,7 +8155,7 @@ Authorization: Bearer <accessToken>
 | `status` | string | 否 | — | `UNUSED` | `UNUSED`/`EXPIRED`/`VOIDED`（**通行证为独立三值枚举，不复用 `ticket.status`；本期不可转让，无 `TRANSFERRING`/`TRANSFERRED`；核验不改状态，无 `USED`**） |
 | `type` | string | 否 | — | `COSER_FREE` | `COSER_FREE`/`OFFICIAL_PHOTOGRAPHER`/`STAFF`/`EXHIBITOR`/`PARTNER`/`GUEST`/`PRESS` |
 
-**Tab 对应**：全部；待使用 `UNUSED`；已使用 `USED`；已失效 `EXPIRED` **与** `VOIDED` **两者均归入此 Tab**。
+**Tab 对应**：全部；**有效** `UNUSED`（⚠️ 不叫「待使用」：通行证是资格，无「使用」动作）；已使用 `USED`；已失效 `EXPIRED` **与** `VOIDED` **两者均归入此 Tab**。
 
 **响应参数（`data`，分页结构）**
 
@@ -8174,7 +8205,7 @@ Authorization: Bearer <accessToken>
         "validStart": "2026-11-15 09:00:00",
         "validEnd": "2026-11-16 18:00:00",
         "status": "UNUSED",
-        "statusText": "待使用",
+        "statusText": "有效",
         "actions": ["VIEW_QR"]
       }
     ],
@@ -8227,6 +8258,9 @@ Authorization: Bearer <accessToken>
 | `firstVerifyTime` / `lastVerifyTime` | string | 首次 / 最近核验时间 |
 | `revokeReason` | string | 吊销原因（可空） |
 | `qrAvailable` | boolean | 当前是否可出示核验（有效期内 + `UNUSED`） |
+| `verifiedToday` | boolean | 今日是否已核验过（按天多次核验场景；**仅管理端核销台消费**，C 端刻意不展示——通行证是资格，无「用几次」概念；2026-10-20 补登记，领域层早已计算） |
+| `physicalPassNo` | string | 实体通行证编号（仅实体证持有人有值；null = 待现场领取实体证；2026-10-20 补登记） |
+| `entryCredentialNote` | string | 固定提示「电子通行证仅用于现场人证一致性核验，入场请凭实体通行证」（后端下发，前端须展示；2026-10-20 补登记） |
 
 **请求示例**
 
@@ -8258,12 +8292,15 @@ Authorization: Bearer <accessToken>
     "validStart": "2026-11-15 09:00:00",
     "validEnd": "2026-11-16 18:00:00",
     "status": "UNUSED",
-    "statusText": "待使用",
+    "statusText": "有效",
     "verifyCount": 0,
     "firstVerifyTime": null,
     "lastVerifyTime": null,
     "revokeReason": null,
-    "qrAvailable": true
+    "qrAvailable": true,
+    "verifiedToday": false,
+    "physicalPassNo": "PH2026-SD-0117",
+    "entryCredentialNote": "电子通行证仅用于现场人证一致性核验，入场请凭实体通行证"
   },
   "traceId": "8f3a1c9e4b7d4e2f"
 }
@@ -8275,7 +8312,19 @@ Authorization: Bearer <accessToken>
 
 ---
 
-#### API-C-038 通行证申请提交
+#### API-C-038 通行证申请提交（**2026-10-20 已删除**）
+
+> ❌ **端点已移除**：`POST /api/pass-applies` 不再存在，小程序 `services/pass.js#apply`
+> 同步删除。COSER / 官方摄影师改由**报名审核通过后自动发证**（BR-PASS-012），
+> 老志愿者观众证走 `POST /api/volunteer/pass-apply`（API-VOL-C-03）。
+>
+> 删除而不是保留的理由：C 端已无任何入口会调用它，留着等于给「绕过报名直接拿证」
+> 留一条后门；而且它的 `passType` 白名单已收窄为单值 `VOLUNTEER`，与
+> `/api/volunteer/pass-apply` 完全重复。
+>
+> 历史申请单不受影响：`GET /api/pass-applies`（API-C-039）仍可查询。
+>
+> 本节以下内容仅作**历史契约留档**，不再有效。
 
 | 项 | 内容 |
 |---|---|
@@ -8283,7 +8332,7 @@ Authorization: Bearer <accessToken>
 | 名称 | 通行证申请提交 |
 | 方法 + 路径 | `POST /api/pass-applies` |
 | 需求编号 | ME-009 |
-| 业务规则 | `BR-PASS-002`（一活动一类型一份）、`003`（COSER_FREE 材料）、`004`（OFFICIAL_PHOTOGRAPHER 材料）、`005`（`STAFF`/`EXHIBITOR`/`PARTNER`/`GUEST`/`PRESS` 五类不面向 C 端申请，由主办方直接发放）、`006`（审核流）、`009`（七类持证人一律免门票） |
+| 业务规则 | `BR-PASS-002`（一活动一类型一份）、`003`（COSER_FREE 材料）、`004`（OFFICIAL_PHOTOGRAPHER 材料）、`005`（`STAFF`/`EXHIBITOR`/`PARTNER`/`GUEST`/`PRESS` 五类不面向 C 端申请，由主办方直接发放）、`006`（审核流）、`009`（八类持证人一律免门票） |
 | 鉴权 | 需登录 + **需实名** |
 | 前置条件 | 未持有该活动同类型有效通行证；无同项目非终态申请 |
 
@@ -8751,7 +8800,7 @@ SIGNUP
 
 | 接口编号 | 方法 | 路径 | 用途 | 需求编号 | 优先级 |
 |---|---|---|---|---|---|
-| API-C-101 | GET | `/api/banners` | 首页 / 活动详情 Banner 轮播（按 `position` 查询） | TIC-001 | P1 |
+| API-C-101 | GET | `/api/banners` | 首页全局宣传位轮播（按 `position` 查询；**2026-10-20 起仅 `HOME_TOP`**，V6） | TIC-001 | P1 |
 | API-C-102 | GET | `/api/events/{id}/announcement` | 活动级公告（高频变更，与 `cms_config` 区分） | TIC-005 | P1 |
 | API-C-103 | PUT | `/api/signup-records/{id}` | 报名退回后重新提交（`RETURNED → PENDING`，限 `signup.max_resubmit` 次） | SIG-007 | P1 |
 | API-C-104 | POST | `/api/signup-records/{id}/checkin` | 现场自助签到（`checked_in=0` 且 `APPROVED`） | SIG-008 | P1 |
@@ -8777,6 +8826,7 @@ SIGNUP
 | API-C-124 | GET | `/api/volunteer/pass-applies` | 我的志愿者申证进度（等价 API-C-039 `passType=VOLUNTEER` 过滤视图） | ME-VOL-01 | P1 |
 | API-C-125 | GET | `/api/dict?codes=a,b,c` | **批量**通用字典项（2026-10-13 新增）。返回 `{dictCode: [{value,label}]}`；未知编码返回空数组不报错 | SYS-004 | P1 |
 | API-C-126 | GET | `/api/redeem/records` | 我的兑换记录（本人已使用的兑换码：批次名 / 券名 / 兑换时间，分页；2026-10-16 新增） | ME-011 | P1 |
+| API-C-127 | GET | `/api/volunteer/attendance` | 我的出勤档案（有效出勤流水分页，`attended_at` 降序，`source` 区分自助签到 / 手工补签；与管理端 `API-VOL-A-02` 同源；2026-10-21 新增，替换档案页「按届申证」区块的数据源） | ME-VOL-01 | P1 |
 > **2026-10-13 字典实装对 §4「鉴权」列的变更**：
 >
 > | 接口 | 原口径 | 现口径 | 理由 |
@@ -8800,6 +8850,11 @@ SIGNUP
 > 资格不失效不降级、每届入场仍须逐届申证（运营人工审核含到岗确认）；
 > 拉黑 = 档案整体 BLACKLISTED（禁报名志愿者、购票入场不受影响）。
 > 错误码新增 `413xx` 号段（志愿者档案）：`41301` 档案不存在 / `41302` 已拉黑 / `41303` 无档案。
+
+> **2026-10-21 出勤档案批次补登记**：新增 `API-C-127 GET /api/volunteer/attendance`（C 端出勤流水分页，
+> 复用 `VolunteerAttendanceService#pageByUser`，与管理端档案详情 `API-VOL-A-02` 同一领域服务）。
+> 同步变更：小程序 `pages/volunteer/profile` 下半区由「按届申证」改为「个人出勤档案」——
+> 申证提交端点 `API-C-123` 保留不动，C 端申证入口另行安排。`API-C-121~124` 编号与口径不变。
 
 > **2026-10-16 功能缺口收口批次补登记（优惠券抵扣 + 兑换记录）**：
 > ① `API-C-013` 请求体新增可选 `couponGrantId`（优惠券抵扣启用，响应 `discountAmount` 不再恒 0），错误码新增
@@ -8955,7 +9010,7 @@ SIGNUP
 > - **权威来源**：本节 1.1 硬约束 #4、`BUSINESS-RULES.md` §1 #4（`BR-PASS-001` / `BR-PASS-009`）、`ARCHITECTURE.md（数据模型篇）` §6 `pass.type` 八行枚举。数据库列 `pass.type VARCHAR(32)` / `pass_apply.pass_type VARCHAR(32)` 容量充足，**八值无需改列**（V2 仅对齐列注释与字典）。
 > - **修订记录**：2026-10-01 本节原仅列 3 值（漏 `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`），与上述权威来源不一致，按硬约束 #4 补齐为七值（见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1）；2026-10-13 V2 志愿者批次由七值扩为八值（+`VOLUNTEER`，`STAFF` 文案收窄为「工作人员」）。
 
-**通行证 `pass.status`（独立三值枚举，不复用 `ticket.status`）**：`UNUSED`（待使用）/ `EXPIRED`（已失效）/ `VOIDED`（已作废）。**本期通行证不可转让**，无 `TRANSFERRING` / `TRANSFERRED`；**核验不改状态**，故无「已核验」态。C 端展示 **3 个 Tab**（全部 / 待使用 / 已失效，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）。**核验详情由 `verifyCount` + `firstVerifyTime` + `lastVerifyTime` 承载**。
+**通行证 `pass.status`（独立三值枚举，不复用 `ticket.status`）**：`UNUSED`（**有效**；⚠️ 不叫「待使用」——通行证是资格，不存在票券那种「用一次即消耗」的动作，核验不改状态，UNUSED 永远不会变「已使用」）/ `EXPIRED`（已失效）/ `VOIDED`（已作废）。**本期通行证不可转让**，无 `TRANSFERRING` / `TRANSFERRED`；**核验不改状态**，故无「已核验」态。C 端展示 **3 个 Tab**（全部 / 有效 / 已失效，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）。**`verifyCount` / `firstVerifyTime` / `lastVerifyTime` 仅服务管理端核销台；C 端刻意不展示核验痕迹**（2026-10-20 用户口径：资格没有「用几次」的概念，展示「被扫了几次」会引发「按次扣」误解）。
 
 **活动 `event.status`**：`DRAFT` / `PENDING_REVIEW` / `ON_SALE` / `OFF_SHELF` / `FINISHED`（C 端仅可见 `ON_SALE`）。
 
@@ -8984,7 +9039,7 @@ SIGNUP
 | `message.status` | `PENDING` / `VISIBLE` / `HIDDEN` / `DELETED` |
 | `pass_apply.audit_status` | `PENDING` / `APPROVED` / `RETURNED` / `REJECTED` |
 | `transfer_record.status` | `PENDING` / `CLAIMED` / `CANCELLED` / `EXPIRED` |
-| `banner.position` | `HOME_TOP` / `EVENT_DETAIL` / `SIGNUP_TOP` |
+| `banner.position` | `HOME_TOP`（**2026-10-20 起仅此一值**，V6） |
 | `banner.jump_type` | `EVENT` / `URL` / `PAGE` / `NONE` |
 | `common.enable_status` | `ENABLED` / `DISABLED` |
 

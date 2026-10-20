@@ -23,7 +23,18 @@ public enum VolunteerErrorCode implements ErrorCode {
     REASON_REQUIRED(41304, "请填写原因"),
 
     /** 档案已是目标状态（重复拉黑 / 对未拉黑档案解除拉黑） */
-    STATUS_NOT_ALLOWED(41305, "档案状态不允许该操作");
+    STATUS_NOT_ALLOWED(41305, "档案状态不允许该操作"),
+
+    /**
+     * 申证前置：等级不足（BR-VOL-006 守卫 ②，V7 新增）。
+     *
+     * <p>文案里的「3 次」与冻结参数 {@code volunteer.elite_threshold = 3}（§10.1 第 40 项）
+     * 一致；若后续调整阈值，此处文案需同步（错误码是枚举，无法读配置）。
+     */
+    NOT_SENIOR(41306, "仅累计出勤满 3 次的老志愿者可申领观众通行证"),
+
+    /** 申证前置：本届在执勤名单，应凭 STAFF 证走 staff 通道（BR-VOL-006 守卫 ③，V7 新增） */
+    ON_DUTY_THIS_EVENT(41307, "您本届已在志愿者执勤名单，凭执勤证走 staff 通道");
 
     private final int code;
     private final String message;

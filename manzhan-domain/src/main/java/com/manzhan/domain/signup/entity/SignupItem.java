@@ -31,6 +31,15 @@ public class SignupItem extends BaseEntity {
      */
     private String category;
 
+    /**
+     * 联动发证类型（V7 新增列，BR-PASS-012）。
+     *
+     * <p>报名项声明「通过后发什么证」，是**唯一**的发证开关；null 表示不发（历史行为）。
+     * 取值白名单见 {@link #GRANT_ON_AUDIT} / {@link #GRANT_ON_CHECKIN}，
+     * <b>不含 VOLUNTEER</b> —— 该类型只由 pass_apply + 运营审核产生（BR-VOL-006）。
+     */
+    private String grantPassType;
+
     private String coverUrl;
     private String description;
 
@@ -79,5 +88,58 @@ public class SignupItem extends BaseEntity {
     /** 是否志愿者招募项（category 为空按旧数据视为普通项）。 */
     public static boolean isVolunteerCategory(SignupItem item) {
         return item != null && CATEGORY_VOLUNTEER.equals(item.getCategory());
+    }
+
+    // ==================== grant_pass_type 常量（V7 新增列，BR-PASS-012） ====================
+
+    /** 通过后发放 COSER 自由行证（报名审核通过时发） */
+    public static final String GRANT_COSER_FREE = "COSER_FREE";
+
+    /** 通过后发放官方摄影师证（报名审核通过时发） */
+    public static final String GRANT_OFFICIAL_PHOTOGRAPHER = "OFFICIAL_PHOTOGRAPHER";
+
+    /** 通过后发放工作人员证（**现场签到成功时**发，执勤志愿者） */
+    public static final String GRANT_STAFF = "STAFF";
+
+    /**
+     * 「审核通过即发证」的白名单。
+     *
+     * <p>这两类的资格确认点就是审核本身（资质材料在报名表单里），再让用户走一次
+     * 申证审核属于同一份材料看两遍。
+     */
+    public static final java.util.List<String> GRANT_ON_AUDIT = java.util.List.of(
+            GRANT_COSER_FREE, GRANT_OFFICIAL_PHOTOGRAPHER);
+
+    /**
+     * 「签到成功才发证」的白名单。
+     *
+     * <p>执勤志愿者的资格确认点是**到岗**（BR-VOL-003：有效出勤 = 报名通过 + 签到）。
+     * 若报名通过就发，放鸽子的人会拿到一张全展期免票证，只能事后人工吊销。
+     */
+    public static final java.util.List<String> GRANT_ON_CHECKIN = java.util.List.of(GRANT_STAFF);
+
+    /**
+     * 报名项可配置的全部发证类型（管理端下拉数据源 + 保存校验）。
+     *
+     * <p><b>刻意不含 VOLUNTEER</b>：志愿者证不随报名发放，只由档案页逐届申证 +
+     * 运营审核产生（BR-VOL-006）。若把它加进来，会出现「报名通过就拿到观众证」
+     * 与「本届执勤应走 staff 通道」两条互相打架的路径。
+     */
+    public static final java.util.List<String> GRANT_ALL = java.util.List.of(
+            GRANT_COSER_FREE, GRANT_OFFICIAL_PHOTOGRAPHER, GRANT_STAFF);
+
+    /** 本项是否「审核通过即发证」。 */
+    public boolean grantsOnAudit() {
+        return grantPassType != null && GRANT_ON_AUDIT.contains(grantPassType);
+    }
+
+    /** 本项是否「签到成功才发证」。 */
+    public boolean grantsOnCheckin() {
+        return grantPassType != null && GRANT_ON_CHECKIN.contains(grantPassType);
+    }
+
+    /** 本项是否配置了发证（任一时机）。 */
+    public boolean grantsPass() {
+        return grantPassType != null && GRANT_ALL.contains(grantPassType);
     }
 }

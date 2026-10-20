@@ -437,9 +437,9 @@ stateDiagram-v2
 | `pass.type` | `PARTNER` | 合作伙伴 |
 | `pass.type` | `GUEST` | 嘉宾 |
 | `pass.type` | `PRESS` | 媒体 |
-| `pass.status` | **独立三值**：`UNUSED` / `EXPIRED` / `VOIDED` | 待使用 / 已失效（超有效期）/ 已作废（管理端吊销），**不复用 `ticket.status`**；**核验不改状态**，故无「已核验」态（`USED` 已于 2026-09-29 删除） |
+| `pass.status` | **独立三值**：`UNUSED` / `EXPIRED` / `VOIDED` | **有效** / 已失效（超有效期）/ 已作废（管理端吊销），**不复用 `ticket.status`**；**核验不改状态**，故无「已核验」态（`USED` 已于 2026-09-29 删除）。⚠️ `UNUSED` 文案是「有效」不是「待使用」：通行证是资格，不存在票券那种「用一次即消耗」的动作（2026-10-20 口径修正） |
 
-> **通行证不可转让（用户最终裁决）**：通行证是凭资质**人工审核发放**的身份类凭证，**不允许用户间转让、不可转借**。因此 `pass.status` **不存在** `TRANSFERRING` / `TRANSFERRED`，也没有任何转让入口。C 端「我的通行证」Tab 由原六态**收敛为三态**（待使用 / 已失效 / 已作废，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）；**「已核验」Tab 已移除**（对应 `USED` 于 2026-09-29 删除）。
+> **通行证不可转让（用户最终裁决）**：通行证是凭资质**人工审核发放**的身份类凭证，**不允许用户间转让、不可转借**。因此 `pass.status` **不存在** `TRANSFERRING` / `TRANSFERRED`，也没有任何转让入口。C 端「我的通行证」Tab 由原六态**收敛为三态**（有效 / 已失效 / 已作废，其中 `EXPIRED` 与 `VOIDED` 同归「已失效」）；**「已核验」Tab 已移除**（对应 `USED` 于 2026-09-29 删除）。⚠️ `UNUSED` 的用户可见文案是「有效」而非「待使用」——资格不存在「使用」动作（2026-10-20 修正）。
 >
 > **核心定性（硬约束 #4）**：通行证是**身份类资格凭证**（证明"我是 coser / 官方摄影师 / 工作人员"），**不是"多次入场凭证"**。**核验不改变 `pass.status`**（核验职责仅为确认人证一致性），也不做 `entry_limit` 计数 —— 故原 `USED`（已核验）态已于 2026-09-29 删除，核验痕迹由 `verify_count` / `first_verify_time` / `last_verify_time` / `last_verify_admin_id` 承载。多次入场只属于 VIP 票种（见 BR-VER-005）。
 >
@@ -677,12 +677,14 @@ stateDiagram-v2
 
 | 编号 | 规则描述 | 触发场景 | 判定逻辑 | 违反处理与文案 | 对应需求 |
 |---|---|---|---|---|---|
-| `BR-PASS-001` | 八类凭证定性 | 全流程 | `type ∈ {COSER_FREE, OFFICIAL_PHOTOGRAPHER, STAFF, VOLUNTEER, EXHIBITOR, PARTNER, GUEST, PRESS}`（**V2 由七值扩展为八值**：志愿者自 STAFF 拆分为独立类型 `VOLUNTEER`，`STAFF` 只留工作人员）。<br>**共同属性**：均为**凭资质人工审核或主办方直接发放**的身份资格凭证；**一律免门票**；**核验只确认身份、不改状态**（可反复核验）；非多次入场凭证；**不可转让**。<br>**获取路径**：`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` 五类由主办方直接发放；`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `VOLUNTEER` 三类走 C 端申请 + 管理端审核（见 BR-PASS-005 / BR-PASS-006 / BR-VOL-006） | 类型非法 →「通行证类型不合法」 | ME-009、硬约束 #4 |
+| `BR-PASS-001` | 八类凭证定性（**2026-10-20 修订：类型即现场通道**） | 全流程 | `type ∈ {COSER_FREE, OFFICIAL_PHOTOGRAPHER, STAFF, VOLUNTEER, EXHIBITOR, PARTNER, GUEST, PRESS}`。<br>**共同属性**：均为**凭资质审核或主办方发放**的身份资格凭证；**一律免门票**；**核验只确认身份、不改状态**（可反复核验）；非多次入场凭证；**不可转让**。<br>**类型语义（本次修订）**：`STAFF` = 工作人员 + **执勤志愿者**；`VOLUNTEER` = **老志愿者以观众身份入场的凭证**（非执勤）。现场据此分流：`STAFF` 走 staff 通道、`VOLUNTEER` 走 volunteer 通道（呼应 BR-PASS-011「类型即权限」）。<br>**获取路径（2026-10-20 收敛为四条，详见 BR-PASS-012）**：<br>① `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` —— **报名项审核通过后自动发放**；<br>② `STAFF` —— 工作人员由主办方直发；**执勤志愿者在报名项签到成功后自动发放**；<br>③ `VOLUNTEER` —— 老志愿者**逐届申证 + 运营审核**（BR-VOL-006）；<br>④ `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` —— 主办方直发（BR-PASS-005）。<br>**历史说明**：V2 曾把志愿者整体从 `STAFF` 拆为独立 `VOLUNTEER`；本次修订把「执勤」部分回填至 `STAFF`，`VOLUNTEER` 仅保留「非执勤老志愿者入场」一种语义 | 类型非法 →「通行证类型不合法」 | ME-009、硬约束 #4 |
 | `BR-PASS-002` | 申请条件（通用） | 提交申请 | 用户已登录；已实名；未持有同活动同类型有效通行证（一活动一类型一份） | 「您已持有该活动的通行证，请勿重复申请」 | ME-009 |
 | `BR-PASS-003` | `COSER_FREE` 申请条件 | 提交申请 | 需上传：①cos 照 ≥ 1 张；②角色名；③社交平台主页链接（**字段可配置，待业务确认**） | 材料不全 →「请完整填写 coser 信息并上传 cos 作品」 | ME-009 |
 | `BR-PASS-004` | `OFFICIAL_PHOTOGRAPHER` 申请条件 | 提交申请 | 需上传：①作品集链接/附件；②设备清单（可选）；③主办方审核 | 材料不全 →「请上传摄影作品集以证明摄影资质」 | ME-009 |
-| `BR-PASS-005` | **免审类**的发放方式 | 发放方式 | 适用 `STAFF`（工作人员，**V2 起不含志愿者**）、`EXHIBITOR`（摊位摊主 / 参展商）、`PARTNER`（合作伙伴）、`GUEST`（嘉宾）、`PRESS`（媒体）五类：**由主办方在管理端直接发放/导入**，**不面向 C 端自主申请**，或凭内部邀请码领取。<br>发放时应一并录入**实体通行证编号** `physical_pass_no`（用于现场人证比对，同活动内不可重号）。<br>**划分依据**：这五类基于**主办方的合作关系、内部身份或邀请**（工作、参展、合作、嘉宾、媒体邀请），由主办方单方认定，**无需申请人线上提交资质材料**；媒体证同样由主办方线下对接后直接发放（2026-09-29 裁决）。**V2 变更**：志愿者（原属 STAFF）改为走 C 端逐届申证，见 §4.10 BR-VOL | 无邀请码 →「该通行证需由主办方发放」 | ME-009、ADM 侧 |
-| `BR-PASS-006` | 审核流程 | 管理端审核 | 落**独立表 `pass_apply`**（申请与资质审核）→ 审核通过后生成 `pass`（凭证本体）。<br>**资质审核类**：`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` / `VOLUNTEER`（**V2 新增**，志愿者须已有在册档案，见 BR-VOL-006）—— 需申请人提交资质材料（志愿者无材料要求），**走 C 端申请 + 管理端审核**（通过 / 退回 / 拒绝），审核意见必填。<br>**免审类**：`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS` —— 主办方直接发放，不产生 `pass_apply` 记录（见 BR-PASS-005）。<br>（**已裁决：不复用 `signup_record`**，见 D-07） | 同报名审核文案 | ME-009 |
+| `BR-PASS-005` | **主办方直发类**的发放方式 | 发放方式 | 适用 `EXHIBITOR`（摊位摊主 / 参展商）、`PARTNER`（合作伙伴）、`GUEST`（嘉宾）、`PRESS`（媒体），以及 `STAFF` 中的**真·工作人员**：**由主办方在管理端直接发放/导入**，**不面向 C 端自主申请**，或凭内部邀请码领取。<br>发放时应一并录入**实体通行证编号** `physical_pass_no`（用于现场人证比对，同活动内不可重号）。<br>**划分依据**：这些类型基于**主办方的合作关系、内部身份或邀请**（工作、参展、合作、嘉宾、媒体邀请），由主办方单方认定，**无需申请人线上提交资质材料**。<br>**⚠️ 2026-10-20 修订**：`STAFF` 新增第二个来源 —— **执勤志愿者报名项签到成功后由系统自动发放**（见 BR-PASS-012），此类 `pass.source = SIGNUP`；主办方直发的 `pass.source = ADMIN` | 无邀请码 →「该通行证需由主办方发放」 | ME-009、ADM 侧 |
+| `BR-PASS-006` | 审核流程（**2026-10-20 收窄：仅 `VOLUNTEER` 保留独立申证表**） | 管理端审核 | **`VOLUNTEER`（老志愿者非执勤入场）是唯一仍落 `pass_apply` 的类型**：C 端档案页按届提交 → 运营人工审核（通过 / 退回 / 拒绝，意见必填）→ 通过后生成单届 `pass`（`valid_end = event.end_time`）。<br>**`COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 不再走 `pass_apply`**：资质审核已由「报名项审核」承担，审核通过即在**同一事务**内发放 `pass`（`pass.pass_apply_id` 为空，`pass.source = SIGNUP`），见 BR-PASS-012。<br>**免审类**（`STAFF` / `EXHIBITOR` / `PARTNER` / `GUEST` / `PRESS`）不产生 `pass_apply` 记录（见 BR-PASS-005）。<br>**D-07（不复用 `signup_record`）仍然有效**：`pass_apply` 依然是独立表，只是受理范围从三类收窄为一类 | 同报名审核文案 | ME-009 |
+| `BR-PASS-012` | **报名联动发证（2026-10-20 新增）** | 报名审核 / 签到 | 报名项通过 `signup_item.grant_pass_type` 声明「通过后发什么证」，取值与时机如下：<br>· `NULL` —— 不发证（默认）；<br>· `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` —— **报名审核通过时**发放；<br>· `STAFF` —— **现场签到成功时**发放（报名通过只代表录取，见 BR-VOL-003「有效出勤 = 报名通过 + 签到」）。<br>**生成规则**：`pass.type = grant_pass_type`、`pass.event_id = signup_record.event_id`、`pass.realname_id/mask` 复制自报名记录、`valid_start/valid_end` 取活动起止（BR-PASS-007）、`qr_version = 1`、`status = UNUSED`、`source = SIGNUP`、`source_signup_record_id = signup_record.id`、`pass_apply_id = NULL`。<br>**幂等**：`uk_pass_source_signup(source_signup_record_id)`，重复触发返回既有证不重复发放。<br>**事务**：与报名审核 / 签到**同一事务**，发证失败整体回滚（保证「审核通过必有证」，不引入补偿任务）。<br>**前置**：配置了 `grant_pass_type` 的报名项**必须 `require_realname = true`**（`pass.realname_id` 为 NOT NULL，缺实名物理上发不出证），管理端保存时强制校验 | 报名缺实名 →「报名缺少实名，无法发证」（`40002`） | ME-009 |
+| `BR-PASS-013` | **实体证制卡与发放（2026-10-20 新增）** | 发证后 / 发卡 | 证发到系统后，运营在管理端「通行证发放记录」按批次打印实体卡：卡面 = **证号（大字，可手输）+ 脱敏姓名 + 活动名 + 二维码**。<br>**二维码内容 = `pass.qr_token`，由服务端渲染成 PNG**（token 不下发前端）—— 一是避免浏览器侧自行拼出可核验的码，二是保证「手机能扫、打印机也扫得出」（ECC M + 1 模块静默区，与小程序 `utils/qrcode.js` 同口径）。<br>**拒绝打印已作废证**（`VOIDED`）：否则吊销后补打的卡照样能扫，吊销形同虚设。<br>**卡面只印脱敏姓名**：实体证在线下流转，印明文实名等于泄露给任何捡到卡的人；人证比对由工作人员扫码后走 BR-RN-011 二次授权。<br>**打印不改库**：`physical_pass_no` 仍由主办方发卡时录入/预制，不在打印瞬间生成（否则「同活动内不可重号」失去线下核对意义）。持证人领卡后，当天扫实体证二维码或小程序通行证码入场（BR-PASS-009） | 已作废 →「通行证 xxx 已作废，不能打印实体证」；缺码 →「缺少二维码，请检查发证记录」 | ME-009 |
 | `BR-PASS-007` | 有效期 | 核验 / 过期 | `pass.valid_end` = **所属活动 `event.end_time`**（**已裁决（2026-09-29）**；`pass.event_id` 为 `NOT NULL`，通行证必然绑定活动，故不存在「未绑定活动」的兜底场景 —— 原 `pass.expire_days` 参数已废除，见 §10.1 第 36 项） | 过期 →「通行证已失效」 | ME-009 |
 | `BR-PASS-008` | 核验方式 | 现场核验 | 与管理端核销页同一扫码入口；按码路由到 `VerifyService.verifyPass()`。**核验不改状态**：仅累加 `pass.verify_count` 并更新 `first_verify_time` / `last_verify_time` / `last_verify_admin_id`，`pass.status` 保持 `UNUSED`；**可反复核验**（无次数上限，亦无 `entry_limit` 概念）。核验前置校验：`status = UNUSED` 且当前时间落在 `valid_start` ~ `valid_end` 内 | 已失效 →「通行证已失效，无法核验」；已作废 →「通行证已作废，无法核验」；非本人 →「该通行证仅限本人使用」 | ADM-G01/02 |
 | `BR-PASS-009` | **持证人一律免门票** | 全流程 | **全部八类持证人免门票**（2026-09-29 裁决；V2 随 `VOLUNTEER` 并入由七类扩为八类），凭**实体通行证**入场；`pass` 的电子证**不承担入场凭证职责**，仅用于**人证一致性核验**。<br>**与门票的关系**：两类凭证在数据上分表（`pass` / `ticket`）、分别核验、分别统计；**未持证的普通观众仍需购票**，通行证不可替代门票。<br>**次数语义**：入场次数由**实体证线下管理**，`pass` 不承载 `entry_limit`，故与硬约束 #4「通行证不是多次入场凭证」不冲突 | 核验通行证但未购票 → 凭实体证放行，系统不校验门票 | 硬约束 #4 |
@@ -789,8 +791,8 @@ stateDiagram-v2
 | `BR-VOL-002` | 等级制（两档，不设更高档） | 展示 / 流程 | 由 `attendance_count` 派生（**不落列**）：`0–2 次 = 新志愿者（NEW）`、`≥3 次 = 老志愿者（SENIOR）`；阈值 `volunteer.elite_threshold`（§10.1 第 40 项）。等级**只影响**报名优先级排序 + 老志愿者申证快速通道标记，**不做荣誉展示、无其他福利** | — | ME-VOL-01 |
 | `BR-VOL-003` | 有效出勤口径 | 出勤累计 | **报名审核通过（`signup_record.status = APPROVED`）且现场签到成功** = 1 次有效出勤；落独立流水 `volunteer_attendance`（`uk(signup_record_id)` 幂等，重复签到不重复计）；写入挂点 = 两个签到事务尾部（C 端自助 `CHECKIN_SELF` / 管理端补签 `CHECKIN_MANUAL`），且 `signup_item.category = VOLUNTEER` 才记 | — | ADM-H07 |
 | `BR-VOL-004` | 专属资格自动点亮 | 出勤累计后 | `attendance_count ≥ 阈值(3) && violation_count = 0 && status = ACTIVE` → `exclusive_qualified = 1`，**系统自动**维护（无需申请）；记违规 / 拉黑自动熄灭，解除拉黑后重算恢复 | — | ME-VOL-01 |
-| `BR-VOL-005` | 资格不失效、不降级 | 全流程 | 资格一旦点亮**永久有效**（拉黑除外），不因长期未出勤降级 / 收回；**每次入场仍须逐届申领**该届志愿者通行证（见 BR-VOL-006） | — | ME-VOL-01 |
-| `BR-VOL-006` | 逐届申证（不突破既有裁决） | 申证 | C 端档案页按届发起：`pass_apply`（`pass_type = VOLUNTEER`）→ 运营人工审核（**含到岗确认，能否上岗运营说了算**）→ 通过后发放**单届** `pass`（`valid_end = event.end_time`）。守卫：须有档案（无 → `41303`「请先报名志愿者招募项目」）且未被拉黑（拉黑 → `41302`）；无材料 / 表单要求。老志愿者（≥3 次）在管理端审核列表显示**快速通道**标记（实时计算不落库） | `41303` / `41302` / `40902`（同活动同类型一份） | ME-VOL-01 |
+| `BR-VOL-005` | 资格不失效、不降级（**2026-10-20 明确：资格 ≠ 凭证**） | 全流程 | 资格（`exclusive_qualified`）一旦点亮**永久有效**（拉黑除外），不因长期未出勤降级 / 收回；**但它只是「有资格申请」**，不是「有资格入场」——**每届入场仍须单独申领该届凭证并经运营审核**（见 BR-VOL-006）。C 端必须把「申领资格（永久）」与「本届凭证（一次）」分两行展示，禁止合并成「已点亮即可免票」 | — | ME-VOL-01 |
+| `BR-VOL-006` | 逐届申证（**2026-10-20 重写：仅服务「非执勤老志愿者入场」**） | 申证 | **志愿者招募报名与通行证无关**：报名只产档案与出勤记录，不再自动发证。`VOLUNTEER` 证只发给「**够资深（SENIOR）+ 本届不执勤**」、想以**观众身份**入场的志愿者，走 C 端档案页按届发起：`pass_apply`（`pass_type = VOLUNTEER`）→ 运营人工审核（**本届放行与否由运营说了算**）→ 通过后发放**单届** `pass`（`valid_end = event.end_time`，现场走 volunteer 通道）。<br>**三条守卫**：① 档案须为 `ACTIVE`（无档案或已拉黑 → `41303` / `41302`）；② 等级须为 `SENIOR`（累计有效出勤 ≥ `volunteer.elite_threshold`=3，未达 → **`41306`**）；③ **本届不得在执勤名单**（该活动下存在 `signup_item.category = VOLUNTEER` 且 `signup_record.status = APPROVED` 的报名记录 → **`41307`**，此类人员凭签到后发放的 `STAFF` 证走 staff 通道）。<br>无材料 / 表单要求。老志愿者（≥3 次）在管理端审核列表显示**快速通道**标记（实时计算不落库）。<br>**退回后重提（2026-10-20）**：C 端独立重提端点已删除，**用户再点一次「申证」即为重提** —— 后端复用原申请单（`audit_status` 回 `PENDING`、`return_count + 1`、清空上一轮结论），不再新建单据；超过 3 次抛 `40913`。`PENDING` 期间重复点击仍按 `40902` 拒绝 | `41303` / `41302` / `41306` / `41307` / `40902`（同活动同类型一份）/ `40913`（重提超限） | ME-VOL-01 |
 | `BR-VOL-007` | 拉黑 = 档案整体 BLACKLISTED | 管理端拉黑 | `volunteer_profile.status = BLACKLISTED`（原因必填留痕）：**不能再报名任何展会的志愿者**（含重新从新志愿者做起）、出勤停止累计、专属资格失效；**购票与入场完全不受影响**（不触达 `pass` / `order` / `ticket`，无任何票务拦截）。解除拉黑后出勤累计保留、等级按累计值恢复 | 报名被拒 → `41302`「您已被列入志愿者黑名单，暂无法参与志愿者活动」 | ADM 侧 |
 
 **与其他规则的关系**：
@@ -887,8 +889,12 @@ stateDiagram-v2
 | `BR-VAL-054` | 管理端实名明文查看 | 二次授权 + 审计（BR-RN-011） | 「无实名信息查看权限」 | 403 / `40121` |
 | `BR-VAL-055` | `POST /api/redeem` | 兑换码有效 + 未使用 + 未过期（ME-011） | 「兑换码无效或已使用」 | `41101` |
 | `BR-VAL-056` | 管理端导出 | 只读观察者禁止导出（ADM-M06） | 403 →「只读账号无导出权限」 | 403 / `40022` |
-| `BR-VAL-057` | `POST /api/volunteer/pass-apply` | 志愿者申证须有档案（BR-VOL-006；无档案不自动建档） | 「请先报名志愿者招募项目，审核通过后再申领通行证」 | `41303` |
+| `BR-VAL-057` | `POST /api/volunteer/pass-apply` | 志愿者申证须**在册档案**（BR-VOL-006；无档案不自动建档） | 「请先报名志愿者招募项目，审核通过后再申领通行证」 | `41303` |
+| `BR-VAL-057b` | `POST /api/volunteer/pass-apply` | 须为 `SENIOR`（累计有效出勤 ≥ 阈值，BR-VOL-006 守卫 ②） | 「仅累计出勤满 3 次的老志愿者可申领观众通行证」 | **`41306`** |
+| `BR-VAL-057c` | `POST /api/volunteer/pass-apply` | 本届不得在执勤名单（BR-VOL-006 守卫 ③） | 「您本届已在志愿者执勤名单，凭执勤证走 staff 通道」 | **`41307`** |
 | `BR-VAL-058` | `POST /api/volunteer/pass-apply`、`POST /api/signup-records`（VOLUNTEER 项目） | 拉黑档案禁申证 / 禁报名（BR-VOL-007） | 「您已被列入志愿者黑名单，暂无法参与志愿者活动」 | `41302` |
+| `BR-VAL-058b` | `POST|PUT /api/admin/signup/items` | 发证配置校验（BR-PASS-012）：`grant_pass_type` 非空时 `require_realname` 必须为 true；`grant_pass_type = STAFF` 时 `category` 必须为 `VOLUNTEER`；`grant_pass_type` 不接受 `VOLUNTEER` | 「配置发证的报名项必须要求实名」/「工作人员证仅适用于志愿者招募项」/「志愿者证请通过档案页申领」 | `40002` |
+| `BR-VAL-058c` | 报名审核通过 / 签到成功（BR-PASS-012） | 发证前置：报名记录有实名、活动有 `end_time`；同事务发证，失败整体回滚；`uk_pass_source_signup` 幂等 | 「报名缺少实名，无法发证」 | `40002` / `40915` |
 | `BR-VAL-059` | `POST /api/admin/pass-applies/{id}/audit` | 退回 / 未通过意见必填；APPROVED 同事务发证（`valid_end = event.end_time`）；重复审核幂等返回既有证（`uk_pass_apply`） | 「退回或未通过必须填写审核意见」/「该申请当前状态不允许审核」 | `40916` / `40915` |
 | `BR-VAL-060` | `POST /api/admin/pass-applies/{id}/audit` | 实体通行证编号同活动内不可重号（`uk_pass_physical`，BR-PASS-005） | 「实体通行证编号在该活动中已存在」 | `40917` |
 | `BR-VAL-061` | `POST /api/admin/volunteers/{id}/violation|blacklist` | 原因必填；重复拉黑 / 对未拉黑档案解除拉黑拒绝 | 「请填写原因」/「档案状态不允许该操作」 | `41304` / `41305` |
@@ -1106,7 +1112,7 @@ stateDiagram-v2
 | 发布留言 | ❌ | ✅ | ✅ | — | 需过敏感词校验 |
 | **发起转让（仅门票）** | ❌ | ❌ | ✅ | ✅ 仅本人票券 | ME-012；**通行证不可转让**（BR-PASS-010） |
 | **领取转让（仅门票）** | ❌ | **❌（引导实名）** | ✅ | 非本人发起 | BR-MSG-011 |
-| **查看我的通行证** | ❌ | ✅ | ✅ | ✅ 仅本人 | 三态 Tab（待使用/已失效/已作废）；**无转让入口** |
+| **查看我的通行证** | ❌ | ✅ | ✅ | ✅ 仅本人 | 三态 Tab（有效/已失效/已作废）；**无转让入口**；不展示核验次数（资格无「用几次」概念，2026-10-20） |
 | 实名管理（新增/删除） | ❌ | ✅ | ✅ | ✅ 仅本人 | — |
 | 申请退票 | ❌ | ❌ | ✅ | ✅ 仅本人订单 | BR-REF-001 |
 | 优惠券/兑换码 | ❌ | ✅ | ✅ | ✅ 仅本人 | — |

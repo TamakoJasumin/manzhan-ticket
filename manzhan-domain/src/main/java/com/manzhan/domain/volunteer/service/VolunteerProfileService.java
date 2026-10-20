@@ -5,6 +5,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
+import com.manzhan.domain.signup.entity.SignupItem;
+import com.manzhan.domain.signup.entity.SignupRecord;
+import com.manzhan.domain.signup.mapper.SignupItemMapper;
+import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
 import com.manzhan.domain.volunteer.entity.VolunteerProfile;
@@ -46,13 +50,57 @@ public class VolunteerProfileService {
     private final VolunteerProfileMapper profileMapper;
     private final UserMapper userMapper;
     private final CommonProperties properties;
+    private final SignupRecordMapper signupRecordMapper;
+    private final SignupItemMapper signupItemMapper;
 
     public VolunteerProfileService(VolunteerProfileMapper profileMapper,
                                    UserMapper userMapper,
-                                   CommonProperties properties) {
+                                   CommonProperties properties,
+                                   SignupRecordMapper signupRecordMapper,
+                                   SignupItemMapper signupItemMapper) {
         this.profileMapper = profileMapper;
         this.userMapper = userMapper;
         this.properties = properties;
+        this.signupRecordMapper = signupRecordMapper;
+        this.signupItemMapper = signupItemMapper;
+    }
+
+    // ==================== 执勤判定（BR-VOL-006 守卫 ③，V7） ====================
+
+    /**
+     * 该用户在该活动下是否处于「执勤」状态。
+     *
+     * <p><b>为什么放在志愿者域而不是让 {@code PassService} 直接查报名表</b>：
+     * 「执勤」是志愿者域的语义（它由 {@code signup_item.category = VOLUNTEER} 定义），
+     * 让通行证域去理解报名表结构会造成 ticket → signup 的双向依赖。
+     * 放在这里，{@code PassService} 只需依赖已经注入的 {@link VolunteerProfileService}。
+     *
+     * <p><b>判定口径</b>：存在 {@code category = VOLUNTEER} 的报名项，且该用户在此项目下
+     * 有 {@code status = APPROVED} 的记录。<b>不看签到</b> —— 申证通常发生在展前，
+     * 那天还没到，{@code checked_in} 恒为 false。所以「录取即视为执勤意向」；
+     * 录取后临时不来的人由运营线下处理，不由系统猜。
+     *
+     * @param userId  用户 ID
+     * @param eventId 活动 ID
+     * @return true = 本届在执勤名单
+     */
+    public boolean isOnDutyInEvent(Long userId, Long eventId) {
+        if (userId == null || eventId == null) {
+            return false;
+        }
+        List<SignupItem> volunteerItems = signupItemMapper.selectList(
+                new LambdaQueryWrapper<SignupItem>()
+                        .eq(SignupItem::getEventId, eventId)
+                        .eq(SignupItem::getCategory, SignupItem.CATEGORY_VOLUNTEER));
+        if (volunteerItems.isEmpty()) {
+            return false;
+        }
+        Long count = signupRecordMapper.selectCount(new LambdaQueryWrapper<SignupRecord>()
+                .eq(SignupRecord::getUserId, userId)
+                .eq(SignupRecord::getStatus, SignupRecord.STATUS_APPROVED)
+                .in(SignupRecord::getSignupItemId,
+                        volunteerItems.stream().map(SignupItem::getId).toList()));
+        return count != null && count > 0;
     }
 
     // ==================== 建档 ====================

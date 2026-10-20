@@ -684,8 +684,8 @@ INSERT IGNORE INTO `ticket_type` (
 
 
 -- ---------------------------------------------------------------------
--- 首页推广位（banner）：三种 position + 三种 jump_type
---   V14 已有 4 条 HOME_TOP，这里补 EVENT_DETAIL / SIGNUP_TOP 与跳转目标
+-- 首页推广位（banner）：跳转目标与时段演示（⚠️ 2026-10-20 V6 起 position 仅 HOME_TOP，
+--   原 EVENT_DETAIL / SIGNUP_TOP 行按新口径并入 HOME_TOP —— 详情图集接管 / 历史无消费方）
 -- ---------------------------------------------------------------------
 INSERT IGNORE INTO `banner` (
   `id`, `title`, `image_url`, `position`, `jump_type`, `jump_value`, `event_id`,
@@ -693,9 +693,9 @@ INSERT IGNORE INTO `banner` (
 ) VALUES
 (9006000000000000011, '春日樱见·漫展嘉年华', '/api/public/file/banner/202610/demo-summer.png', 'HOME_TOP', 'EVENT', '9001000000000000011', 9001000000000000011,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 70 DAY), 10, 'ONLINE', 1, 1, 0, 0),
-(9006000000000000012, '国风动漫嘉年华·摊位招募', '/api/public/file/banner/202610/demo-coser-signup.png', 'SIGNUP_TOP', 'EVENT', '9001000000000000012', 9001000000000000012,
+(9006000000000000012, '国风动漫嘉年华·摊位招募', '/api/public/file/banner/202610/demo-coser-signup.png', 'HOME_TOP', 'EVENT', '9001000000000000012', 9001000000000000012,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 13 DAY), 10, 'ONLINE', 1, 1, 0, 0),
-(9006000000000000013, '春日樱见·购票须知', '/api/public/file/banner/202610/demo-verify-notice.png', 'EVENT_DETAIL', 'PAGE', '/pages/event/rule/index?eventId=9001000000000000011', 9001000000000000011,
+(9006000000000000013, '春日樱见·购票须知', '/api/public/file/banner/202610/demo-verify-notice.png', 'HOME_TOP', 'PAGE', '/pages/event/rule/index?eventId=9001000000000000011', 9001000000000000011,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 70 DAY), 5, 'ONLINE', 1, 1, 0, 0),
 (9006000000000000014, '往届回顾（已下线，不应下发）', '/api/public/file/banner/202610/demo-winter.png', 'HOME_TOP', 'EVENT', '9001000000000000016', 9001000000000000016,
  DATE_SUB(NOW(), INTERVAL 40 DAY), DATE_SUB(NOW(), INTERVAL 34 DAY), 1, 'OFFLINE', 1, 1, 0, 0);

@@ -53,6 +53,23 @@ public class Pass extends BaseEntity {
     /** 来源申请 pass_apply.id（主办方直接发放的通行证为 null） */
     private Long passApplyId;
 
+    /**
+     * 来源（V7 新增列，BR-PASS-012）：{@link #SOURCE_APPLY} / {@link #SOURCE_SIGNUP} / {@link #SOURCE_ADMIN}。
+     *
+     * <p><b>为什么需要</b>：报名联动发证（审核通过 / 签到成功）不产生 {@code pass_apply} 行，
+     * 若只看 {@code pass_apply_id} 是否为空，无法区分「报名发的」与「主办方直发的」。
+     */
+    private String source;
+
+    /**
+     * 来源报名记录 {@code signup_record.id}（V7 新增列）。
+     *
+     * <p><b>同时是报名发证的幂等键</b>：{@code uk_pass_source_signup} 保证同一条报名记录
+     * 无论被并发审核、批量审核还是重试多少次，都只产出一张证。
+     * 非报名来源的证该列为 null（唯一索引允许多个 NULL）。
+     */
+    private Long sourceSignupRecordId;
+
     /** 绑定实名 realname.id（实名前置，BR-PASS-001） */
     private Long realnameId;
 
@@ -132,12 +149,27 @@ public class Pass extends BaseEntity {
     /**
      * 八值白名单（顺序与契约一致）。
      *
-     * <p>用于管理端发放 / 审核时的入参校验；<b>不等于</b> C 端可申请类型集合
-     * （后者见 {@link PassApply#APPLYABLE_TYPES}，3 值）。
+     * <p>用于管理端发放 / 审核时的入参校验；<b>不等于</b>「需要人工审核的申证类型」
+     * （后者见 {@link PassApply#APPLYABLE_TYPES}，2026-10-20 起仅 {@code VOLUNTEER} 1 值）。
      */
     public static final java.util.List<String> ALL_TYPES = java.util.List.of(
             TYPE_COSER_FREE, TYPE_OFFICIAL_PHOTOGRAPHER, TYPE_STAFF, TYPE_VOLUNTEER,
             TYPE_EXHIBITOR, TYPE_PARTNER, TYPE_GUEST, TYPE_PRESS);
+
+    // ==================== source 三值常量（V7 新增，BR-PASS-012） ====================
+
+    /** C 端申证（pass_apply 审核通过后发证，{@code pass_apply_id} 有值） */
+    public static final String SOURCE_APPLY = "APPLY";
+
+    /** 报名联动（报名审核通过 / 现场签到成功时发证，{@code source_signup_record_id} 有值） */
+    public static final String SOURCE_SIGNUP = "SIGNUP";
+
+    /** 主办方直发（管理端录入/导入，两个来源列均为空） */
+    public static final String SOURCE_ADMIN = "ADMIN";
+
+    /** 来源白名单（三值）。 */
+    public static final java.util.List<String> ALL_SOURCES = java.util.List.of(
+            SOURCE_APPLY, SOURCE_SIGNUP, SOURCE_ADMIN);
 
     // ==================== status 独立三值常量 ====================
 

@@ -36,4 +36,29 @@ public interface SignupItemMapper extends BaseMapper<SignupItem> {
                AND (quota IS NULL OR approved_count < quota)
             """)
     int increaseApprovedCount(@Param("id") Long id);
+
+    /**
+     * 清空联动发证配置（{@code grant_pass_type = NULL}，BR-PASS-012 / V7）。
+     *
+     * <p><b>为什么需要单独一条 SQL</b>：MyBatis-Plus 的 {@code updateById} 默认
+     * <b>忽略 null 字段</b>。运营把「审核通过后发放」从某个类型改回「不发」时，
+     * {@code setGrantPassType(null)} 不会落库 —— 表现为「选了不发、保存后还是原值」。
+     * 这里用写死的 SET 绕过该策略，且<b>只影响本列</b>；
+     * 不给实体加 {@code updateStrategy = ALWAYS}，因为那会让所有 updateById
+     * 都顺带把该列刷成 NULL（例如只改状态的场景会误清配置）。
+     *
+     * <p>⚠️ 与 {@link #increaseApprovedCount} 同口径：手写 SQL、不参与 @Version 乐观锁、
+     * 显式带 {@code deleted = 0}。
+     *
+     * @param id 报名项 id
+     * @return 影响行数（0 = 记录不存在或已删除）
+     */
+    @Update("""
+            UPDATE signup_item
+               SET grant_pass_type = NULL,
+                   updated_at = NOW()
+             WHERE id = #{id}
+               AND deleted = 0
+            """)
+    int clearGrantPassType(@Param("id") Long id);
 }

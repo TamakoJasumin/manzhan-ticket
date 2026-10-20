@@ -12,6 +12,15 @@ import com.manzhan.common.core.ErrorCode;
  * 全是「申请 / 审核」语义，扫到 {@code EXPIRED} / {@code VOIDED} 的通行证时无码可用，
  * 而核销台必须明确区分「已失效」与「已作废」——两者的现场处置完全不同。
  *
+ * <p><b>★ 2026-10-20 起以下枚举已不可达（保留，不回收）</b>：
+ * {@code 40903} / {@code 40904}（COSER、摄影师材料校验）、{@code 40905}（STAFF 需主办方发放）、
+ * {@code 40912}（非退回状态重提）。原因是 C 端自助申证端点已删除，
+ * {@code pass_apply} 只剩 {@code VOLUNTEER} 一种来源，而「退回后重提」已合并进
+ * {@code PassService#submitApply}（复用退回单），不再有独立的重提动作。
+ * <b>{@code 40913}（重提超次数）仍在使用</b>，由上述合并逻辑抛出。
+ * <b>刻意不删</b>：错误码是客户端码表与运维日志共同引用的对外标识，
+ * 回收后若历史日志 / 老版本小程序里出现该码，会失去可读文案。
+ *
  * <p><b>本枚举无 {@code httpStatus} 字段</b>：{@link ErrorCode} 接口给了 default = HTTP 200，
  * 符合契约「其余业务失败统一 HTTP 200」。
  */

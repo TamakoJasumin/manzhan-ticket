@@ -102,10 +102,23 @@ public class SignupController {
         this.exportTaskService = exportTaskService;
     }
 
-    /** 项目保存请求体（SIG-02/03）。 */
+    /**
+     * 项目保存请求体（SIG-02/03；V7 补 {@code category} / {@code grantPassType}）。
+     *
+     * <ul>
+     *   <li>{@code category}：NORMAL 普通 / VOLUNTEER 志愿者招募；空 = 保持原值
+     *       （新建走 DB 默认 NORMAL）。此前该字段**完全缺失**，导致管理端建不出
+     *       志愿者招募项，只能手写 SQL 改库。</li>
+     *   <li>{@code grantPassType}：联动发证类型（BR-PASS-012）。空 = 不发证；
+     *       {@code COSER_FREE} / {@code OFFICIAL_PHOTOGRAPHER} 审核通过后发；
+     *       {@code STAFF} 签到成功后发。**不接受 VOLUNTEER**（该类型只走档案页申证）。</li>
+     * </ul>
+     */
     public record ItemSaveRequest(
             @NotNull(message = "请选择所属活动") Long eventId,
             @NotBlank(message = "请输入项目名称") String name,
+            String category,
+            String grantPassType,
             String coverUrl,
             String description,
             String formSchema,
@@ -565,6 +578,14 @@ public class SignupController {
     private void copyItem(SignupItem item, ItemSaveRequest request) {
         item.setEventId(request.eventId());
         item.setName(request.name());
+        // 空值不覆盖：新建时留给 DB 默认值 NORMAL，编辑时 MyBatis-Plus 忽略 null 即保持原类别
+        if (request.category() != null && !request.category().isBlank()) {
+            item.setCategory(request.category().trim());
+        }
+        // 显式 null 表示「不发证」；SignupService.updateItem 会额外执行一条置空 SQL
+        // （updateById 忽略 null，否则「取消发证」保存不进去）
+        item.setGrantPassType(request.grantPassType() == null || request.grantPassType().isBlank()
+                ? null : request.grantPassType().trim());
         item.setCoverUrl(request.coverUrl());
         item.setDescription(request.description());
         item.setFormSchema(request.formSchema());

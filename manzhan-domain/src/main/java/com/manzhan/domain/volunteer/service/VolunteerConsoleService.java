@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -72,13 +74,23 @@ public class VolunteerConsoleService {
                 .stream().collect(Collectors.toMap(Event::getId, e -> e));
 
         // 本人报名状态（按项目取最近一条）
-        Map<Long, SignupRecord> mySignups = signupRecordMapper.selectList(
-                        new LambdaQueryWrapper<SignupRecord>()
-                                .eq(SignupRecord::getUserId, userId)
-                                .in(SignupRecord::getSignupItemId,
-                                        items.stream().map(SignupItem::getId).toList()))
-                .stream()
+        List<Long> itemIds = items.stream().map(SignupItem::getId).toList();
+        List<SignupRecord> mySignupList = signupRecordMapper.selectList(
+                new LambdaQueryWrapper<SignupRecord>()
+                        .eq(SignupRecord::getUserId, userId)
+                        .in(SignupRecord::getSignupItemId, itemIds));
+        Map<Long, SignupRecord> mySignups = mySignupList.stream()
                 .collect(Collectors.toMap(SignupRecord::getSignupItemId, r -> r, (a, b) -> a));
+
+        // 执勤判定（BR-VOL-006 守卫 ③）：本人已通过审核的志愿者报名项 → 其所属活动视为「本届执勤」。
+        // 一次性从 mySignupList 算出，避免逐项调用 isOnDutyInEvent 造成 N+1。
+        Map<Long, Long> itemToEvent = items.stream()
+                .collect(Collectors.toMap(SignupItem::getId, SignupItem::getEventId, (a, b) -> a));
+        Set<Long> onDutyEventIds = mySignupList.stream()
+                .filter(r -> SignupRecord.STATUS_APPROVED.equals(r.getStatus()))
+                .map(r -> itemToEvent.get(r.getSignupItemId()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
 
         // 本人 VOLUNTEER 申证（按活动取最近一条；RETURNED 属非终态，阻断重复申证）
         List<PassApply> myApplies = passApplyMapper.selectList(
@@ -100,6 +112,9 @@ public class VolunteerConsoleService {
 
         VolunteerProfile profile = volunteerProfileService.findByUserId(userId);
         boolean profileOk = VolunteerProfile.isActive(profile);
+        // 等级判定（BR-VOL-006 守卫 ②）：SENIOR 才可申领观众身份通行证
+        boolean senior = profileOk
+                && VolunteerProfile.LEVEL_SENIOR.equals(volunteerProfileService.level(profile));
         LocalDateTime now = LocalDateTime.now();
 
         return items.stream()
@@ -112,10 +127,39 @@ public class VolunteerConsoleService {
                     PassApply myApply = latestApplyByEvent.get(item.getEventId());
                     boolean eventEnded = event.getEndTime() != null
                             && event.getEndTime().isBefore(now);
-                    boolean nonFinalApply = myApply != null
-                            && PassApply.NON_FINAL_AUDIT_STATUSES.contains(myApply.getAuditStatus());
+                    // 2026-10-20：只有 PENDING 阻断（审核中别再点）；
+                    // RETURNED 不再阻断 —— C 端独立重提端点已删除，
+                    // 「退回后再点申证」就是重提（后端复用退回单），若这里仍按非终态拦，
+                    // 用户被退回一次就永远申不了。
+                    boolean applying = myApply != null
+                            && PassApply.AUDIT_PENDING.equals(myApply.getAuditStatus());
                     boolean held = heldPasses.containsKey(item.getEventId());
-                    boolean canApply = profileOk && !eventEnded && !nonFinalApply && !held;
+                    boolean onDuty = onDutyEventIds.contains(item.getEventId());
+                    boolean canApply = profileOk && senior && !onDuty
+                            && !eventEnded && !applying && !held;
+                    // 不可申原因：按「用户下一步该做什么」排序，而不是按代码分支顺序。
+                    // 前端直接展示 reasonText，避免按钮灰了却没人知道为什么。
+                    String reason = null;
+                    String reasonText = null;
+                    if (!profileOk) {
+                        reason = "NO_PROFILE";
+                        reasonText = "请先报名志愿者招募项目";
+                    } else if (!senior) {
+                        reason = "NOT_SENIOR";
+                        reasonText = "仅老志愿者可申领";
+                    } else if (onDuty) {
+                        reason = "ON_DUTY";
+                        reasonText = "本届执勤中，凭执勤证走 staff 通道";
+                    } else if (held) {
+                        reason = "HELD";
+                        reasonText = "已持有本届通行证";
+                    } else if (applying) {
+                        reason = "APPLYING";
+                        reasonText = "申证审核中";
+                    } else if (eventEnded) {
+                        reason = "EVENT_ENDED";
+                        reasonText = "活动已结束";
+                    }
                     return new VolunteerPassEvent(
                             event.getId(), event.getTitle(), event.getCoverUrl(),
                             event.getStartTime(), event.getEndTime(), event.getVenue(),
@@ -127,7 +171,7 @@ public class VolunteerConsoleService {
                             myApply == null ? null
                                     : PassService.auditStatusText(myApply.getAuditStatus()),
                             myApply == null ? null : myApply.getPassId(),
-                            canApply);
+                            canApply, reason, reasonText);
                 })
                 .filter(vo -> vo != null)
                 .sorted(Comparator.comparing(VolunteerPassEvent::eventStartTime,

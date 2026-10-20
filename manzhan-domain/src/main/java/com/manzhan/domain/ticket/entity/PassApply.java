@@ -83,27 +83,40 @@ public class PassApply extends BaseEntity {
     /** 审核通过后生成的通行证 pass.id */
     private Long passId;
 
-    // ==================== pass_type 三值常量（V2：+VOLUNTEER） ====================
+    // ==================== pass_type 常量 ====================
 
-    /** COSER 自由行（需 cos 照 / 角色名 / 社交主页，BR-PASS-003） */
+    /**
+     * COSER 自由行。
+     *
+     * <p>⚠️ 2026-10-20 起<b>不再产生申请单</b>：资质审核前移到报名项，审核通过即发证
+     * （BR-PASS-012）。常量保留是因为 {@code pass.type} 仍需要它，
+     * 且历史 {@code pass_apply} 行里存着这个值。
+     */
     public static final String PASS_TYPE_COSER_FREE = "COSER_FREE";
 
-    /** 官方摄影师（需作品集，BR-PASS-004） */
+    /** 官方摄影师。同 {@link #PASS_TYPE_COSER_FREE}，已不再产生申请单。 */
     public static final String PASS_TYPE_OFFICIAL_PHOTOGRAPHER = "OFFICIAL_PHOTOGRAPHER";
 
-    /** 志愿者（V2 新增：C 端档案页逐届申证，需有 ACTIVE 志愿者档案，BR-VOL-006） */
+    /** 志愿者（老志愿者非执勤入场；C 端档案页逐届申证，BR-VOL-006） */
     public static final String PASS_TYPE_VOLUNTEER = "VOLUNTEER";
 
     /**
-     * C 端可自助申请的<b>三值</b>白名单。
+     * {@code pass_apply} <b>当前唯一受理</b>的申请类型。
      *
-     * <p>⚠️ 与 {@link Pass#ALL_TYPES}（八值）严格区分：另外 5 类由主办方直接发放，
-     * 不走申请流程（BR-PASS-005 / BR-PASS-006）。
+     * <p><b>2026-10-20 收窄（原三值 → 单值）</b>：
+     * <ul>
+     *   <li>COSER / 摄影师 —— 报名审核通过自动发证，不再走申证；</li>
+     *   <li>执勤志愿者 —— 现场签到后发 {@code STAFF} 证，也不走申证；</li>
+     *   <li>只剩「老志愿者以观众身份入场」需要运营逐届放行。</li>
+     * </ul>
+     *
+     * <p>⚠️ 与 {@link Pass#ALL_TYPES}（八值）严格区分：本表是「谁需要人工审核」，
+     * 那张表是「有哪些证」。
      */
     public static final java.util.List<String> APPLYABLE_TYPES = java.util.List.of(
-            PASS_TYPE_COSER_FREE, PASS_TYPE_OFFICIAL_PHOTOGRAPHER, PASS_TYPE_VOLUNTEER);
+            PASS_TYPE_VOLUNTEER);
 
-    /** 是否为可自助申请的两种类型之一。 */
+    /** 是否为当前仍受理的申证类型（见 {@link #APPLYABLE_TYPES} 的收窄说明）。 */
     public static boolean applyableType(String passType) {
         return passType != null && APPLYABLE_TYPES.contains(passType);
     }

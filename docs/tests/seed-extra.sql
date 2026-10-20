@@ -295,7 +295,7 @@ INSERT IGNORE INTO `banner` (
 ) VALUES
 (9006000000000000015, '平台活动精选（外链跳转演示）', '/demo/banner/summer.svg', 'HOME_TOP', 'URL', 'https://www.manzhan.example.com/featured/2026-spring.html', NULL,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 30 DAY), 20, 'ONLINE', 9029000000000000001, 9029000000000000001, 0, 0),
-(9006000000000000016, '春日樱见·入场核验须知（纯展示位）', '/demo/banner/verify-notice.svg', 'EVENT_DETAIL', 'NONE', NULL, 9001000000000000011,
+(9006000000000000016, '春日樱见·入场核验须知（纯展示位）', '/demo/banner/verify-notice.svg', 'HOME_TOP', 'NONE', NULL, 9001000000000000011,
  DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_ADD(CURDATE(), INTERVAL 70 DAY), 7, 'ONLINE', 9029000000000000001, 9029000000000000001, 0, 0);
 
 

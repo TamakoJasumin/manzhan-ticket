@@ -15,6 +15,13 @@
 > ⚠️ 各篇章节编号沿用原文档；引用第四篇（审计）前必须核对快照日期。
 > ⚠️ 第七篇开头附原 `archive/README` 的归档原则与引用规则，整篇**不得作为现状引用**。
 
+## 变更记录
+
+| 日期 | 变更 | 影响面 |
+|---|---|---|
+| 2026-10-20 | **报名 → 通行证打通（原 V7，已并入基线）**：报名项新增 `grant_pass_type`，COSER/摄影师报名审核通过即发证；执勤志愿者签到后发 `STAFF`；`VOLUNTEER` 收窄为「老志愿者非执勤观众入场」，仍走逐届申证 + 运营审核（守卫升级为 ACTIVE + SENIOR + 本届非执勤）。同步新增管理端「通行证发放记录」页与申证统计条。小程序「申请通行证」弹层下线 | `V1__baseline.sql`（V2~V7 全部并入，迁移目录重新收敛为单文件）、`SignupService`/`SignupSubmitService`/`PassService`/`VolunteerProfileService`/`PassApplyAdminService`；管理端新增 `views/volunteer/pass-list`；小程序 `pages/pass/list` 只读 |
+| 2026-10-20 | **实体证制卡（系统打印二维码）+ 废弃代码清理**：`GET/POST /api/admin/passes/*/card` 由服务端 ZXing 渲染 `qr_token` 为 PNG，管理端 A4 排版打印；删除 C 端自助申证端点（`POST /pass-applies`、`/{id}/resubmit`）及整条材料链路，「退回后重提」合并进 `submitApply` 的唯一入口 | `PassCardService`/`PassCardQrRenderer`（api-admin）；`PassController` 转只读；`PassService` 532→441 行；小程序 `services/pass.js` 精简 |
+
 ---
 
 # 一、小程序上线路线图（原 MINIAPP-LAUNCH-ROADMAP）

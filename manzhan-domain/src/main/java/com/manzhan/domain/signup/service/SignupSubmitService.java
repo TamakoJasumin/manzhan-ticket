@@ -22,6 +22,7 @@ import com.manzhan.domain.signup.model.SignupItemView;
 import com.manzhan.domain.signup.model.SignupRecordView;
 import com.manzhan.domain.signup.model.SignupSubmitCommand;
 import com.manzhan.domain.signup.model.SignupSummaryView;
+import com.manzhan.domain.ticket.service.PassIssueService;
 import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.service.RealnameUserService;
 import com.manzhan.domain.volunteer.entity.VolunteerAttendance;
@@ -73,6 +74,7 @@ public class SignupSubmitService {
     private final CommonProperties properties;
     private final VolunteerAttendanceService volunteerAttendanceService;
     private final VolunteerProfileService volunteerProfileService;
+    private final PassIssueService passIssueService;
 
     public SignupSubmitService(SignupItemMapper signupItemMapper,
                                SignupRecordMapper signupRecordMapper,
@@ -82,7 +84,8 @@ public class SignupSubmitService {
                                RealnameUserService realnameUserService,
                                CommonProperties properties,
                                VolunteerAttendanceService volunteerAttendanceService,
-                               VolunteerProfileService volunteerProfileService) {
+                               VolunteerProfileService volunteerProfileService,
+                               PassIssueService passIssueService) {
         this.signupItemMapper = signupItemMapper;
         this.signupRecordMapper = signupRecordMapper;
         this.signupMaterialMapper = signupMaterialMapper;
@@ -92,6 +95,7 @@ public class SignupSubmitService {
         this.properties = properties;
         this.volunteerAttendanceService = volunteerAttendanceService;
         this.volunteerProfileService = volunteerProfileService;
+        this.passIssueService = passIssueService;
     }
 
     // ==================== API-C-023 报名项目列表 ====================
@@ -365,9 +369,15 @@ public class SignupSubmitService {
         signupCheckinMapper.insert(checkin);
 
         // 志愿者招募项：记一次有效出勤（BR-VOL-003；同事务，幂等由 uk(signup_record_id) 兜底）
-        if (SignupItem.isVolunteerCategory(requireItem(record.getSignupItemId()))) {
+        SignupItem checkinItem = requireItem(record.getSignupItemId());
+        if (SignupItem.isVolunteerCategory(checkinItem)) {
             volunteerAttendanceService.recordAttendance(record,
                     VolunteerAttendance.SOURCE_CHECKIN_SELF, userId);
+        }
+        // ★ 执勤志愿者发证（BR-PASS-012，V7）：与管理端补签同一条规则，两条签到链
+        // 必须都挂 —— 只挂一条会出现「管理端补签有证、自助签到没证」。
+        if (checkinItem.grantsOnCheckin()) {
+            passIssueService.issueForSignup(record, checkinItem, userId);
         }
 
         return new SignupCheckinView(record.getId(), true, now, SignupCheckin.TYPE_SELF);
@@ -543,7 +553,9 @@ public class SignupSubmitService {
                 record.getAuditTime(), returnCount, canResubmit,
                 Boolean.TRUE.equals(record.getCheckedIn()), record.getCheckinTime(),
                 record.getRealnameMask(), record.getNotifyStatus(),
-                withDetail ? record.getFormData() : null, materials);
+                withDetail ? record.getFormData() : null,
+                withDetail && item != null ? item.getFormSchema() : null,
+                materials);
     }
 
     private List<SignupRecordView.MaterialView> listMaterials(Long signupRecordId) {

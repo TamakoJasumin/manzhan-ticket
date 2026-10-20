@@ -6,41 +6,49 @@
 -- 依据文档   : docs/ARCHITECTURE.md 第二篇「数据模型」（原 DATA-MODEL.md，
 --              第 2 章设计约定 / 第 5 章逐表字段定义 / 第 6 章枚举字典 /
 --              第 7 章索引设计 / 第 8 章关键约束）
--- 版本状态   : **全量单基线**。本文件是 db/migration 下唯一的 SQL，历经三轮收敛：
+-- 版本状态   : **全量单基线**。本文件是 db/migration 下唯一的 SQL，历经四轮收敛：
 --               · 2026-10-09：旧 V1–V14 逐版本迁移压缩成本基线；
 --               · 2026-10-12：V14/V15/V16（演示种子与图片 URL 归一化）按序并入
 --                 基线末尾，docs/schema.sql 删除，消除双源；
 --               · 2026-10-15：压缩后新增的 V2~V8 全部并回本文件，
---                 迁移目录重新收敛为唯一一个 SQL。
---             【2026-10-15 并入清单（原文件 → 内容）】
---               V2__volunteer           志愿者档案系统：volunteer_profile /
---                                       volunteer_attendance 两表、
---                                       signup_item.category 加列、
---                                       pass/pass_apply 注释八值/三值对齐、
---                                       pass_type 补 VOLUNTEER 字典、
---                                       志愿者模块菜单种子（DIR 2016 等）
---               V3__file_object         文件对象台账 file_object +
---                                       signup_material.file_url 索引
---               V4__dict_seed           字典全量种子（64 组）+ pass_type 存量修正
---               V5__dict_seed_volunteer 志愿者三组枚举补种（64 → 67 组）
---               V6__widen_qr_token      ticket/pass.qr_token 加宽 128 → 160
---               V7__perf_indexes        4 个读路径性能索引
---                                       （order×2 / verify_record×1 / ticket×1）
---               V8__refund_ticket_ids   refund_apply.ticket_ids JSON 列
---                                       （部分退款范围）
---               并入方式 = 按原执行顺序（V2→V3→V4→V5→V6→V7→V8）逐字拼接，
---               与逐版本执行的最终状态完全一致。
--- 表数量     : 43 张（原 40 张 + volunteer_profile / volunteer_attendance / file_object）
--- 索引数量   : 43 个主键 + 38 个唯一键 + 116 个二级索引（2026-10-15 实跑
---              information_schema 实测；含 V2 的 idx_si_category、V3 的
---              idx_sm_file_url、V7 的 4 个读路径索引）
+--                 迁移目录重新收敛为唯一一个 SQL；
+--               · 2026-10-20：**V2~V7（新一轮编号）全部并回本文件**，
+--                 迁移目录再次收敛为唯一一个 SQL。
+--             【2026-10-20 并入清单（原文件 → 内容）】
+--               V2__verify_revoke_apply     核销撤销申请：verify_revoke_apply 表（44）、
+--                                           adm:verify:revoke:apply 权限点（2246）、
+--                                           为 VERIFIER 补绑 adm:signup:checkin
+--               V3__verifier_revoke_apply_perm
+--                                           补绑 VERIFIER 的撤销申请权限（修 V2 漏绑）
+--               V4__event_image             event_image 表（43，活动详情横屏图集）
+--               V5__android_ops_p0_perms    收回 VERIFIER 的 adm:signup:checkin 并连带清理
+--                                           报名模块导航；OPERATOR 补申证审核三权限点
+--               V6__banner_home_top         banner.position 收敛为仅 HOME_TOP（含 demo 种子
+--                                           与 dict_data / dict_type 同步）
+--               V7__signup_pass_grant       报名 → 通行证打通：signup_item.grant_pass_type、
+--                                           pass.source / source_signup_record_id、
+--                                           adm:pass:list 权限点（2247/2248）
+--               **并入方式不是简单拼接**：按最终状态取净效果 ——
+--                 · V2 绑、V5 收回的 VERIFIER→adm:signup:checkin **在基线中不存在**
+--                   （6.5 已注明「不要补回」）；
+--                 · V5 手工补的 DIR/MENU 导航节点**不再单列** —— 基线 6.7 的推导规则
+--                   会依「有权限点即有目录/页面」自动补齐（V5 当时只能手工补，
+--                   是因为增量迁移跑在 6.7 之后）；
+--                 · V3 对 V2 的补绑直接合并为 6.5 的 perm_code 列表项；
+--                 · V6 的 UPDATE/DELETE 在基线里体现为「种子直接写最终值」，
+--                   不再有 UPDATE/DELETE 语句。
+-- 表数量     : 45 张（43 张 + verify_revoke_apply / event_image）
+-- 索引数量   : 45 个主键 + 40 个唯一键 + 120 个二级索引（2026-10-20 空库实跑后按
+--              information_schema 实测；含 pass 的 uk_pass_source_signup、
+--              signup_item 的 idx_si_grant、event_image 与 verify_revoke_apply 的全部索引）
 -- 用途       : Flyway 全量基线。改结构或种子**只改本文件一处**。
---               已执行过任一旧版本（V1~V8）的环境：先备份，再清空
+--               已执行过任一旧版本（含 V2~V7）的环境：先备份，再清空
 --               flyway_schema_history（或直接重建库）后重启 api-admin。
 --               baseline-on-migrate=true + baseline-version=1：
 --               空库 → 全新执行本文件；非空库 → 自动记为「V1 已应用」并跳过。
 -- 建表顺序   : 按依赖排列，父表在前（用户域 → 活动域 → 交易域 → 票务域 →
---              报名域 → 互动域 → 管理域 → 志愿者域 → 文件台账）
+--              报名域 → 互动域 → 管理域 → 志愿者域 → 文件台账 →
+--              2026-10-20 追加的两张表（见 43/44 号注释））
 -- 重要约定   : 1) 不建物理外键（FOREIGN KEY），仅以注释标注逻辑外键，
 --                 原因见 docs/ARCHITECTURE.md 第 5 章；
 --              2) 金额一律 BIGINT，单位「分」；时间一律 DATETIME（秒级）；
@@ -233,7 +241,7 @@ CREATE TABLE `banner` (
   `id`         BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `title`      VARCHAR(128)    NOT NULL COMMENT '标题（后台标识 + 无障碍文案）',
   `image_url`  VARCHAR(512)    NOT NULL COMMENT '图片地址',
-  `position`   VARCHAR(32)     NOT NULL DEFAULT 'HOME_TOP' COMMENT '展示位置：HOME_TOP 首页顶部 / EVENT_DETAIL 活动详情 / SIGNUP_TOP 报名页顶部',
+  `position`   VARCHAR(32)     NOT NULL DEFAULT 'HOME_TOP' COMMENT '展示位置：2026-10-20 起仅 HOME_TOP 首页顶部（EVENT_DETAIL 已由 event_image 详情图集接管、SIGNUP_TOP 历史无消费方，均已移除）',
   `jump_type`  VARCHAR(16)     NOT NULL DEFAULT 'NONE' COMMENT '跳转类型：EVENT 活动 / URL 外链 / PAGE 小程序页 / NONE 不跳转',
   `jump_value` VARCHAR(512)    DEFAULT NULL COMMENT '跳转目标（活动 ID / 外链 URL / 页面路径）',
   `event_id`   BIGINT UNSIGNED DEFAULT NULL COMMENT '关联活动 event.id（jump_type = EVENT 时冗余，便于统计）',
@@ -684,17 +692,18 @@ CREATE TABLE `pass_apply` (
 -- 逻辑外键: pass_apply.pass_id -> pass.id（不建物理外键，见 ARCHITECTURE.md §5）
 
 
--- ---------- 19. pass（通行证——身份类资格凭证，C 端申请通过后生成 / 管理端核销吊销）----------
+-- ---------- 19. pass（通行证——身份/通道类资格凭证，四条路径发放 / 管理端吊销）----------
 -- 产品决策 D4：通行证为身份类资格凭证，不是多次入场凭证；不可转让，故无转让态。
 -- 状态收敛（用户裁决）：pass 仅保留 status（独立三值 UNUSED/EXPIRED/VOIDED）承载生命周期；
 -- 资质审核态归属 pass_apply.audit_status，核验次数见 verify_count（不再设 audit_status / verify_status）。
+-- ★ 2026-10-20（V7 并入）：type 语义收敛为「现场通道」，并新增 source 溯源 + 报名来源幂等键。
 CREATE TABLE `pass` (
   `id`                    BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
   `pass_no`               VARCHAR(32)     NOT NULL COMMENT '通行证编号（展示），全局唯一',
   `user_id`               BIGINT UNSIGNED NOT NULL COMMENT '持有人 user.id',
-  `type`                  VARCHAR(32)     NOT NULL COMMENT '通行证类型（七值）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员与志愿者（不区分）/ EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体。七类一律免门票',
+  `type`                  VARCHAR(32)     NOT NULL COMMENT '通行证类型（八值）：COSER_FREE COSER 自由行 / OFFICIAL_PHOTOGRAPHER 官方摄影师 / STAFF 工作人员与执勤志愿者（staff 通道）/ VOLUNTEER 非执勤老志愿者以观众身份入场（volunteer 通道）/ EXHIBITOR 摊位摊主与参展商 / PARTNER 合作伙伴 / GUEST 嘉宾 / PRESS 媒体。八类一律免门票',
   `event_id`              BIGINT UNSIGNED NOT NULL COMMENT '绑定活动 event.id',
-  `pass_apply_id`         BIGINT UNSIGNED DEFAULT NULL COMMENT '来源申请 pass_apply.id',
+  `pass_apply_id`         BIGINT UNSIGNED DEFAULT NULL COMMENT '来源申请 pass_apply.id（仅 VOLUNTEER 申证有值）',
   `realname_id`           BIGINT UNSIGNED NOT NULL COMMENT '绑定实名 realname.id（实名前置）',
   `realname_mask`         VARCHAR(64)     NOT NULL COMMENT '持证人姓名脱敏快照',
   `org_name`              VARCHAR(128)    DEFAULT NULL COMMENT '所属机构 / 社团',
@@ -723,7 +732,7 @@ CREATE TABLE `pass` (
   KEY `idx_pass_user_status` (`user_id`, `status`),
   KEY `idx_pass_type_event` (`type`, `event_id`, `status`),
   KEY `idx_pass_valid` (`valid_end`, `status`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通行证（身份类资格凭证；生命周期仅 pass.status 三值，审核态在 pass_apply.audit_status）';
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '通行证（身份/通道类资格凭证；生命周期仅 pass.status 三值，审核态在 pass_apply.audit_status）';
 -- 逻辑外键: pass.user_id -> user.id（不建物理外键，见 ARCHITECTURE.md §5）
 -- 逻辑外键: pass.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
 -- 逻辑外键: pass.pass_apply_id -> pass_apply.id（不建物理外键，见 ARCHITECTURE.md §5）
@@ -1419,6 +1428,10 @@ CREATE TABLE `signup_checkin` (
 --  25  | ticket.void_admin_id                  | idx_ticket_void_admin
 --  26  | stock_adjust_log.session_id           | idx_stocklog_session
 --  27  | stock_adjust_log.operator_id          | idx_stocklog_operator
+--  28  | verify_revoke_apply.ticket_id         | （无；按票聚合撤销记录时用）
+--  29  | verify_revoke_apply.event_id          | （无；按活动筛撤销申请时用）
+--  30  | verify_revoke_apply.session_id        | （无；通用票为 NULL，选择性差）
+--  31  | verify_revoke_apply.auditor_id        | （无；审计追溯属低频）
 --
 -- 以上字段均为逻辑外键但缺少索引；在补建索引前，相关查询走全表扫描，
 -- 需要业务层注意（这些字段多用于审计追溯与管理端低频筛选）。
@@ -1436,8 +1449,10 @@ CREATE TABLE `signup_checkin` (
 --           （6.5 的权限清单、6.6 的 NOT IN 条件），不再用 DELETE 模拟历史。
 -- 说明：
 --   1. 固定 ID 采用「role_id * 100000 + menu_id」确定性派生，保证唯一、可读、可复算。
---   2. 初始超管 admin / Manzhan@2026（BCrypt strength=10），need_change_pwd=1
+--   2. 初始超管 admin / Manzhan@2027（BCrypt strength=10），need_change_pwd=1
 --      强制首次登录改密；该口令仅限首次登录，严禁在其他环境复用。
+--      ⚠️ 2026-10-20：原种子为 Manzhan@2026，本机已改密为 @2027 且该口令长期在用，
+--         故基线同步为 @2027 —— 否则每次重建库都会把本机口令打回旧值。
 --   3. 本节仅在**空库初始化**时执行一次；各表非空时重复执行会因主键冲突失败（预期行为）。
 -- =====================================================================
 
@@ -1446,7 +1461,7 @@ INSERT INTO `admin_user`
   (`id`, `username`, `password`, `nickname`, `real_name`, `status`, `is_super`,
    `need_change_pwd`, `remark`, `created_by`, `updated_by`)
 VALUES
-  (1, 'admin', '$2a$10$YBAt8Bn/all/rGXcX87/9umQwo9BuswSoK72jj3cIkOqaqHzx8myG', '超级管理员', NULL,
+  (1, 'admin', '$2a$10$Yl1KMYbA/YA.S.3g7mndHOHbxcG7PSt2QwWP9We98BYcwtBn11p36', '超级管理员', NULL,
    'ENABLED', 1, 1, '初始超级管理员，首次登录须修改密码', 1, 1);
 
 -- ---------- 2. 预置角色（is_system = 1，不可删除） ----------
@@ -1479,7 +1494,7 @@ VALUES
   (2013, 0, '数据看板', 'DIR', '/dashboard',  NULL, NULL, 'dashboard',13, 1),
   (2014, 0, '票券管理', 'DIR', '/ticket',     NULL, NULL, 'ticket',   14, 1);
 
--- ---------- 4. 权限点（menu_type = BUTTON，本节 90 个：V2 的 84 + V9 的 3 票券 + V13 的 3）----------
+-- ---------- 4. 权限点（menu_type = BUTTON，本节 91 个：V2 的 84 + V9 的 3 票券 + V13 的 3 + 2026-10-20 的 1 撤销申请）----------
 --             （另有 V11 在本文件末「V11 增量种子」节追加 5 个，全库合计 95 个）
 --     编号区间与模块对应关系：
 --       system     2101-2118 (18)   event      2119-2126 (8)    tickettype 2127-2134 (8)
@@ -1543,7 +1558,7 @@ VALUES
   (2142, 2005, '财务复核',     'BUTTON', NULL, NULL, 'adm:refund:final-review',      NULL,  3, 0),
   (2143, 2005, '退款执行',     'BUTTON', NULL, NULL, 'adm:refund:execute',           NULL,  4, 0),
 
-  -- ---------- verify（3 + V13 增量 3）----------
+  -- ---------- verify（3 + V13 增量 3 + 2026-10-20 增量 1）----------
   (2144, 2006, '扫码核销',     'BUTTON', NULL, NULL, 'adm:verify:scan',              NULL,  1, 0),
   (2145, 2006, '核销记录',     'BUTTON', NULL, NULL, 'adm:verify:view',              NULL,  2, 0),
   (2146, 2006, '撤销核销',     'BUTTON', NULL, NULL, 'adm:verify:revoke',            NULL,  3, 0),
@@ -1551,6 +1566,10 @@ VALUES
   (2193, 2006, '查看全部核销记录', 'BUTTON', NULL, NULL, 'adm:verify:view:all',      NULL,  4, 0),
   (2194, 2006, '通行证扫码',       'BUTTON', NULL, NULL, 'adm:pass:scan',            NULL,  5, 0),
   (2195, 2006, '通行证实名明文',   'BUTTON', NULL, NULL, 'adm:pass:identity',        NULL,  6, 0),
+  -- 2026-10-20 新增：核销员「误扫可当场处理」的轻量申请通道
+  --   核销员不持有 adm:verify:revoke（BR-VER-011），撤销由超管/运营审批后执行；
+  --   仅授予 VERIFIER（见 6.5），其余角色与撤销无关，不授予。
+  (2246, 2006, '撤销核销申请',     'BUTTON', NULL, NULL, 'adm:verify:revoke:apply',  NULL,  7, 0),
 
   -- ---------- signup（6）----------
   (2147, 2007, '报名查看',     'BUTTON', NULL, NULL, 'adm:signup:view',              NULL,  1, 0),
@@ -1708,6 +1727,9 @@ WHERE m.`deleted` = 0
     --      V13：运营额外持有 view:all（看全局核销记录）与通行证扫码/明文
     'adm:verify:scan', 'adm:verify:view', 'adm:verify:view:all', 'adm:verify:revoke',
     'adm:pass:scan', 'adm:pass:identity',
+    -- ⚠️ 运营的志愿者模块授权（adm:pass:apply:* / adm:pass:audit / adm:pass:list）
+    --    **不在这里**：2241~2248 在文件后半的志愿者批次才插入，本段执行时它们还不存在，
+    --    写在这里会静默匹配 0 行。授权见「志愿者批次」段末尾的 2026-10-20 并入块。
     -- 报名、留言、营销、CMS：全量
     'adm:signup:view', 'adm:signup:item', 'adm:signup:audit',
     'adm:signup:material:download', 'adm:signup:checkin', 'adm:signup:export',
@@ -1771,13 +1793,18 @@ WHERE m.`deleted` = 0
 --         后端在无该权限时会把 verifyAdminId 强制覆写为当前登录人。
 --     V13 新增 adm:pass:scan（通行证扫码查身份，只读不核销）；
 --     刻意**不给** adm:pass:identity —— 核销员确认「是不是本人」用脱敏 + 证件尾号已足够。
+--     2026-10-20 新增 adm:verify:revoke:apply：核销员「误扫可当场处理」的轻量申请通道
+--     （自己不能撤，发起申请由超管/运营审批后执行）。
+--     ⚠️ **刻意不给 adm:signup:checkin**：历史上曾为「核销员 H5 做志愿者签到」绑过，
+--        后按 MOBILE-APP-MVP §1 裁决 5「志愿者签到归超管/运营，核销员不可见」收回。
+--        基线已按净效果收敛（不再出现该绑定），**不要补回**。
 INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
 SELECT 1005 * 100000 + m.`id`, 1005, m.`id`, 1
 FROM `admin_menu` m
 WHERE m.`deleted` = 0
   AND m.`menu_type` = 'BUTTON'
   AND m.`perm_code` IN (
-    'adm:verify:scan', 'adm:verify:view',
+    'adm:verify:scan', 'adm:verify:view', 'adm:verify:revoke:apply',
     'adm:pass:scan'
   );
 
@@ -1844,11 +1871,14 @@ INSERT INTO `admin_user_role` (`id`, `admin_user_id`, `role_id`, `created_by`)
 VALUES (1, 1, 1001, 1);
 
 -- =====================================================================
--- 种子数据核对（初始化后执行，期望值）：
+-- 种子数据核对（初始化后执行，期望值 —— 2026-10-20 空库实跑实测）：
 --   SELECT menu_type, COUNT(*) FROM admin_menu GROUP BY menu_type;
---     → DIR = 15、MENU = 35、BUTTON = 95
---       （V2 13 DIR/84 BUTTON + V9 1 DIR/34 MENU/3 BUTTON
---        + V11 1 DIR/1 MENU/5 BUTTON + V13 3 BUTTON）
+--     → DIR = 16、MENU = 38、BUTTON = 105
+--       构成：V2 基础 13 DIR / 84 BUTTON、V9 票券 1 DIR / 34 MENU / 3 BUTTON、
+--             V11 公共支撑 1 DIR / 1 MENU / 5 BUTTON、V13 志愿者 1 DIR / 2 MENU / 8 BUTTON、
+--             2026-10-20 增量 2 BUTTON（2246 撤销申请 / 2247 发放记录）+ 1 MENU（2248）。
+--       ⚠️ 本段历史版本只统计到 95/15/36 —— 漏了 V13 志愿者批次的 8 BUTTON / 1 DIR / 2 MENU。
+--          已按实跑校正，改基线后请重新跑一遍本查询，不要沿用旧数字。
 --   SELECT COUNT(*) FROM admin_user;                       → 1
 --   SELECT COUNT(*) FROM admin_role;                       → 6
 --   SELECT COUNT(*) FROM admin_role_menu rm
@@ -2278,12 +2308,17 @@ INSERT IGNORE INTO `banner` (
 
 
 -- =====================================================================
--- 二、活动详情页 Banner（EVENT_DETAIL）—— 1 条，不跳转
+-- 二、首页轮播补充 2 条（2026-10-20 position 收敛后并入）
 -- ---------------------------------------------------------------------
--- jump_type = 'NONE'：演示**一条不可跳的横幅**，用于验证前端
--- onTapBanner 的降级分支（无 eventId → toast「该推广位暂不支持跳转」）。
--- 前端 pages/index/index.wxml 只在首页渲染 swiper，本条供后续
--- 活动详情页接入时消费，属预置。
+-- 原 position 为 EVENT_DETAIL（活动详情页）与 SIGNUP_TOP（报名页顶部）。
+-- 2026-10-20 裁决：C 端详情页图头已由 event_image（16:9 图集，见 43 号表）接管，
+-- EVENT_DETAIL 不再有语义空间；SIGNUP_TOP 自建库起从未在任何页面落地。
+-- banner 因此收敛为「不依附活动」的全局运营面（须知 / 招募 / 外链），
+-- position 取值域仅剩 HOME_TOP（dict_data 已同步删去另两个枚举项）。
+--
+-- 这两条内容本就是全局性质，归入首页轮播语义正确；若运营不希望它出现在轮播，
+-- 走管理端下线（status = OFFLINE）即可，无需改数据。
+-- sort 顺延为 30 / 40，与前两条（10 / 20）并列会打乱轮播顺序。
 -- =====================================================================
 
 INSERT IGNORE INTO `banner` (
@@ -2297,42 +2332,28 @@ INSERT IGNORE INTO `banner` (
   9006000000000000003,
   '现场实名核验入场须知',
   'demo://banner/verify-notice',
-  'EVENT_DETAIL',
+  'HOME_TOP',
   'NONE',
   NULL,
   NULL,
   NULL, NULL,
-  10,
+  30,
   'ONLINE',
   NOW(), NOW(),
   NULL, NULL, 0, 0
-);
-
-
--- =====================================================================
--- 三、报名页顶部 Banner（SIGNUP_TOP）—— 1 条
--- ---------------------------------------------------------------------
--- 演示报名入口。start_time 刻意不设：报名类活动无开售期概念，
--- 且与上面两条保持「永不过期」的一致口径。
--- =====================================================================
-
-INSERT IGNORE INTO `banner` (
-  `id`, `title`, `image_url`,
-  `position`, `jump_type`, `jump_value`, `event_id`,
-  `start_time`, `end_time`, `sort`, `status`,
-  `created_at`, `updated_at`,
-  `created_by`, `updated_by`, `version`, `deleted`
-) VALUES
+),
 (
+  -- jump_type = 'NONE' 的一条同时用于验证前端 onTapBanner 的降级分支
+  -- （无 eventId → toast「该推广位暂不支持跳转」）。
   9006000000000000004,
   'Coser 团体报名通道已开启',
   'demo://banner/coser-signup',
-  'SIGNUP_TOP',
+  'HOME_TOP',
   'NONE',
   NULL,
   NULL,
   NULL, NULL,
-  10,
+  40,
   'ONLINE',
   NOW(), NOW(),
   NULL, NULL, 0, 0
@@ -2491,6 +2512,83 @@ CREATE TABLE `volunteer_attendance` (
 -- 逻辑外键: volunteer_attendance.signup_item_id -> signup_item.id（不建物理外键，见 ARCHITECTURE.md §5）
 
 
+-- ---------- 43. event_image（活动详情图集，唯一写入方：管理端；2026-10-20 并入）----------
+-- 语义属「活动域」（排在 event_session 之后更合适），因增量合并追加在表序列末尾。
+-- 背景：详情页图头从「单张 3:4 封面 + 墨罩压字」改为「横屏多图横滑、不压字」。
+-- 封面 event.cover_url 仍只用于列表 / 分享卡片（3:4 竖图），与详情图集用途不同，不合并。
+-- 约定：sort 升序即展示顺序；管理端「整组替换」写入（先删后插），不做逐条 CRUD；
+--       单活动最多 9 张（应用层校验 —— 上限是产品规则，不是数据完整性）。
+CREATE TABLE `event_image` (
+  `id`         BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `event_id`   BIGINT UNSIGNED NOT NULL COMMENT '所属活动 event.id',
+  `image_url`  VARCHAR(512)    NOT NULL COMMENT '图片地址（站内相对路径或外链）',
+  `sort`       INT             NOT NULL DEFAULT 0 COMMENT '展示顺序，升序',
+  `created_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `created_by` BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by` BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`    BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`    TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  KEY `idx_event_image_event` (`event_id`, `sort`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '活动详情图集（横屏多图）';
+-- 逻辑外键: event_image.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
+
+
+-- ---------- 44. verify_revoke_apply（核销撤销申请，核销员发起 / 超管与运营审批；2026-10-20 并入）----------
+-- 语义属「票务域」（排在 verify_record 之后更合适），因增量合并追加在表序列末尾。
+-- 背景（docs/VERIFY-H5-CONSOLE-DESIGN-2026-10-16.md）：BR-VER-011 明确核销员不持有
+-- adm:verify:revoke。本表实现「A + 轻量申请通道」：核销员发起申请，超管/运营审批后
+-- 复用 VerifyService.revoke 执行撤销。
+--
+-- ★ 与 pass_apply 的关键差异 —— 唯一索引：
+--   pass_apply 用 uk_pass_apply(pass_apply_id) 做幂等，前提是「一次审核产出一个 pass、
+--   终态不可重入」。而撤销申请**允许反复申请 → 驳回 → 再申请**，照抄唯一索引会让
+--   同一条核销记录第二次 PENDING 撞唯一键。故此处只用普通索引，唯一性由 Service 层
+--   在事务内查重保证。
+-- ★ 三态而非 pass_apply 的四态：PENDING / APPROVED / REJECTED。
+--   无 RETURNED —— 撤销申请没有「退回重提」语义，驳回后重新发起即可（新建 PENDING 行）。
+CREATE TABLE `verify_revoke_apply` (
+  `id`               BIGINT UNSIGNED NOT NULL COMMENT '主键，雪花 ID',
+  `apply_no`         VARCHAR(32)     NOT NULL COMMENT '申请单号，全局唯一（VR+yyyyMMdd+10位随机）',
+  `verify_record_id` BIGINT UNSIGNED NOT NULL COMMENT '目标核销记录 verify_record.id',
+  `ticket_no`        VARCHAR(64)     NOT NULL COMMENT '票券码快照（现场口头核对用）',
+  `ticket_id`        BIGINT UNSIGNED NOT NULL COMMENT '票券 ticket.id（冗余，便于按票聚合）',
+  `event_id`         BIGINT UNSIGNED NOT NULL COMMENT '活动 event.id',
+  `session_id`       BIGINT UNSIGNED DEFAULT NULL COMMENT '核销场次 event_session.id（可空：通用票）',
+  `applicant_id`     BIGINT UNSIGNED NOT NULL COMMENT '发起人 admin_user.id（核销员）',
+  `applicant_name`   VARCHAR(64)     NOT NULL COMMENT '发起人姓名快照',
+  `reason`           VARCHAR(500)    NOT NULL COMMENT '申请原因（必填，现场必须说明为何要撤）',
+  `apply_ip`         VARCHAR(64)     DEFAULT NULL COMMENT '发起 IP',
+  `audit_status`     VARCHAR(16)     NOT NULL DEFAULT 'PENDING'
+                     COMMENT '审核状态：PENDING 待审 / APPROVED 已批准(已执行撤销) / REJECTED 已驳回',
+  `auditor_id`       BIGINT UNSIGNED DEFAULT NULL COMMENT '审核人 admin_user.id',
+  `auditor_name`     VARCHAR(64)     DEFAULT NULL COMMENT '审核人姓名快照',
+  `audit_time`       DATETIME        DEFAULT NULL COMMENT '审核时间',
+  `audit_opinion`    VARCHAR(500)    DEFAULT NULL COMMENT '审核意见（REJECTED 必填）',
+  `revoke_time`      DATETIME        DEFAULT NULL COMMENT '实际执行撤销的时间（APPROVED 时回填）',
+  `created_at`       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at`       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `created_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '创建人 admin_user.id',
+  `updated_by`       BIGINT UNSIGNED DEFAULT NULL COMMENT '更新人 admin_user.id',
+  `version`          BIGINT          NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  `deleted`          TINYINT         NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 未删除 / 1 已删除',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_vra_apply_no` (`apply_no`),
+  -- ★ 刻意不加唯一键：见上方「与 pass_apply 的关键差异」
+  KEY `idx_vra_record_pending` (`verify_record_id`, `audit_status`)
+      COMMENT '非唯一：供「该记录是否已有 PENDING 申请」查询；唯一性由 Service 层事务内查重',
+  KEY `idx_vra_status_created` (`audit_status`, `created_at`),
+  KEY `idx_vra_applicant` (`applicant_id`, `created_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = DYNAMIC COMMENT = '核销撤销申请（核销员发起，超管/运营审批）';
+-- 逻辑外键: verify_revoke_apply.verify_record_id -> verify_record.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: verify_revoke_apply.ticket_id -> ticket.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: verify_revoke_apply.event_id -> event.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: verify_revoke_apply.session_id -> event_session.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: verify_revoke_apply.applicant_id -> admin_user.id（不建物理外键，见 ARCHITECTURE.md §5）
+-- 逻辑外键: verify_revoke_apply.auditor_id -> admin_user.id（不建物理外键，见 ARCHITECTURE.md §5）
+
+
 -- ---------- signup_item 加列：category（识别志愿者招募项目）----------
 -- 项目名称是自由文本（如「志愿者招募」），不可作为判定依据；
 -- 签到钩子与建档挂点一律按本列判定。
@@ -2498,6 +2596,44 @@ ALTER TABLE `signup_item`
   ADD COLUMN `category` VARCHAR(16) NOT NULL DEFAULT 'NORMAL'
     COMMENT '报名项类别：NORMAL 普通 / VOLUNTEER 志愿者招募（出勤累计与志愿者建档的判定依据） AFTER `name`',
   ADD KEY `idx_si_category` (`event_id`, `category`);
+
+
+-- ---------- signup_item 加列：grant_pass_type（报名联动发证，2026-10-20 并入）----------
+-- 发什么证取决于「项目性质」而不是「谁报了名」，故配置在 item 上：
+-- 运营配一次，该项目所有通过者按同一规则发证。
+--   NULL                   不发证（历史数据默认值，行为与加列前完全一致）
+--   COSER_FREE             报名审核通过 → COSER 自由行证
+--   OFFICIAL_PHOTOGRAPHER  报名审核通过 → 官方摄影师证
+--   STAFF                  现场签到成功 → 工作人员证（执勤志愿者）
+--   ❌ VOLUNTEER           不进本列：该类型只由 pass_apply + 运营审核产生（BR-VOL-006）
+-- 「审核后发」与「签到后发」的区别是刻意的：执勤志愿者的资格确认点是到岗
+-- （BR-VOL-003 有效出勤 = 报名通过 + 签到），报名通过即发证会让放鸽子的人
+-- 拿到全展期免票证，只能事后人工吊销。
+ALTER TABLE `signup_item`
+  ADD COLUMN `grant_pass_type` VARCHAR(32) DEFAULT NULL
+    COMMENT '联动发证类型：NULL 不发证；COSER_FREE / OFFICIAL_PHOTOGRAPHER（报名审核通过后发）；STAFF（现场签到后发）。VOLUNTEER 不在此列（走 pass_apply，BR-VOL-006）'
+    AFTER `category`,
+  ADD KEY `idx_si_grant` (`event_id`, `grant_pass_type`);
+
+
+-- ---------- pass 加列：source / source_signup_record_id（来源溯源 + 报名发证幂等，2026-10-20 并入）----------
+-- source 回答「这张证从哪来」，服务三件事：发放记录页按来源筛选、审核台排障、
+-- 报名转化统计（将来若要区分口径，有据可依）。
+-- source_signup_record_id 是本轮唯一的报名侧幂等键：报名审核通过 / 签到成功
+-- 各触发一次发证，重复触发（并发、重试、批量审核）必须只产生一张证 ——
+-- 由下面的 UNIQUE 兜底，而不是靠应用层「先查后插」。
+-- MySQL / MariaDB 的唯一索引允许多个 NULL，故「非报名来源」的证（申证发放、
+-- 主办方直发）该列保持 NULL 即可，不受约束。
+-- 注意：pass.pass_apply_id 已有 uk_pass_apply，那是「申证来源」的幂等；
+-- 本条是「报名来源」的幂等，两者互不干扰（一张证不会同时来自两条路径）。
+ALTER TABLE `pass`
+  ADD COLUMN `source` VARCHAR(16) NOT NULL DEFAULT 'APPLY'
+    COMMENT '来源：APPLY C 端申证 / SIGNUP 报名联动（审核或签到触发）/ ADMIN 主办方直发'
+    AFTER `pass_apply_id`,
+  ADD COLUMN `source_signup_record_id` BIGINT UNSIGNED DEFAULT NULL
+    COMMENT '来源报名记录 signup_record.id（source=SIGNUP 时有值，同时是报名发证的幂等键）'
+    AFTER `source`,
+  ADD UNIQUE KEY `uk_pass_source_signup` (`source_signup_record_id`);
 
 
 -- ---------- pass 域列注释对齐（纯注释变更，无结构变更）----------
@@ -2538,7 +2674,7 @@ INSERT INTO `admin_menu`
 VALUES
   (2016, 0, '志愿者管理', 'DIR', '/volunteer', NULL, NULL, 'user-group', 16, 1);
 
--- BUTTON 2236~2243（8 个）
+-- BUTTON 2236~2243（8 个）+ 2246~2247（2 个，2026-10-20 并入）
 INSERT INTO `admin_menu`
   (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
 VALUES
@@ -2551,31 +2687,95 @@ VALUES
   -- 通行证申证审核（3；审核动作一个权限覆盖 approve/return/reject 三态）
   (2241, 2016, '申证列表',       'BUTTON', NULL, NULL, 'adm:pass:apply:list',      NULL, 6, 0),
   (2242, 2016, '申证详情',       'BUTTON', NULL, NULL, 'adm:pass:apply:detail',    NULL, 7, 0),
-  (2243, 2016, '申证审核',       'BUTTON', NULL, NULL, 'adm:pass:audit',           NULL, 8, 0);
+  (2243, 2016, '申证审核',       'BUTTON', NULL, NULL, 'adm:pass:audit',           NULL, 8, 0),
+  -- 通行证发放记录（1，2026-10-20）：报名直发的证不进申证列表，运营需要看全部证的地方
+  (2247, 2016, '通行证发放记录', 'BUTTON', NULL, NULL, 'adm:pass:list',            NULL, 9, 0);
 
--- MENU 2244~2245（页面导航）
+-- MENU 2244~2245（页面导航）+ 2248（2026-10-20 并入）
 INSERT INTO `admin_menu`
   (`id`, `parent_id`, `menu_name`, `menu_type`, `route_path`, `component`, `perm_code`, `icon`, `sort`, `visible`)
 VALUES
   (2244, 2016, '志愿者档案',     'MENU', '/volunteer/profile',    NULL, NULL, NULL, 1, 1),
-  (2245, 2016, '通行证申证审核', 'MENU', '/volunteer/pass-apply', NULL, NULL, NULL, 2, 1);
+  (2245, 2016, '通行证申证审核', 'MENU', '/volunteer/pass-apply', NULL, NULL, NULL, 2, 1),
+  (2248, 2016, '通行证发放记录', 'MENU', '/volunteer/pass-list',  NULL, NULL, NULL, 3, 1);
 
 -- 仅绑 SUPER_ADMIN（is_super = 1 鉴权直通，但前端菜单树按本映射渲染，故必须插满；
 -- admin_role_menu.id 派生规则与 V11 一致：role_id * 100000 + menu_id）
-INSERT INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+-- ⚠️ 范围说明：6.1 的「全部菜单」SELECT 已经覆盖了本段之前插入的节点（含 2246，
+--    它在 §4 的 verify 组里），这里只需补本段新加的 2016 / 2236~2245 / 2247~2248。
+--    写 INSERT IGNORE：反复调整范围时不会因撞主键中止整个基线。
+INSERT IGNORE INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
 SELECT 1001 * 100000 + m.`id`, 1001, m.`id`, 1
 FROM `admin_menu` m
 WHERE m.`deleted` = 0
-  AND (m.`id` = 2016 OR m.`id` BETWEEN 2236 AND 2245);
+  AND (m.`id` = 2016 OR m.`id` BETWEEN 2236 AND 2245 OR m.`id` IN (2247, 2248));
+
+
+-- ---------------------------------------------------------------------
+-- 2026-10-20 并入：非超管角色的志愿者模块授权（原 V5 第 2 段净效果 + V7）
+-- ---------------------------------------------------------------------
+-- ★ 为什么放在这里，而不是前面 6.2~6.6：
+--   2241~2248 是本段刚插入的节点，而 6.2~6.6 在文件前半执行（那时它们还不存在），
+--   6.7 的自动推导也早已跑完。这与 V5 当初「只能手工补 DIR/MENU」是同一个原因 ——
+--   增量迁移天然跑在 6.7 之后。基线里把它并到节点插入之后，才不用手工模拟历史。
+--
+-- 授权范围（逐条对应业务理由）：
+--   OPERATOR 1002 —— 申证三权限点（移动端待办项数）+ 发放记录。
+--                    原只绑超管，导致「申证只能超管审」，运营待办少一项是可见缺口。
+--   AUDITOR  1003 —— 发放记录**只读**：审核时需要对照片「此人是否已有本届证」。
+--   VIEWER   1006 —— 发放记录**只读**：纯读页（唯一写动作是打印，不改库）。
+--   ❌ VERIFIER 1005 —— 现场扫码即可，看全量证既不必要也会放大脱敏面。
+--   ❌ FINANCE  1004 —— 与财务口径无关。
+--   ❌ adm:volunteer:* —— 档案写操作（记违规 / 拉黑）仍仅超管（V13 裁决）。
+--
+-- 导航节点按角色精确给，不套 6.7 的「有任一 BUTTON 就给该模块全部 MENU」：
+-- 那会让只读角色点进「志愿者档案 / 申证审核」两个空页面（无对应权限点）。
+--   OPERATOR → DIR 2016 + MENU 2244（档案）/ 2245（申证审核）/ 2248（发放记录）
+--   AUDITOR、VIEWER → DIR 2016 + MENU 2248（只有发放记录）
+-- ---------------------------------------------------------------------
+INSERT IGNORE INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1002 * 100000 + m.`id`, 1002, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`menu_type` = 'BUTTON'
+  AND m.`perm_code` IN (
+    'adm:pass:apply:list', 'adm:pass:apply:detail', 'adm:pass:audit', 'adm:pass:list');
+
+INSERT IGNORE INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT r.`id` * 100000 + m.`id`, r.`id`, m.`id`, 1
+FROM `admin_role` r
+JOIN `admin_menu` m ON m.`deleted` = 0 AND m.`menu_type` = 'BUTTON'
+WHERE r.`id` IN (1003, 1006)
+  AND m.`perm_code` = 'adm:pass:list';
+
+INSERT IGNORE INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT 1002 * 100000 + m.`id`, 1002, m.`id`, 1
+FROM `admin_menu` m
+WHERE m.`deleted` = 0
+  AND m.`id` IN (2016, 2244, 2245, 2248);
+
+INSERT IGNORE INTO `admin_role_menu` (`id`, `role_id`, `menu_id`, `created_by`)
+SELECT r.`id` * 100000 + m.`id`, r.`id`, m.`id`, 1
+FROM `admin_role` r
+JOIN `admin_menu` m ON m.`deleted` = 0 AND m.`id` IN (2016, 2248)
+WHERE r.`id` IN (1003, 1006);
 
 
 -- =====================================================================
--- 种子数据核对（初始化后执行，期望值）：
+-- 种子数据核对（初始化后执行，期望值 —— 含 2026-10-20 并入的 2246~2248）：
 --   SELECT menu_type, COUNT(*) FROM admin_menu WHERE deleted = 0 GROUP BY menu_type;
---     → DIR = 16、MENU = 37、BUTTON = 103（V2 增 1 DIR / 2 MENU / 8 BUTTON）
+--     → DIR = 16、MENU = 38、BUTTON = 105
+--       （志愿者批次贡献 1 DIR / 2 MENU / 8 BUTTON；
+--         2026-10-20 再增 2 BUTTON（2246 / 2247）+ 1 MENU（2248））
 --   SELECT COUNT(*) FROM dict_data WHERE dict_code='pass_type' AND deleted=0; → 8
 --   SELECT COUNT(*) FROM volunteer_profile;     → 0（不种个人档案数据）
 --   SELECT COUNT(*) FROM volunteer_attendance;  → 0
+--   -- 运营 / 审核员 / 只读观察者的志愿者模块授权：
+--   SELECT rm.role_id, COUNT(*) FROM admin_role_menu rm
+--     JOIN admin_menu m ON m.id = rm.menu_id
+--    WHERE m.perm_code IN ('adm:pass:apply:list','adm:pass:apply:detail',
+--                          'adm:pass:audit','adm:pass:list')
+--    GROUP BY rm.role_id;   → 1002 = 4、1003 = 1、1006 = 1（其余角色 0 行）
 --   -- 拉黑不触达票务的反向核对（本期无数据，留作后续回归）：
 --   -- BLACKLISTED 档案用户的 order / ticket 应照常存在
 -- =====================================================================
@@ -2814,7 +3014,7 @@ INSERT IGNORE INTO `dict_type`
 -- ⑩ 公告 / Banner / 内容配置
 (9050000000000000041, 'notice_notice_type',                   '公告类型',                1, 'ENABLED', '适用 notice.notice_type',                                            NULL, NULL, 0, 0),
 (9050000000000000042, 'notice_status',                        '公告状态',                1, 'ENABLED', '适用 notice.status',                                                 NULL, NULL, 0, 0),
-(9050000000000000043, 'banner_position',                      'Banner 位置',             1, 'ENABLED', '适用 banner.position',                                               NULL, NULL, 0, 0),
+(9050000000000000043, 'banner_position',                      'Banner 位置',             1, 'ENABLED', '适用 banner.position（2026-10-20 起仅 HOME_TOP；EVENT_DETAIL 已由 event_image 详情图集接管、SIGNUP_TOP 历史无消费方，均已移除）', NULL, NULL, 0, 0),
 (9050000000000000044, 'banner_jump_type',                     'Banner 跳转类型',         1, 'ENABLED', '适用 banner.jump_type',                                              NULL, NULL, 0, 0),
 (9050000000000000045, 'banner_status',                        'Banner 状态',             1, 'ENABLED', '适用 banner.status',                                                NULL, NULL, 0, 0),
 (9050000000000000046, 'cms_config_group',                     '内容配置分组',            1, 'ENABLED', '适用 cms_config.config_group',                                       NULL, NULL, 0, 0),
@@ -3170,9 +3370,7 @@ INSERT IGNORE INTO `dict_data`
 -- ㊸ banner.position（3）
 INSERT IGNORE INTO `dict_data`
 (`id`, `dict_code`, `dict_type_id`, `label`, `value`, `sort`, `css_class`, `is_system`, `status`, `remark`, `created_by`, `updated_by`, `version`, `deleted`) VALUES
-(9051000000000000149, 'banner_position',             9050000000000000043, '首页顶部',   'HOME_TOP',    1, NULL, 1, 'ENABLED', '小程序首页轮播位', NULL, NULL, 0, 0),
-(9051000000000000150, 'banner_position',             9050000000000000043, '活动详情页', 'EVENT_DETAIL', 2, NULL, 1, 'ENABLED', '详情页推广位', NULL, NULL, 0, 0),
-(9051000000000000151, 'banner_position',             9050000000000000043, '报名页顶部', 'SIGNUP_TOP',   3, NULL, 1, 'ENABLED', '报名 Tab 推广位', NULL, NULL, 0, 0);
+(9051000000000000149, 'banner_position',             9050000000000000043, '首页顶部',   'HOME_TOP',    1, NULL, 1, 'ENABLED', '小程序首页轮播位（2026-10-20 起 position 仅此一值）', NULL, NULL, 0, 0);
 
 -- ㊹ banner.jump_type（4）
 INSERT IGNORE INTO `dict_data`

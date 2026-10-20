@@ -68,6 +68,20 @@
     </dependency>
 
     <!--
+      ===== ZXing（仅管理端持有）=====
+      「系统打印实体证二维码」链路需要把 pass.qr_token 渲染成 PNG 交前端打印。
+      刻意放管理端而非 domain：
+        · C 端不需要出图（小程序用 utils/qrcode.js 在 canvas 上画，无构建、无 npm 依赖）；
+        · domain 是共享层，为打印这一个场景引入图形库会污染 C 端依赖树。
+      只用 core（QRCodeWriter + 自绘 BufferedImage），不引 javase（那是 Swing 打印组件）。
+    -->
+    <dependency>
+      <groupId>com.google.zxing</groupId>
+      <artifactId>core</artifactId>
+      <version>3.5.2</version>
+    </dependency>
+
+    <!--
       ===== Flyway（仅管理端持有）=====
       迁移脚本本身放在 manzhan-common 的 resources/db/migration，
       此处只引入执行能力。C 端不引入 Flyway，从物理上杜绝重复迁移。

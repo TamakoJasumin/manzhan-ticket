@@ -1,5 +1,6 @@
 package com.manzhan.api.miniapp.controller;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.api.miniapp.dto.PageVo;
 import com.manzhan.api.miniapp.dto.pass.PassApplyVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
@@ -14,8 +15,10 @@ import com.manzhan.domain.ticket.model.PassApplyCommand;
 import com.manzhan.domain.ticket.model.PassApplyListItem;
 import com.manzhan.domain.ticket.service.PassService;
 import com.manzhan.domain.user.service.UserAccountService;
+import com.manzhan.domain.volunteer.model.VolunteerAttendanceItem;
 import com.manzhan.domain.volunteer.model.VolunteerMyProfile;
 import com.manzhan.domain.volunteer.model.VolunteerPassEvent;
+import com.manzhan.domain.volunteer.service.VolunteerAttendanceService;
 import com.manzhan.domain.volunteer.service.VolunteerConsoleService;
 import com.manzhan.domain.volunteer.service.VolunteerProfileService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -37,9 +40,10 @@ import java.util.List;
 /**
  * 志愿者档案接口（V2 新增，对标黑卡页形态；BR-VOL-001 ~ 007）。
  *
- * <p><b>四个端点</b>：我的档案（空态 {@code exists=false}）、可申证活动（按届）、
+ * <p><b>五个端点</b>：我的档案（空态 {@code exists=false}）、可申证活动（按届）、
  * 提交申证（固定 VOLUNTEER，走 {@code PassService#submitApply} 同一守卫链）、
- * 我的申证进度（等价 API-C-039 的 VOLUNTEER 过滤视图）。
+ * 我的申证进度（等价 API-C-039 的 VOLUNTEER 过滤视图）、
+ * 我的出勤档案（有效出勤流水分页，与荣誉卡「有效出勤」计数同一数据源）。
  *
  * <p><b>黑名单边界</b>：拉黑用户仍可正常购票入场 —— 本控制器与票务域无任何拦截关系；
  * 申证会被领域层 41302 拒绝，仅此而已。
@@ -57,17 +61,20 @@ public class VolunteerController {
 
     private final VolunteerProfileService volunteerProfileService;
     private final VolunteerConsoleService volunteerConsoleService;
+    private final VolunteerAttendanceService volunteerAttendanceService;
     private final PassService passService;
     private final IdempotencySupport idempotencySupport;
     private final UserAccountService userAccountService;
 
     public VolunteerController(VolunteerProfileService volunteerProfileService,
                                VolunteerConsoleService volunteerConsoleService,
+                               VolunteerAttendanceService volunteerAttendanceService,
                                PassService passService,
                                UserAccountService userAccountService,
                                IdempotencySupport idempotencySupport) {
         this.volunteerProfileService = volunteerProfileService;
         this.volunteerConsoleService = volunteerConsoleService;
+        this.volunteerAttendanceService = volunteerAttendanceService;
         this.passService = passService;
         this.userAccountService = userAccountService;
         this.idempotencySupport = idempotencySupport;
@@ -128,7 +135,7 @@ public class VolunteerController {
         try {
             PassApplyListItem view = passService.submitApply(userId, new PassApplyCommand(
                     request.eventId(), PassApply.PASS_TYPE_VOLUNTEER, request.realnameId(),
-                    request.orgName(), request.contactPhone(), request.formData(), null));
+                    request.orgName(), request.contactPhone(), request.formData()));
             if (idemKey != null) {
                 idempotencySupport.storeResult(IDEM_SCENE_VOLUNTEER_APPLY, userId, idemKey,
                         String.valueOf(view.passApplyId()), IDEM_APPLY_TTL);
@@ -161,6 +168,25 @@ public class VolunteerController {
                 "VOLUNTEER", query);
         return R.ok(PageVo.of(page.getRecords().stream().map(VolunteerController::toApplyVo)
                 .toList(), page.getTotal(), page.getCurrent(), page.getSize()));
+    }
+
+    /**
+     * 我的出勤档案（有效出勤流水分页，按 {@code attended_at} 倒序）。
+     *
+     * <p>与管理端档案详情（{@code API-VOL-A-02}）共用同一领域服务
+     * {@link VolunteerAttendanceService#pageByUser} —— 荣誉卡上的「有效出勤」计数
+     * 即这些流水的条数（BR-VOL-003：报名 APPROVED + 现场签到，一次报名至多一条）。
+     * 未建档 / 无出勤时返回空分页，不报错。
+     */
+    @GetMapping("/attendance")
+    @Operation(summary = "我的出勤档案",
+            description = "出勤流水分页（attended_at 降序）；source 区分自助签到 / 手工补签；"
+                    + "未建档返回空列表")
+    public R<PageVo<VolunteerAttendanceItem>> attendance(PageQuery query) {
+        Page<VolunteerAttendanceItem> page = volunteerAttendanceService.pageByUser(
+                CSecurityUtils.currentUserId(), query);
+        return R.ok(PageVo.of(page.getRecords(), page.getTotal(),
+                page.getCurrent(), page.getSize()));
     }
 
     // ==================== 转换 ====================

@@ -226,6 +226,32 @@ public class SignupController {
         };
     }
 
+    // ==================== formData 解析（契约 §5.6 C-027） ====================
+
+    /**
+     * 库内原始 {@code form_data} JSON 文本 → 契约 §5.6 的表单值对象。
+     *
+     * <p>C-024 按约定发送 JSON 字符串（{@code SignupSubmitRequest.formData} 为 String），
+     * 库内也以字符串存储；详情与提交结果必须解析成对象下发，否则前端
+     * {@code formData[fieldKey]} 只能拿到 {@code undefined}。
+     *
+     * <p>空 / 非法 JSON 一律回退为空对象 —— 一条脏数据不能让整个详情接口失败。
+     */
+    private static Map<String, Object> parseFormData(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Object> parsed = OBJECT_MAPPER.readValue(raw,
+                    OBJECT_MAPPER.getTypeFactory()
+                            .constructMapType(Map.class, String.class, Object.class));
+            return parsed == null ? Map.of() : parsed;
+        } catch (Exception ex) {
+            log.warn("[signup] form_data 解析失败，按空表单下发：{}", ex.getMessage());
+            return Map.of();
+        }
+    }
+
     private static SignupSubmitCommand.MaterialCommand toCommand(MaterialDto dto) {
         return new SignupSubmitCommand.MaterialCommand(dto.materialType(), dto.materialName(),
                 dto.fileUrl(), dto.fileName(), dto.fileSize(), dto.fileType(), dto.sort());
@@ -236,7 +262,11 @@ public class SignupController {
                 v.itemName(), v.eventId(), v.eventTitle(), v.eventCoverUrl(), v.signupTime(),
                 v.status(), v.statusText(), v.auditOpinion(), v.auditTime(), v.returnCount(),
                 v.canResubmit(), v.checkedIn(), v.checkinTime(), v.realnameMask(),
-                v.notifyStatus(), v.formData(),
+                v.notifyStatus(),
+                // 列表不返回 formData（null），详情把库内 JSON 字符串解析为对象
+                v.formData() == null ? null : parseFormData(v.formData()),
+                // formSchema 同样仅详情下发；复用 C-023 的归一化逻辑，前端可直接按 label 渲染
+                v.formSchema() == null ? null : parseFormSchema(v.formSchema()),
                 v.materials() == null ? null : v.materials().stream()
                         .map(m -> new SignupRecordVo.MaterialVo(m.materialId(),
                                 m.materialType(), m.materialName(), m.fileName(),

@@ -3,6 +3,7 @@ package com.manzhan.domain.ticket.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.core.PageQuery;
+import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.domain.event.entity.Event;
@@ -16,9 +17,12 @@ import com.manzhan.domain.ticket.mapper.PassApplyMapper;
 import com.manzhan.domain.ticket.mapper.PassMapper;
 import com.manzhan.domain.ticket.model.PassApplyAdminDetail;
 import com.manzhan.domain.ticket.model.PassApplyAdminItem;
+import com.manzhan.domain.ticket.model.PassApplySummary;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
 import com.manzhan.domain.volunteer.entity.VolunteerProfile;
+import com.manzhan.domain.volunteer.model.VolunteerMyProfile;
+import com.manzhan.domain.volunteer.service.VolunteerAttendanceService;
 import com.manzhan.domain.volunteer.service.VolunteerProfileService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +77,7 @@ public class PassApplyAdminService {
     private final UserMapper userMapper;
     private final PassService passService;
     private final VolunteerProfileService volunteerProfileService;
+    private final VolunteerAttendanceService volunteerAttendanceService;
 
     public PassApplyAdminService(PassApplyMapper passApplyMapper,
                                  PassMapper passMapper,
@@ -80,7 +85,8 @@ public class PassApplyAdminService {
                                  EventMapper eventMapper,
                                  UserMapper userMapper,
                                  PassService passService,
-                                 VolunteerProfileService volunteerProfileService) {
+                                 VolunteerProfileService volunteerProfileService,
+                                 VolunteerAttendanceService volunteerAttendanceService) {
         this.passApplyMapper = passApplyMapper;
         this.passMapper = passMapper;
         this.signupMaterialMapper = signupMaterialMapper;
@@ -88,6 +94,7 @@ public class PassApplyAdminService {
         this.userMapper = userMapper;
         this.passService = passService;
         this.volunteerProfileService = volunteerProfileService;
+        this.volunteerAttendanceService = volunteerAttendanceService;
     }
 
     // ==================== API-PASS-02 申证列表 ====================
@@ -114,7 +121,7 @@ public class PassApplyAdminService {
         return toAdminPage(page);
     }
 
-    /** 申证详情（含材料元数据；预览 / 下载走既有 SIG-08/09 签名 URL 通道）。 */
+    /** 申证详情（含材料元数据；VOLUNTEER 额外内嵌志愿者档案与最近出勤）。 */
     public PassApplyAdminDetail detail(Long applyId) {
         PassApply apply = requireApply(applyId);
         List<PassApplyAdminDetail.MaterialItem> materials = signupMaterialMapper.selectList(
@@ -126,7 +133,72 @@ public class PassApplyAdminService {
                 .map(m -> new PassApplyAdminDetail.MaterialItem(m.getId(), m.getMaterialType(),
                         m.getMaterialName(), m.getFileName(), m.getFileSize(), m.getFileType()))
                 .toList();
-        return new PassApplyAdminDetail(toItem(apply, quickLaneOf(apply)), materials);
+        return new PassApplyAdminDetail(toItem(apply, quickLaneOf(apply)), materials,
+                volunteerBriefOf(apply), recentAttendanceOf(apply));
+    }
+
+    /**
+     * 申请人档案摘要（仅 VOLUNTEER）。
+     *
+     * <p>无档案时返回 null —— 正常路径下 VOLUNTEER 申证必须先有档案（41303），
+     * 但历史数据可能早于该守卫，前端要能容忍 null。
+     */
+    private PassApplyAdminDetail.VolunteerBrief volunteerBriefOf(PassApply apply) {
+        if (!PassApply.PASS_TYPE_VOLUNTEER.equals(apply.getPassType())) {
+            return null;
+        }
+        VolunteerMyProfile profile = volunteerProfileService.myProfile(apply.getUserId());
+        if (profile == null || !Boolean.TRUE.equals(profile.exists())) {
+            return null;
+        }
+        return new PassApplyAdminDetail.VolunteerBrief(
+                profile.profileId(), profile.attendanceCount(), profile.level(), profile.levelText(),
+                profile.exclusiveQualified(), profile.status(), profile.statusText());
+    }
+
+    /** 最近 10 条有效出勤（仅 VOLUNTEER；判资历看累计值，明细只用于确认真实性）。 */
+    private List<PassApplyAdminDetail.AttendanceItem> recentAttendanceOf(PassApply apply) {
+        if (!PassApply.PASS_TYPE_VOLUNTEER.equals(apply.getPassType())) {
+            return List.of();
+        }
+        PageQuery query = new PageQuery();
+        query.setPageNum(1L);
+        query.setPageSize(10L);
+        return volunteerAttendanceService.pageByUser(apply.getUserId(), query)
+                .getRecords().stream()
+                .map(a -> new PassApplyAdminDetail.AttendanceItem(
+                        a.id(), a.eventId(), a.eventTitle(), a.itemName(),
+                        a.attendedAt(), a.source(), a.sourceText()))
+                .toList();
+    }
+
+    // ==================== 列表统计（V7 新增） ====================
+
+    /**
+     * 申证列表顶部统计「本届已通过 N / 待审 M」。
+     *
+     * <p>⚠️ <b>不接收 {@code auditStatus}</b>：列表默认只查 PENDING，若统计复用该参数，
+     * 「已通过」会永远是 0。状态维度由本方法自己遍历四个值。
+     *
+     * @param eventId  活动 ID（null = 全站）
+     * @param passType 类型（null = 全部）
+     */
+    public PassApplySummary summary(Long eventId, String passType) {
+        String type = (passType == null || passType.isBlank()) ? null : passType.trim();
+        return new PassApplySummary(eventId, type,
+                countByStatus(eventId, type, PassApply.AUDIT_APPROVED),
+                countByStatus(eventId, type, PassApply.AUDIT_PENDING),
+                countByStatus(eventId, type, PassApply.AUDIT_RETURNED),
+                countByStatus(eventId, type, PassApply.AUDIT_REJECTED));
+    }
+
+    /** 单状态计数；返回值转 {@code Integer}（管理端 Long 会被序列化成字符串）。 */
+    private Integer countByStatus(Long eventId, String passType, String auditStatus) {
+        Long count = passApplyMapper.selectCount(new LambdaQueryWrapper<PassApply>()
+                .eq(eventId != null, PassApply::getEventId, eventId)
+                .eq(passType != null, PassApply::getPassType, passType)
+                .eq(PassApply::getAuditStatus, auditStatus));
+        return count == null ? 0 : count.intValue();
     }
 
     // ==================== API-PASS-03 审核（APPROVED 发证 / RETURNED / REJECTED） ====================

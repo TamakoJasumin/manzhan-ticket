@@ -17,6 +17,7 @@ import com.manzhan.domain.signup.mapper.SignupMaterialMapper;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.signup.model.SignupBatchAuditResult;
 import com.manzhan.domain.signup.model.SignupCheckinQueueItem;
+import com.manzhan.domain.ticket.service.PassIssueService;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
 import com.manzhan.domain.volunteer.entity.VolunteerAttendance;
@@ -76,6 +77,7 @@ public class SignupService {
     private final ObjectProvider<SignupService> selfProvider;
     private final VolunteerProfileService volunteerProfileService;
     private final VolunteerAttendanceService volunteerAttendanceService;
+    private final PassIssueService passIssueService;
 
     public SignupService(SignupItemMapper itemMapper,
                          SignupRecordMapper recordMapper,
@@ -84,7 +86,8 @@ public class SignupService {
                          UserMapper userMapper,
                          ObjectProvider<SignupService> selfProvider,
                          VolunteerProfileService volunteerProfileService,
-                         VolunteerAttendanceService volunteerAttendanceService) {
+                         VolunteerAttendanceService volunteerAttendanceService,
+                         PassIssueService passIssueService) {
         this.itemMapper = itemMapper;
         this.recordMapper = recordMapper;
         this.materialMapper = materialMapper;
@@ -93,6 +96,7 @@ public class SignupService {
         this.selfProvider = selfProvider;
         this.volunteerProfileService = volunteerProfileService;
         this.volunteerAttendanceService = volunteerAttendanceService;
+        this.passIssueService = passIssueService;
     }
 
     // ==================== 项目（SIG-01 ~ 04） ====================
@@ -124,6 +128,8 @@ public class SignupService {
     @Transactional
     public Long createItem(Long operatorId, SignupItem item) {
         validateTime(item);
+        normalizeCategory(item);
+        validateGrantConfig(item, null);
         if (item.getStatus() == null || item.getStatus().isBlank()) {
             item.setStatus(SignupItem.STATUS_DRAFT);
         }
@@ -140,11 +146,78 @@ public class SignupService {
         if (patch.getSignupStartTime() != null || patch.getSignupEndTime() != null) {
             validateTime(patch);
         }
+        normalizeCategory(patch);
+        validateGrantConfig(patch, item);
         patch.setId(id);
         patch.setVersion(version);
         patch.setUpdatedBy(operatorId);
         if (itemMapper.updateById(patch) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        // 「取消发证」需要显式置空：updateById 会忽略 null，见 mapper 方法注释
+        if (patch.getGrantPassType() == null) {
+            itemMapper.clearGrantPassType(id);
+        }
+    }
+
+    /**
+     * 报名类别校验（V7：管理端终于能给 category 赋值了）。
+     *
+     * <p>空值不处理 —— 新建走 DB 默认 {@code NORMAL}，编辑时 MyBatis-Plus 忽略 null
+     * 即保持原值。这里只拦非法值。
+     */
+    private void normalizeCategory(SignupItem item) {
+        String category = item.getCategory();
+        if (category == null || category.isBlank()) {
+            return;
+        }
+        if (!SignupItem.CATEGORY_NORMAL.equals(category)
+                && !SignupItem.CATEGORY_VOLUNTEER.equals(category)) {
+            throw new BizException(40002, "报名类别不合法：仅支持 NORMAL / VOLUNTEER");
+        }
+    }
+
+    /**
+     * 发证配置校验（BR-PASS-012 / BR-VAL-058b）。
+     *
+     * <p>三条规则，每条都对应一个「不拦会在更晚、更贵的地方炸」的场景：
+     * <ol>
+     *   <li><b>类型必须在白名单</b>：白名单不含 VOLUNTEER（该类型只走申证审核），
+     *       运营若误配，运行期 {@code PassIssueService} 会静默跳过 —— 表现为
+     *       「审核通过了但没有证」，排查成本远高于保存时报错。</li>
+     *   <li><b>必须要求实名</b>：{@code pass.realname_id} 是 NOT NULL，
+     *       报名未收实名时发证必然失败，而失败点在审核员点「通过」的那一刻。</li>
+     *   <li><b>STAFF 必须挂在志愿者招募项下</b>：STAFF 证代表执勤，
+     *       挂到普通报名项上会让观众拿到 staff 通道凭证。</li>
+     * </ol>
+     *
+     * @param patch    本次提交的字段（可能只带部分字段）
+     * @param existing 数据库原值（新建时传 null），用于补全 patch 未带的字段
+     */
+    private void validateGrantConfig(SignupItem patch, SignupItem existing) {
+        String grant = patch.getGrantPassType();
+        if (grant == null || grant.isBlank()) {
+            patch.setGrantPassType(null);
+            return;
+        }
+        grant = grant.trim();
+        patch.setGrantPassType(grant);
+        if (!SignupItem.GRANT_ALL.contains(grant)) {
+            throw new BizException(40002,
+                    "发证类型不合法：仅支持 COSER_FREE / OFFICIAL_PHOTOGRAPHER / STAFF");
+        }
+        Boolean requireRealname = patch.getRequireRealname() != null
+                ? patch.getRequireRealname()
+                : (existing == null ? null : existing.getRequireRealname());
+        if (!Boolean.TRUE.equals(requireRealname)) {
+            throw new BizException(40002, "配置发证的报名项必须要求实名（通行证需绑定实名信息）");
+        }
+        String category = patch.getCategory() != null
+                ? patch.getCategory()
+                : (existing == null ? null : existing.getCategory());
+        if (SignupItem.GRANT_STAFF.equals(grant)
+                && !SignupItem.CATEGORY_VOLUNTEER.equals(category)) {
+            throw new BizException(40002, "工作人员证仅适用于志愿者招募项");
         }
     }
 
@@ -271,8 +344,10 @@ public class SignupService {
         if (!SignupRecord.STATUS_PENDING.equals(record.getStatus())) {
             throw new BizException(SignupErrorCode.STATUS_NOT_ALLOWED);
         }
+        // 提到 if 外：审核通过后要按 item 的发证配置决定是否发证（见方法尾）
+        SignupItem item = null;
         if (SignupRecord.STATUS_APPROVED.equals(action)) {
-            SignupItem item = requireItem(record.getSignupItemId());
+            item = requireItem(record.getSignupItemId());
             // ★ 2026-10-15（审查修复 P1-2）：名额判定与自增下沉为一条条件 UPDATE。
             // 旧实现「先查 quota → 内存 +1 → updateById」且不检查返回值：并发双审时
             // 两边都读到「还剩 1 个名额」、都写回 quota，实际通过数超配额（并发写丢失）。
@@ -297,6 +372,15 @@ public class SignupService {
         }
         record.setUpdatedBy(auditorId);
         recordMapper.updateById(record);
+
+        // ★ 报名联动发证（BR-PASS-012，V7）：配置了「审核通过即发证」的报名项，
+        // 在本事务内直接发 pass。放在 updateById 之后是刻意的 —— 发证服务会按
+        // source_signup_record_id 做幂等查询，若放在状态回写之前，并发场景下
+        // 另一个线程看到的状态仍是 PENDING，会误判成「未审核」。
+        // 发证失败不吞异常：让整个审核回滚，保证「审核通过必有证」。
+        if (item != null && item.grantsOnAudit()) {
+            passIssueService.issueForSignup(record, item, auditorId);
+        }
         return record;
     }
 
@@ -497,6 +581,11 @@ public class SignupService {
         if (SignupItem.isVolunteerCategory(checkinItem)) {
             volunteerAttendanceService.recordAttendance(record,
                     VolunteerAttendance.SOURCE_CHECKIN_MANUAL, adminId);
+        }
+        // ★ 执勤志愿者发证（BR-PASS-012，V7）：STAFF 类型的资格确认点是「到岗」而非「录取」，
+        // 所以挂签到而不是审核。同事务：签到成功但发证失败时整体回滚，签到人会看到错误再重试。
+        if (checkinItem != null && checkinItem.grantsOnCheckin()) {
+            passIssueService.issueForSignup(record, checkinItem, adminId);
         }
         return checkin;
     }

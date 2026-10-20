@@ -536,7 +536,17 @@ curl http://127.0.0.1:8081/actuator/health    # 期望 status=UP，db / redis �
 > | C 端 Flyway | 由 admin 独占 | ✅ 成立（api-c `flyway.enabled: false`） |
 >
 > 📌 **§4 表清单已补齐 40 张**（2026-10-12 复核）。**2026-10-13 V2 增补：40 → 42 张**（`volunteer_profile` / `volunteer_attendance`，见 §5.7.16~17 与 §4 补登记注）。字段级定义（§5）本身可信度高，优先以
-> `V1__baseline.sql` 为准做交叉核对。枚举字典（§6）注意 `pass.type` **8值** / `pass_apply.pass_type` **3值** 的口径差异（V2：志愿者自 STAFF 拆分，走 C 端逐届申证）。
+> `V1__baseline.sql` 为准做交叉核对。枚举字典（§6）注意 `pass.type` **8值** / `pass_apply.pass_type` **3值** 的口径差异（V2：志愿者自 STAFF 拆分；**V7 起 `pass_apply` 实际只受理 `VOLUNTEER`**，见下）。
+>
+> 📌 **2026-10-20 基线并入（原 V7：报名 → 通行证打通）**：
+> 本节描述的结构**已直接写入 `V1__baseline.sql`**（不再有 V7 迁移文件）——
+> 当日把 V2~V7 全部按净效果并回基线，`db/migration/` 重新收敛为唯一一个 SQL。
+> - `signup_item` + `grant_pass_type`（NULL 不发证 / `COSER_FREE` / `OFFICIAL_PHOTOGRAPHER` 审核后发 / `STAFF` 签到后发）+ `idx_si_grant(event_id, grant_pass_type)`；
+> - `pass` + `source`（`APPLY` 申证 / `SIGNUP` 报名 / `ADMIN` 直发）+ `source_signup_record_id`（**报名发证的幂等键**，`uk_pass_source_signup`，允许多 NULL）；
+> - 发证收敛为「四种触发、一个 INSERT」：报名审核通过（COSER/摄影师）、签到成功（执勤志愿者 STAFF）、申证审核通过（VOLUNTEER）、主办方直发。**`pass_apply` 不再是必经环节**，`uk_pass_apply` 只对申证来源生效。
+> - 语义变化：`pass.type` 从「身份标签」收敛为「**现场通道**」——`STAFF` 含执勤志愿者，`VOLUNTEER` 专指老志愿者以观众身份入场。
+> - 同期并入的还有 `verify_revoke_apply`（核销撤销申请）与 `event_image`（活动详情图集）两张表，
+>   以及 `banner.position` 收敛为仅 `HOME_TOP`。基线现状：**45 张表 / 45 主键 / 40 唯一键 / 120 二级索引**。
 >
 > ---
 >
@@ -1272,7 +1282,7 @@ erDiagram
 | `id` | BIGINT UNSIGNED | 否 | — | 主键 |
 | `title` | VARCHAR(128) | 否 | — | 标题（后台标识 + 无障碍文案） |
 | `image_url` | VARCHAR(512) | 否 | — | 图片地址 |
-| `position` | VARCHAR(32) | 否 | `HOME_TOP` | 展示位置，见枚举 `banner.position`（`HOME_TOP` 首页顶部 / `EVENT_DETAIL` 活动详情 / `SIGNUP_TOP` 报名页顶部） |
+| `position` | VARCHAR(32) | 否 | `HOME_TOP` | 展示位置，见枚举 `banner.position`（**2026-10-20 起仅 `HOME_TOP` 首页轮播位**，V6 收敛；`EVENT_DETAIL` 已由 `event_image` 详情图集接管、`SIGNUP_TOP` 历史无消费方） |
 | `jump_type` | VARCHAR(16) | 否 | `NONE` | 跳转类型，见枚举 `banner.jump_type`（`EVENT` 活动 / `URL` 外链 / `PAGE` 小程序页 / `NONE`） |
 | `jump_value` | VARCHAR(512) | 是 | NULL | 跳转目标（活动 ID / 外链 URL / 页面路径） |
 | `event_id` | BIGINT UNSIGNED | 是 | NULL | 关联活动（`jump_type = EVENT` 时冗余，便于统计） |
@@ -2421,6 +2431,8 @@ GC 的引用扫描里该列走**精确等值**（敏感材料落的就是裸 obj
 >
 > ⚠️ **2026-10-13 字典实装：本表已由 `V1__baseline.sql` 全量落地**（64 组 / 231 项，
 > 此前生产只种了 `pass_type` 一组，前端另有两份硬编码兜底表且已实测到文案漂移）。
+> **2026-10-20 增补（V6）**：后续经运行时迁移，`banner_position` 收敛为仅 `HOME_TOP`
+> （删 2 项 → 库内实取值 235 项 / 67 组）；本表枚举行随库同步收敛。
 > 本表与下列三处**必须同步**，任一处不同步都会在用户眼前表现为文案不一致：
 > <ol>
 >   <li>本表（文档口径）；</li>
@@ -2474,9 +2486,7 @@ GC 的引用扫描里该列走**精确等值**（敏感材料落的就是裸 obj
 | `ticket_type.limit_scope` | `PER_EVENT` | 按活动累计 | 限购在活动维度累计 | `ticket_type.limit_scope` |
 | `ticket_type.limit_scope` | `PER_SESSION` | 按场次累计 | 限购在场次维度累计 | `ticket_type.limit_scope` |
 | `ticket_type.limit_scope` | `PER_TICKET_TYPE` | 按票种累计 | 默认，限购在票种维度累计 | `ticket_type.limit_scope` |
-| `banner.position` | `HOME_TOP` | 首页顶部 | 小程序首页轮播位 | `banner.position` |
-| `banner.position` | `EVENT_DETAIL` | 活动详情页 | 详情页推广位 | `banner.position` |
-| `banner.position` | `SIGNUP_TOP` | 报名页顶部 | 报名 Tab 推广位 | `banner.position` |
+| `banner.position` | `HOME_TOP` | 首页顶部 | 小程序首页轮播位（**2026-10-20 起唯一取值**，V6） | `banner.position` |
 | `banner.jump_type` | `EVENT` | 跳转活动 | `jump_value` = 活动 ID | `banner.jump_type` |
 | `banner.jump_type` | `URL` | 跳转外链 | `jump_value` = URL | `banner.jump_type` |
 | `banner.jump_type` | `PAGE` | 跳转小程序页 | `jump_value` = 页面路径 | `banner.jump_type` |
@@ -2679,7 +2689,7 @@ GC 的引用扫描里该列走**精确等值**（敏感材料落的就是裸 obj
 
 **枚举组小计：67 组**（2026-10-13 由 64 组增至 67 组：补 ``volunteer_profile.status`` / ``volunteer_attendance.source`` / ``signup_item.category`` —— V2 志愿者模块（2026-10-13）引入了两张新表与一个新列，但本表当时未同步更新，导致这三组**在库里完全没有字典**，管理端只能各自硬编码；由 ``V1__baseline.sql`` 补种。2026-10-01 由 52 组增至 64 组：新增 V10/V11 的 12 组枚举 —— `export_task.export_type` / `export_task.status` / `coupon.coupon_type` / `coupon.scope_type` / `coupon_grant.grant_type` / `coupon_grant.status` / `redeem_code.status` / `notice.notice_type` / `notice.status` / `sensitive_word.level` / `signup_checkin.checkin_type` / `signup_checkin.status`；此前两轮裁决累计删除 `verify_record.status` 与 `pass.verify_status` 两组，各 2 个取值一并删除），取值合计 **230 项**（逐行实测，2026-10-01）。
 
-> **计数勘误（三轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），订正为 **230 项 / 64 组**（187 + 新增 43 项）；③**2026-10-13 字典实装**：`pass.type` 在 V2 新增 `VOLUNTEER`（七值 → 八值），实取值为 **237 项 / 67 组** —— `V1__baseline.sql` 种 64 组 223 项（+ `pass_type` 既有 8 = 231），`V1__baseline.sql` 补 3 组 6 项（231 + 6 = 237）。全部由 `DictSeedConsistencyTest` 在构建期断言。保留旧值口径以便追溯；如需维持原估算写法请由 team-lead 裁决。
+> **计数勘误（四轮）**：①本行旧值「约 161 项」为初版估算，与逐行实测不符 —— 54 组时实测为 **190 项**；②2026-10-01 复核发现 52 组时的 186 项亦差 1（实测 187 项），订正为 **230 项 / 64 组**（187 + 新增 43 项）；③**2026-10-13 字典实装**：`pass.type` 在 V2 新增 `VOLUNTEER`（七值 → 八值），实取值为 **237 项 / 67 组** —— `V1__baseline.sql` 种 64 组 223 项（+ `pass_type` 既有 8 = 231），`V1__baseline.sql` 补 3 组 6 项（231 + 6 = 237）；④**2026-10-20 V6（banner 收敛首页全局宣传位）**：删除 `banner_position` 的 `EVENT_DETAIL` / `SIGNUP_TOP` 两枚举项（运行时 `DELETE FROM dict_data`，注：`V1__baseline.sql` 文件本身的种子节**一字未动**，`DictSeedConsistencyTest` 的 229 条基线断言不受影响），实取值为 **235 项 / 67 组**。历史值均保留以便追溯。
 >
 > **本次实装同时订正了三处文案漂移**（裁决原则：**业务表 DDL 的 `COMMENT` 是最贴近运行的一层且不随前端改，故以其为准**）：
 >

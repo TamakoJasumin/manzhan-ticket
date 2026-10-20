@@ -31,6 +31,8 @@ import java.time.LocalDateTime;
  * @param lastVerifyTime   最近核验时间
  * @param revokeReason     吊销原因
  * @param qrAvailable      当前是否可出示核验
+ * @param verifiedToday    今日是否已核验过（C 端「今日已核验」徽标）
+ * @param physicalPassNo   实体通行证编号（仅实体证持有人有值，null = 待现场领取）
  * @param entryCredentialNote 核验 / 入场提示文案
  */
 public record PassDetailVo(
@@ -56,5 +58,7 @@ public record PassDetailVo(
         LocalDateTime lastVerifyTime,
         String revokeReason,
         boolean qrAvailable,
+        boolean verifiedToday,
+        String physicalPassNo,
         String entryCredentialNote) {
 }
