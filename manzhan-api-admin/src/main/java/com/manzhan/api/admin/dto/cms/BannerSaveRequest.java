@@ -20,7 +20,7 @@ public record BannerSaveRequest(
         @NotBlank(message = "请上传 Banner 图片")
         String imageUrl,
 
-        @Schema(description = "展示位置：HOME_TOP 首页顶部 / EVENT_DETAIL 活动详情 / SIGNUP_TOP 报名页顶部")
+        @Schema(description = "展示位置：2026-10-20（V6）起仅 HOME_TOP 首页顶部")
         String position,
 
         @Schema(description = "跳转类型：EVENT 活动 / URL 外链 / PAGE 小程序页 / NONE 不跳转")

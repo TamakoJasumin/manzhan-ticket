@@ -48,7 +48,10 @@ public class PublicBanner extends BaseEntity {
     /** 图片地址 */
     private String imageUrl;
 
-    /** 展示位置：HOME_TOP / EVENT_DETAIL / SIGNUP_TOP */
+    /**
+     * 展示位置。⚠️ 2026-10-20（V6）起取值域为仅 {@code HOME_TOP}
+     * （同 {@code Banner#position} 的收敛口径）。
+     */
     private String position;
 
     /** 跳转类型：EVENT / URL / PAGE / NONE（前端字段名 linkType，由 Controller 层转译） */

@@ -52,8 +52,8 @@ public class PublicBannerService {
      * <p><b>为什么按 sort 升序</b>：{@code sort} 是运营在管理端维护的轮播顺序
      * （CMS-03），运营视角的「第 1 张」就是数值最小的那条，直接透传其排序意图。
      *
-     * @param position 展示位（{@code HOME_TOP} / {@code EVENT_DETAIL} /
-     *                 {@code SIGNUP_TOP}）；为空时返回全部展示位的已上线 Banner。
+     * @param position 展示位（**2026-10-20 V6 起仅 {@code HOME_TOP}**）；
+     *                 为空时返回全部展示位的已上线 Banner。
      *                 传陌生展示位返回<b>空列表而非报错</b>：前端据此走
      *                 「无 Banner 整块不渲染」降级，一个笔误不应让接口 500
      * @return 已上线的 Banner（sort 升序）；无匹配时为空列表

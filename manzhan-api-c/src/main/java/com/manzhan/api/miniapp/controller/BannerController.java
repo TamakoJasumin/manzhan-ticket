@@ -53,13 +53,13 @@ public class BannerController {
      * {@code jumpType}/{@code jumpValue} → {@code linkType}/{@code linkValue}
      * 的字段转译见 {@link BannerVo}。
      *
-     * @param position 展示位（可选）：HOME_TOP / EVENT_DETAIL / SIGNUP_TOP；
+     * @param position 展示位（可选）：**2026-10-20（V6）起仅 HOME_TOP**；
      *                 为空时返回全部展示位的已上线 Banner
      */
     @GetMapping
     @Operation(summary = "Banner 列表",
             description = "仅返回已上线（ONLINE）的 Banner，按 sort 升序；"
-                    + "position 可选（HOME_TOP / EVENT_DETAIL / SIGNUP_TOP），为空返回全部")
+                    + "position 可选（2026-10-20 V6 起仅 HOME_TOP），为空返回全部")
     public R<BannerListVo> list(@RequestParam(required = false) String position) {
         List<BannerVo> list = publicBannerService.list(position).stream()
                 .map(BannerController::toVo)

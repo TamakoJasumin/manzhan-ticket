@@ -26,7 +26,11 @@ public class Banner extends BaseEntity {
     /** 图片地址 */
     private String imageUrl;
 
-    /** 展示位置：HOME_TOP / EVENT_DETAIL / SIGNUP_TOP */
+    /**
+     * 展示位置。⚠️ 2026-10-20（V6）起取值域收敛为仅 {@code HOME_TOP}：
+     * {@code EVENT_DETAIL} 已由 {@code event_image} 详情图集接管、
+     * {@code SIGNUP_TOP} 历史无消费方，字典枚举已同步移除。
+     */
     private String position;
 
     /** 跳转类型：EVENT / URL / PAGE / NONE */
@@ -56,8 +60,9 @@ public class Banner extends BaseEntity {
     public static final String STATUS_OFFLINE = "OFFLINE";
 
     public static final String POSITION_HOME_TOP = "HOME_TOP";
-    public static final String POSITION_EVENT_DETAIL = "EVENT_DETAIL";
-    public static final String POSITION_SIGNUP_TOP = "SIGNUP_TOP";
+    // POSITION_EVENT_DETAIL / POSITION_SIGNUP_TOP 已随 V6（2026-10-20）移除：
+    // 无任何引用方且值域收敛为 HOME_TOP，留死常量会诱导后来者把字典枚举补回去
+    // （详情见 docs/ALIGN-NOTES-2026-10-20.md §4.5 与 V6__banner_home_top.sql 头注）。
 
     public static final String JUMP_NONE = "NONE";
     public static final String JUMP_EVENT = "EVENT";
