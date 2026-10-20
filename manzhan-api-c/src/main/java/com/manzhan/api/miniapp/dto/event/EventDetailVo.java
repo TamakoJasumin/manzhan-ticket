@@ -30,6 +30,9 @@ import java.util.List;
  * @param byDay           是否按天购票
  * @param signupItemCount 报名项目数量
  * @param sessions        场次概要（仅启用中的）
+ * @param images          详情横图（16:9，按运营顺序；可能为空）。
+ *                        与 {@code coverUrl} 分工不同：封面供列表中 3:4 竖排，
+ *                        images 只给详情页图头横滑。为空时前端自行决定是否回退封面
  */
 public record EventDetailVo(
         Long eventId,
@@ -52,5 +55,6 @@ public record EventDetailVo(
         long ticketTypeCount,
         boolean byDay,
         long signupItemCount,
-        List<SessionVo> sessions) {
+        List<SessionVo> sessions,
+        List<String> images) {
 }

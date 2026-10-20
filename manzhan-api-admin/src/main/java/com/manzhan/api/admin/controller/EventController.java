@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.manzhan.api.admin.aspect.OperationLog;
 import com.manzhan.api.admin.dto.event.EventCopyRequest;
+import com.manzhan.api.admin.dto.event.EventImagesRequest;
 import com.manzhan.api.admin.dto.event.EventReviewRequest;
 import com.manzhan.api.admin.dto.event.EventSaveRequest;
 import com.manzhan.api.admin.dto.event.EventSessionRequest;
@@ -19,6 +20,8 @@ import com.manzhan.domain.event.entity.TicketType;
 import com.manzhan.domain.event.mapper.EventSessionMapper;
 import com.manzhan.domain.event.mapper.TicketTypeMapper;
 import com.manzhan.domain.event.model.EventCopyResult;
+import com.manzhan.domain.event.service.EventBrowseService;
+import com.manzhan.domain.event.service.EventImageService;
 import com.manzhan.domain.event.service.EventService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -56,19 +60,30 @@ public class EventController {
 
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /** 历史遗留的图片地址前缀（管理端下载口）—— 该路由只存在于 api-admin */
+    private static final String ADMIN_DOWNLOAD_PREFIX = "/api/admin/common/download/";
+    /** 两端都注册的公开读前缀（见 ImageUrlResolver 类注释） */
+    private static final String PUBLIC_FILE_PREFIX = "/api/public/file/";
+
     private final EventService eventService;
     private final EventSessionMapper eventSessionMapper;
     private final TicketTypeMapper ticketTypeMapper;
     private final ImageUrlResolver imageUrlResolver;
+    private final EventImageService eventImageService;
+    private final EventBrowseService eventBrowseService;
 
     public EventController(EventService eventService,
                            EventSessionMapper eventSessionMapper,
                            TicketTypeMapper ticketTypeMapper,
-                           ImageUrlResolver imageUrlResolver) {
+                           ImageUrlResolver imageUrlResolver,
+                           EventImageService eventImageService,
+                           EventBrowseService eventBrowseService) {
         this.eventService = eventService;
         this.eventSessionMapper = eventSessionMapper;
         this.ticketTypeMapper = ticketTypeMapper;
         this.imageUrlResolver = imageUrlResolver;
+        this.eventImageService = eventImageService;
+        this.eventBrowseService = eventBrowseService;
     }
 
     /** EVT-01 活动列表（含场次/票种数量聚合）。 */
@@ -147,12 +162,58 @@ public class EventController {
         d.put("offShelfTime", e.getOffShelfTime());
         d.put("sort", e.getSort());
         d.put("remark", e.getRemark());
+        // 详情图集：返回**库里原值**（相对路径或外链），由前端 resolveImageUrl 负责显示。
+        // 不能在这里 resolve 成绝对地址 —— 那样编辑保存时会把 "http://host:8081/..." 写回库里，
+        // 换域名 / 换环境后整组图全废。
+        d.put("images", eventImageService.listUrls(id));
         d.put("sessions", sessions);
         d.put("ticketTypes", tts);
         d.put("createdAt", e.getCreatedAt());
         d.put("updatedAt", e.getUpdatedAt());
         d.put("version", e.getVersion());
         return R.ok(d);
+    }
+
+    /**
+     * EVT-15 保存详情图集（横屏多图，整组替换）。
+     *
+     * <p>顺序即数组顺序；空数组 = 清空。保存后立刻失效 C 端详情缓存，
+     * 否则用户端最多要等 5 分钟才看到新图（{@code DETAIL_CACHE_MINUTES}）。
+     */
+    @PutMapping("/{id}/images")
+    @PreAuthorize("@admAuth.has('adm:event:update')")
+    @Operation(summary = "保存详情图集",
+            description = "整组替换：顺序即展示顺序，最多 9 张，空数组表示清空；保存后失效详情缓存")
+    public R<List<String>> saveImages(@PathVariable Long id,
+                                      @Valid @RequestBody EventImagesRequest request) {
+        eventService.requireEvent(id);
+        List<String> saved = eventImageService.replace(id, toStoredUrls(request.images()));
+        eventBrowseService.evictCaches(id);
+        return R.ok(saved);
+    }
+
+    /**
+     * 落库前归一图片地址。
+     *
+     * <p>把 {@code /api/admin/common/download/**} 换成 {@code /api/public/file/**}：
+     * 前者只注册在 api-admin，小程序连的是 api-c，拼出来的地址 404。
+     * 正常上传（COM-01）返回的已经是公开前缀，这里兜的是「运营粘贴了旧地址」。
+     *
+     * @param urls 请求里的地址数组
+     * @return 归一后的地址数组（去空）
+     */
+    private static List<String> toStoredUrls(List<String> urls) {
+        List<String> out = new ArrayList<>(urls.size());
+        for (String url : urls) {
+            String value = url == null ? "" : url.trim();
+            if (value.startsWith(ADMIN_DOWNLOAD_PREFIX)) {
+                value = PUBLIC_FILE_PREFIX + value.substring(ADMIN_DOWNLOAD_PREFIX.length());
+            }
+            if (!value.isEmpty()) {
+                out.add(value);
+            }
+        }
+        return out;
     }
 
     /** EVT-03 新增活动（DRAFT）。 */

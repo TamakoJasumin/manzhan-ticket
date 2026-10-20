@@ -574,6 +574,7 @@
 | API-EVT-12 | POST | `/event/{id}/submit-review` | 提交内部审核 | ADM-C07 | `adm:event:publish` | P1 |
 | API-EVT-13 | POST | `/event/{id}/review` | 活动审核（通过/驳回） | ADM-C07 | `adm:event:review` | P1 |
 | API-EVT-14 | POST | `/event/{id}/copy` | 活动复制 | ADM-C05 | `adm:event:copy` | P2 |
+| API-EVT-15 | PUT | `/event/{id}/images` | 保存详情图集（整组替换） | ADM-C01 | `adm:event:update` | P1 |
 
 ### 4.4 `/ticket-type/**` 票种管理（ADM-D01 ~ D07）
 
@@ -5321,6 +5322,11 @@ GET /api/events?pageNum=1&pageSize=10&eventType=TICKET&city=上海
 | `byDay` | boolean | 是否按天购票（前端据此决定是否强制选场次） |
 | `signupItemCount` | int | 报名项目数量（`eventType` 含 `SIGNUP` 时 > 0） |
 | `sessions` | array | 场次概要（见 `API-C-007` 子对象，仅 `isEnabled = true` 的场次） |
+| `images` | array\<string\> | **详情图集**（16:9 横图，按运营顺序；无图时为空数组）。与 `coverUrl` 分工不同：封面是列表/分享卡片的 3:4 竖图，`images` 只服务详情页图头横滑 —— 前端不得用二选一的方式互相兜底，而应「有 images 用 images，没有才回退 coverUrl」。|
+
+> ⚠️ **2026-10-20 新增 `images`**：此前详情图头用 `coverUrl` 裁 16:9 横条，3:4 竖版海报会被裁掉标题。
+> 数据源是 `event_image` 表（V4 迁移），写入方为管理端 `API-EVT-15`。
+> 详情走 Redis 缓存，**旧缓存里没有该字段**，反序列化后为 `null` —— 前端按空数组处理。
 
 **请求示例**
 

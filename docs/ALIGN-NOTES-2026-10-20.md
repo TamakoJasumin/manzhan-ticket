@@ -39,8 +39,8 @@
 
 | 项 | 改前 | 改后 |
 |---|---|---|
-| 图头 | 416rpx 封面图（3:4 海报被裁成一条） | **墨底海报**：封面 → 0.82 墨罩 → 48rpx 网格 → kicker + 海报大字 + 等宽日期，右侧 14rpx 酸黄竖条 |
-| 面板标题 | 与图头无关的大标题 | 删掉（标题由图头承担），只留副标题 + 行组 |
+| 图头 | 416rpx 封面图（3:4 海报被裁成一条） | **16:9 横图相册**：`swiper` 横滑多图、**不压字、不加遮罩**，多图才有指示器；点图进 `wx.previewImage` |
+| 面板标题 | —— | 标题回到纸面板第一行（图头不再承担标题） |
 | 入场人卡 | 灰底「管理」按钮 | 墨底圆勾 +「管理 ›」文字链 |
 | 底栏购物车 | 96rpx 灰底图标块 | 128rpx 描边胶囊次按钮 |
 
@@ -122,3 +122,50 @@
   少一张表、少一套 CRUD、少一组权限、少一份契约，运营操作也还是在自己熟悉的活动编辑页里。
 - **推荐节奏**：本次停在 A（已完成）→ 与运营确认是否真的不再需要大图位 → 若需要人工干预就走 `home_featured`，
   若能彻底放弃就走 B，稳定一个版本后再评估 C。
+
+
+---
+
+## 五、详情图集（16:9 多图）· 2026-10-20
+
+### 5.1 为什么不复用封面
+
+封面（`event.cover_url`）是运营给列表/分享卡片做的 **3:4 竖版海报**，塞进 416rpx 的横条
+必然只露出中间一条（演示封面只剩日期带）。套墨罩压字虽然能救，但等于把封面的信息废掉再手写一遍。
+结论：**详情页单独一套 16:9 横图**，两端各司其职。
+
+### 5.2 改动面
+
+| 层 | 改动 |
+|---|---|
+| 库 | 新表 `event_image`（`V4__event_image.sql`）：`event_id` / `image_url` / `sort` + 审计列；索引 `(event_id, sort)` |
+| domain | `EventImage` 实体 + `EventImageMapper` + `EventImageService`（`listUrls` / `replace` / `deleteByEvent`，上限 9 张） |
+| 管理端接口 | `GET /api/admin/event/{id}` 增加 `images`；新增 **API-EVT-15 `PUT /api/admin/event/{id}/images`**（整组替换，`adm:event:update`），保存后立刻 `evictCaches` |
+| C 端接口 | `API-C-006` 响应增加 `images: string[]`（`EventDetailView` 同步加，缓存里旧对象为 null → `imagesOrEmpty()` 兜底） |
+| 管理端 UI | 活动编辑页新增「详情图集」区块：16:9 缩略图 + ←/→ 调序 + 删除 + 多选上传（上限 9），随「保存」一起提交；`isDirty` 纳入图集 |
+| 小程序 | 详情图头换成 `swiper`（422rpx = 16:9），无遮罩无文字，点图 `wx.previewImage`；没有配图时回退封面 |
+| 素材 | `scripts/gen_detail_art.py` 生成两张 1280×720 演示横图（`scripts/images/detail/202610/`） |
+
+### 5.3 三个必须知道的坑
+
+1. **图片地址前缀决定生死**：上传（COM-01）返回的是 `/api/public/file/{yyyyMM}/{name}`，
+   这个前缀**两个应用都注册**。而历史遗留的 `/api/admin/common/download/**` 只注册在 api-admin，
+   小程序连的是 api-c → 拼出来 404。故 `API-EVT-15` 落库前会把旧前缀归一成 `/api/public/file/**`。
+2. **不做 URL 解析再写回**：管理端详情返回 `images` 的**库里原值**，前端 `resolveImageUrl` 只负责显示。
+   若在接口层 resolve 成 `http://host:8081/...` 再存回去，换域名/换环境整组图全废。
+3. **缓存**：详情缓存 TTL 5 分钟，保存图集后必须显式 `evictCaches`（已接），
+   否则运营改完图要等 5 分钟才生效。
+
+### 5.4 冒烟结论（18080 / 18081 临时实例，均已停止）
+
+```
+Flyway:  Migrating schema `manzhan_ticket` to version "4 - event image"  → 成功
+admin:   GET  detail.images = []
+         PUT  /event/{id}/images  [2 张]            → 200，返回有序数组
+         GET  detail.images  = 同样的 2 张（顺序一致）
+         PUT  10 张                                  → 400「详情图最多 9 张」
+         PUT  []                                     → 200（清空）
+cache:   admin 改图后 C 端立刻返回新图（不需要等 TTL）
+C 端:    GET /api/events/{id} → images 2 条
+         GET 每张 /api/public/file/202610/*.png → 200 image/png，字节数与源文件一致
+```

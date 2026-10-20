@@ -76,7 +76,8 @@ public class EventBrowseController {
                 view.address(), view.area(), view.detailRich(), view.ruleTips(),
                 view.announcement(), e.status(), e.minPrice(), e.maxPrice(),
                 view.ticketTypeCount(), view.byDay(), view.signupItemCount(),
-                view.sessions().stream().map(EventBrowseController::toSession).toList()));
+                view.sessions().stream().map(EventBrowseController::toSession).toList(),
+                view.imagesOrEmpty()));
     }
 
     /** API-C-007：场次列表（含停用场次，由 status 字段区分）。 */

@@ -65,17 +65,21 @@ public class EventBrowseService {
     private final TicketTypeMapper ticketTypeMapper;
     private final SignupItemMapper signupItemMapper;
     private final StringRedisTemplate redisTemplate;
+    /** 详情图集（只读；写侧在 EventImageService，那边不反向依赖本类，无环） */
+    private final EventImageService eventImageService;
 
     public EventBrowseService(EventMapper eventMapper,
                               EventSessionMapper eventSessionMapper,
                               TicketTypeMapper ticketTypeMapper,
                               SignupItemMapper signupItemMapper,
-                              StringRedisTemplate redisTemplate) {
+                              StringRedisTemplate redisTemplate,
+                              EventImageService eventImageService) {
         this.eventMapper = eventMapper;
         this.eventSessionMapper = eventSessionMapper;
         this.ticketTypeMapper = ticketTypeMapper;
         this.signupItemMapper = signupItemMapper;
         this.redisTemplate = redisTemplate;
+        this.eventImageService = eventImageService;
     }
 
     /**
@@ -238,9 +242,12 @@ public class EventBrowseService {
                 minPrice, maxPrice, ticketTypes.size(), allSessions.size(),
                 event.getLongitude(), event.getLatitude());
 
+        // 详情横图：与封面分工不同（见 EventDetailView#images），无图返回空列表
+        List<String> images = eventImageService.listUrls(eventId);
+
         return new EventDetailView(base, event.getAddress(), event.getArea(),
                 event.getDetailRich(), event.getRuleTips(), event.getAnnouncement(),
-                soldOut, byDay, signupItemCount, enabledSessions);
+                soldOut, byDay, signupItemCount, enabledSessions, images);
     }
 
     /**

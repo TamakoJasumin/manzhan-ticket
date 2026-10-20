@@ -24,6 +24,9 @@ import java.util.List;
  * @param byDay          是否按天购票（任一票种绑定单场次即为 true）
  * @param signupItemCount 报名项目数量（{@code eventType} 含 SIGNUP 时 &gt; 0）
  * @param sessions       启用中的场次
+ * @param images         详情横图（16:9，按 sort 升序；无图时为空列表）。
+ *                       与 {@code event.coverUrl} 分工不同：封面是列表用 3:4 竖图，
+ *                       这里只服务详情页图头横滑。为空时由前端决定是否回退封面
  */
 public record EventDetailView(
         EventListItem event,
@@ -35,7 +38,8 @@ public record EventDetailView(
         boolean soldOut,
         boolean byDay,
         long signupItemCount,
-        List<EventSessionView> sessions) {
+        List<EventSessionView> sessions,
+        List<String> images) {
 
     /** 活动结束时间（前端倒计时用，避免再引一次实体）。 */
     public LocalDateTime endTime() {
@@ -45,5 +49,17 @@ public record EventDetailView(
     /** 票种数量（契约 {@code ticketTypeCount}）。 */
     public long ticketTypeCount() {
         return event.ticketTypeCount();
+    }
+
+    /**
+     * 详情横图（非 null 版）。
+     *
+     * <p>详情走 Redis 缓存，上线前的旧缓存里没有 {@code images} 字段，
+     * 反序列化后会是 {@code null}。调用方一律用本方法取，避免 NPE。
+     *
+     * @return 图片地址列表，至少为空列表
+     */
+    public List<String> imagesOrEmpty() {
+        return images == null ? List.of() : images;
     }
 }

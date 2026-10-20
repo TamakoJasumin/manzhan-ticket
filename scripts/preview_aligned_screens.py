@@ -173,23 +173,22 @@ MARKUP = u'''
 
     <!-- ================= 屏 2 · 活动详情 ================= -->
     <div class="col col-2">
-      <div class="col-head"><b>02</b> 活动详情<span>图头是海报：墨罩 + 网格 + 大字</span></div>
+      <div class="col-head"><b>02</b> 活动详情<span>图头 = 16:9 横图相册（可多图）</span></div>
       <div class="phone"><div class="screen">
 
         <div class="detail">
+          <!-- 图头：16:9 横图相册，不压字、不加遮罩（多图才有指示器） -->
           <div class="d-hero">
-            <div class="d-hero-img" style="{{cover('spring')}}"></div>
-            <div class="d-hero-bg"></div>
-            <div class="d-hero-grid"></div>
-            <div class="d-hero-body">
-              <span class="d-hero-kick">成都 · 世纪城新国际会展中心 2 号馆</span>
-              <span class="d-hero-title">春日漫游 · 同人展 2026 成都站</span>
-              <span class="d-hero-date mz-num">2026-04-18 09:00 — 2026-04-20 18:00</span>
+            <div class="d-hero-img" style="{{cover('detail1')}}"></div>
+            <div class="d-hero-dots">
+              <span class="d-hero-dot is-on"></span>
+              <span class="d-hero-dot"></span>
             </div>
-            <div class="d-hero-accent"></div>
+            <span class="d-hero-count mz-num">1 / 2</span>
           </div>
 
           <div class="d-panel">
+            <span class="d-title">春日漫游 · 同人展 2026 成都站</span>
             <span class="d-sub">第 7 届 · 同人志 / 插画 / 舞台</span>
             <div class="d-rows">
               <div class="d-row"><span class="d-k">时间</span><span class="d-v">2026-04-18 09:00 — 2026-04-20 18:00</span></div>
@@ -499,6 +498,9 @@ COVER = {
     'spring': '../scripts/images/cover/202610/demo2-spring-sakura.png',
     'winter': '../scripts/images/cover/202610/demo2-winter-starlight.png',
     'summer': '../scripts/images/cover/202610/demo2-summer-fantasy.png',
+    # 详情页横图（16:9）：scripts/gen_detail_art.py 产物
+    'detail1': '../scripts/images/detail/202610/demo-detail-1.png',
+    'detail2': '../scripts/images/detail/202610/demo-detail-2.png',
 }
 
 
