@@ -84,7 +84,7 @@
 - 外部材料（商户号 / 模板 ID / 域名 / 演出许可证）→ `docs/ROADMAP-AND-STATUS.md` **第六篇**
 - 怎么跑 / 怎么调 / 出问题看哪里 → `docs/ROADMAP-AND-STATUS.md` **第五篇**
 - 视觉怎么长 → `docs/UI-SCREENS.html`（稿）+ `docs/UI-BASELINE.md`（验收口径与有意偏离）
-- 原始竞品界面截图 → `docs/screenshots/`（第三方素材，**不得对外传播**；已 gitignore，**不入库**，仅本机留档）
+- 原始竞品界面截图 → `docs/screenshots/`（第三方素材，**不得对外传播**；仓库为 private，故随仓入库）
 
 > 📌 **引用优先级**：`BUSINESS-RULES.md` §10.1（冻结参数） > `ARCHITECTURE.md` 第二篇（字段） > `API-CONTRACTS.md`（接口） > `PRD.md`（需求）。参数口径冲突时以 `BUSINESS-RULES.md` 为准。
 
@@ -103,7 +103,7 @@
 | `docs/tests/seed.sql` | 开发库种子脚本（演示数据 + 运营/核销员账号 + CMS 验证数据，**仅本地库**，严禁进生产） |
 | `reinit-db.ps1` | 一键重建本地库（DROP → CREATE → 执行基线） |
 | `docs/archive/` | 归档区：`legacy/`（已并入主文档的旧稿 + 类图时序图）、`root/`（容器根目录的中间产物与专项分析） |
-| `docs/screenshots/` | 竞品界面截图（第三方，仅本机留档；**已 gitignore 不入库**） |
+| `docs/screenshots/` | 竞品界面截图（第三方，仅内部留档；**仓库 private，随仓入库**） |
 
 ---
 
@@ -208,7 +208,8 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 - 本项目文档中的实名、支付、手机号等字段均按**加密存储 + 脱敏展示 + 访问审计**设计
 - 微信支付密钥、数据库密码等敏感配置**严禁入库**，请通过环境变量或配置中心注入
 - `docs/screenshots/` 中的界面截图为第三方产品，仅作内部需求分析留档，**不得用于对外传播**；
-  该目录已加入 `.gitignore` 且已移出版本库（2026-10-20），换机器时需要自行拷贝
+  该目录随仓入库（仓库为 private，2026-10-20 决策）。**仓库转 public 前必须先清理**：
+  `git filter-repo --path docs/screenshots --invert-paths`
 
 ---
 

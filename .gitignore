@@ -139,9 +139,10 @@ docs/_audit_*.py
 __pycache__/
 *.pyc
 
-# ============ 竞品截图（仅本地参阅，禁止外传/入库；2026-10-20 补）============
-# 内含第三方 App 的界面截图，属他人内容，不入库、不推送。
-/docs/screenshots/
+# ============ 竞品截图（入库，但禁止对外传播）============
+# 决策（2026-10-20，用户口径）：远端仓库是 PRIVATE，故 docs/screenshots/ 正常入库，
+# 换取「换机器 / 协作时需求分析素材随仓走」；约束是不对外传播、开源前必须清理。
+# 若将来仓库要转为 public，先做：git filter-repo --path docs/screenshots --invert-paths
 
 # ============ 演示图生成中间产物 ============
 # 正式产物在 scripts/images/{banner,cover,detail,ui,visual}（要入库，供上传脚本直接消费）；
