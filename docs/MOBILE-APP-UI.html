@@ -1,0 +1,2029 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理端 · 安卓值班台 — UI 演示 v5（两套 IA · 核销成功原地覆盖）</title>
+<style>
+/* ==========================================================================
+   MANZHAN OPS · Android 值班台 · UI 演示 v4
+   ----------------------------------------------------------------------
+   v5 相对 v4 的变更：
+   0. **核销成功合并进核销台** —— 扫码成功后原地覆盖取景区，不跳转、不重启相机。
+   v4 相对 v3 的改良（不换风格，只做深）：
+   1. **角色可见性可交互** —— 顶部角色切换器实时演示「谁看得到哪屏」
+      （这是本项目的核心诉求，不该只写在文档里）。
+   2. **票据尺刻度升级**：5% 细刻 + 20% 长刻双层，量具感更细。
+   3. **硬投影升双层**：2px 实墨 + 4px 半透明，纸浮起的厚度感（仍是硬投影）。
+   4. **待办屏信息增密**：合计金额、最长等待、影响面。
+   5. **撤销申请改结构化表单**：原因类别 + 必填说明（≥10 字）+ 当面确认勾选。
+   6. **系统级弹层补齐**：强制升级 / 会话失效 / 网络异常（3 张小卡）。
+   7. 无障碍：icon-only 元素补 aria-label；触控目标 ≥44；状态色不单独表意。
+
+   方向：工业实用。记忆点：票据尺 + 三级卡片制。
+   令牌：manzhan-miniapp/app.wxss，1rpx = 0.5px（750rpx → 375px 演示宽）。
+   ========================================================================== */
+
+/* ---------------------------- 1. 令牌层 ---------------------------- */
+:root{
+  --c-ink:#14110F;
+  --c-ink-2:#4A443E;
+  --c-ink-3:#8A8078;
+  --c-ink-4:#B4ACA2;
+  --c-paper:#FAF7F2;
+  --c-surface:#FFFFFF;
+  --c-primary:#FF4D57;
+  --c-primary-soft:#FFE8E9;
+  --c-acid:#D9F73C;
+  --c-ink-deep:#100E0C;
+  --c-success:#0F7B3F;
+  --c-warn:#B8530B;
+  --c-danger:#D92D20;
+  --c-info:#1D4ED8;
+  --c-line:rgba(20,17,15,.12);
+  --c-line-2:rgba(20,17,15,.06);
+  --c-fill:#F3EFE8;
+  --c-select:#FBFAEE;
+  --c-warn-soft:#FFF3E2;
+  --c-danger-soft:#FFF1F0;
+  --c-success-soft:#EFF9F1;
+  --c-info-soft:#E8EEFD;
+
+  --fs-display:28px; --fs-h1:20px; --fs-h2:16px;
+  --fs-body:14px; --fs-sub:12px; --fs-cap:10px;
+  --fs-meter:40px; --fs-metric:22px;
+  --lh-tight:1.15; --lh-body:1.6; --ls-tight:-.03em;
+
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px;
+  --r-sm:4px; --r-md:7px; --r-lg:10px; --r-pill:999px;
+
+  /* 硬投影：2px 实墨 + 4px 半透明（双层，仍是硬边） */
+  --sh-hard:2px 2px 0 var(--c-ink), 4px 4px 0 rgba(20,17,15,.09);
+  --sh-hard-primary:2px 2px 0 var(--c-primary), 4px 4px 0 rgba(20,17,15,.09);
+  --sh-hard-lg:3px 3px 0 var(--c-ink), 6px 6px 0 rgba(20,17,15,.10);
+
+  --ease-out:cubic-bezier(.16,1,.3,1);
+  --dur-fast:150ms; --dur-base:280ms; --dur-slow:620ms;
+
+  --h-btn:44px; --h-cell:46px; --h-chip:26px; --h-tabbar:50px;
+  --stub-notch:18px;
+
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+}
+
+/* ---------------------------- 2. 基础层 ---------------------------- */
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;padding:0 26px 90px;color:var(--c-ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif;
+  font-size:14px;line-height:var(--lh-body);-webkit-font-smoothing:antialiased;
+  background-color:#E9E3D9;
+  background-image:
+    linear-gradient(rgba(20,17,15,.05) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(20,17,15,.05) 1px,transparent 1px);
+  background-size:24px 24px,24px 24px;position:relative;
+}
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:60;
+  opacity:.045;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.86' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+:focus-visible{outline:2px solid var(--c-ink);outline-offset:2px;border-radius:2px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+
+/* ---------------------------- 3. 页眉 ---------------------------- */
+.masthead{max-width:1280px;margin:0 auto;padding-top:34px}
+.mh-top{display:flex;align-items:flex-end;gap:14px;padding-bottom:12px;border-bottom:1.5px solid var(--c-ink)}
+.mh-eyebrow{font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.2em;color:var(--c-ink-3);text-transform:uppercase}
+.mh-count{margin-left:auto;display:flex;align-items:baseline;gap:6px;font-family:var(--mono);font-size:11px;font-weight:700;color:var(--c-ink-3);letter-spacing:.06em}
+.mh-count b{font-size:26px;color:var(--c-ink);letter-spacing:-.04em}
+
+.mh-body{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,.9fr);gap:40px;padding:26px 0 0}
+h1{margin:0;font-size:50px;line-height:.98;letter-spacing:-.045em;font-weight:900;text-wrap:balance}
+h1 .hl{position:relative;display:inline-block;padding:0 6px;background:var(--c-acid);box-shadow:3px 3px 0 var(--c-ink);transform:rotate(-.6deg)}
+.mh-lede{margin:18px 0 0;max-width:46ch;font-size:14px;line-height:1.75;color:var(--c-ink-2)}
+.mh-lede b{font-weight:800;color:var(--c-ink)}
+.mh-sig{margin-top:20px;display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--c-ink-3)}
+.mh-sig i{display:block;width:34px;height:1.5px;background:var(--c-ink)}
+
+.ia-cmp{border-top:1.5px solid var(--c-ink)}
+.ia-row{padding:9px 0;border-bottom:1px solid var(--c-line-2)}
+.ia-k{display:flex;align-items:baseline;gap:7px}
+.ia-k b{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.ia-k span{font-size:11.5px;font-weight:800}
+.ia-k em{margin-left:auto;font-family:var(--mono);font-size:9px;font-style:normal;color:var(--c-ink-4)}
+.ia-tabs{display:flex;gap:0;margin-top:7px;border:1.5px solid var(--c-ink);border-radius:var(--r-sm);overflow:hidden;height:26px}
+.ia-tabs i{flex:1;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:9.5px;font-weight:700;letter-spacing:.04em;font-style:normal;border-right:1.5px solid var(--c-ink)}
+.ia-tabs i:last-child{border-right:0}
+.ia-tabs i.on{background:var(--c-ink);color:var(--c-paper)}
+.ia-tabs i.off{background:var(--c-surface);color:var(--c-ink-4);text-decoration:line-through;text-decoration-thickness:1px}
+.ia-note{margin-top:6px;font-size:10.5px;line-height:1.55;color:var(--c-ink-2)}
+
+/* ---------------------------- 4. 裁决条 ---------------------------- */
+.verdicts{max-width:1280px;margin:28px auto 0;display:grid;grid-template-columns:repeat(4,1fr);
+  border:1.5px solid var(--c-ink);border-radius:var(--r-lg);background:var(--c-surface);overflow:hidden;box-shadow:var(--sh-hard)}
+.vd{padding:12px 14px 13px;border-right:1px solid var(--c-line)}
+.vd:nth-child(4){border-right:0}
+.vd-k{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--c-ink-3)}
+.vd-k b{width:15px;height:15px;flex:none;display:flex;align-items:center;justify-content:center;background:var(--c-acid);border:1.5px solid var(--c-ink);border-radius:50%;font-size:8.5px;color:var(--c-ink)}
+.vd-v{margin-top:6px;font-size:13px;font-weight:800;letter-spacing:-.015em;line-height:1.35}
+.vd-n{margin-top:3px;font-size:10.5px;line-height:1.5;color:var(--c-ink-2)}
+
+/* ---------------------------- 5. 角色切换器（本版核心交互） ---------------------------- */
+.role-switch{
+  max-width:1280px;margin:26px auto 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:10px 14px;border:1.5px solid var(--c-ink);border-radius:var(--r-lg);
+  background:var(--c-surface);box-shadow:var(--sh-hard);
+}
+.rs-k{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.16em;color:var(--c-ink-3)}
+.rs-btns{display:flex;gap:6px}
+.rs-btns button{
+  height:30px;padding:0 13px;border:1.5px solid var(--c-ink);border-radius:var(--r-pill);
+  background:var(--c-surface);color:var(--c-ink);font-family:inherit;font-size:12px;font-weight:800;
+  cursor:pointer;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out);
+}
+.rs-btns button:hover{background:var(--c-select)}
+.rs-btns button[aria-pressed="true"]{background:var(--c-ink);color:var(--c-paper)}
+.rs-btns button[aria-pressed="true"]::before{content:"●";font-size:8px;margin-right:5px;color:var(--c-acid)}
+.rs-note{font-size:11px;color:var(--c-ink-2);line-height:1.5}
+.rs-note b{font-weight:800;color:var(--c-ink)}
+
+/* ---------------------------- 6. 角色分段条 ---------------------------- */
+.role-band{max-width:1280px;margin:46px auto 0;display:flex;align-items:flex-end;gap:26px;padding-bottom:12px;border-bottom:1.5px solid var(--c-ink);position:relative;overflow:hidden}
+.rb-wm{
+  position:absolute;right:-6px;top:-34px;font-size:96px;font-weight:900;letter-spacing:-.08em;
+  line-height:1;color:rgba(20,17,15,.05);pointer-events:none;user-select:none;
+}
+.rb-k{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.18em;color:var(--c-ink-3)}
+.rb-name{font-size:27px;font-weight:900;letter-spacing:-.045em;line-height:1.05;margin-top:4px}
+.rb-name em{font-style:normal;background:var(--c-acid);padding:0 5px;box-shadow:2px 2px 0 var(--c-ink);margin-left:2px}
+.rb-note{margin-left:auto;max-width:40ch;font-size:11.5px;line-height:1.6;color:var(--c-ink-2);text-align:right}
+.rb-note b{font-weight:800;color:var(--c-ink)}
+.rb-note code{font-family:var(--mono);font-size:10px;font-weight:700;background:rgba(20,17,15,.07);padding:1px 3px;border-radius:3px}
+
+/* ---------------------------- 7. 屏幕格子 ---------------------------- */
+.stage{max-width:1280px;margin:30px auto 0;display:grid;grid-template-columns:repeat(auto-fill,378px);gap:40px 26px;justify-content:center;align-items:start}
+.stage > figure:nth-child(even){margin-top:22px}
+
+figure.demo{margin:0;display:flex;flex-direction:column;gap:13px;position:relative;
+  opacity:0;transform:translateY(20px);
+  animation:rise var(--dur-slow) var(--ease-out) both;animation-delay:calc(var(--i,0) * 60ms);
+  transition:opacity 320ms var(--ease-out),filter 320ms var(--ease-out)}
+@keyframes rise{to{opacity:1;transform:none}}
+
+/* 不可见标记：角色不匹配时整屏降级 + 角标说明 */
+.vis{
+  position:absolute;top:8px;right:8px;z-index:6;padding:4px 9px;
+  border:1.5px solid var(--c-ink);border-radius:3px;
+  background:var(--c-warn-soft);color:var(--c-warn);
+  font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.06em;
+  opacity:0;pointer-events:none;transition:opacity 320ms var(--ease-out);
+}
+body[data-role="verifier"] figure[data-vis="ops"] .vis::after,
+body[data-role="verifier"] figure[data-vis="super-only"] .vis::after{content:"核销员不可见"}
+body[data-role="operator"] figure[data-vis="super-only"] .vis::after{content:"运营不可见"}
+body[data-role="verifier"] figure[data-vis="ops"] .vis,
+body[data-role="verifier"] figure[data-vis="super-only"] .vis,
+body[data-role="operator"] figure[data-vis="super-only"] .vis{opacity:1}
+body[data-role="verifier"] figure[data-vis="ops"],
+body[data-role="verifier"] figure[data-vis="super-only"],
+body[data-role="operator"] figure[data-vis="super-only"]{opacity:.26 !important;filter:grayscale(1)}
+/* 动画 fill:both 会盖过普通声明 → 需要压暗的必须用 !important */
+body[data-role="operator"] figure[data-vis="verifier-view"],
+body[data-role="super"] figure[data-vis="verifier-view"]{opacity:.92 !important}
+figure[data-vis="verifier-view"] .vis::after{content:"核销员视角"}
+body[data-role="operator"] figure[data-vis="verifier-view"] .vis,
+body[data-role="super"] figure[data-vis="verifier-view"] .vis{opacity:1;background:var(--c-info-soft);color:var(--c-info)}
+
+.phone{width:378px;padding:9px;border-radius:36px;
+  background:linear-gradient(160deg,#2A2521,#17130F 62%);border:1.5px solid var(--c-ink);
+  box-shadow:var(--sh-hard-lg),0 22px 40px -22px rgba(20,17,15,.6)}
+.screen{position:relative;width:360px;height:768px;background:var(--c-paper);border-radius:28px;overflow:hidden;
+  display:flex;flex-direction:column;font-size:var(--fs-body);line-height:var(--lh-body);color:var(--c-ink)}
+.screen::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:.5;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)' opacity='.5'/%3E%3C/svg%3E")}
+.screen > *{position:relative;z-index:1}
+
+.statusbar{flex:none;height:28px;padding:0 18px 0 20px;display:flex;align-items:center;justify-content:space-between;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.01em}
+.sb-r{display:flex;align-items:center;gap:4px}
+.sb-r svg{display:block}
+.home{position:absolute;left:0;right:0;bottom:0;height:14px;display:flex;align-items:center;justify-content:center;z-index:30;pointer-events:none}
+.home i{width:104px;height:4px;border-radius:2px;background:rgba(20,17,15,.34)}
+.screen.dark-ui .home i{background:rgba(250,247,242,.34)}
+
+.navbar{flex:none;height:46px;padding:0 16px 0 18px;display:flex;align-items:center;gap:10px;border-bottom:1.5px solid var(--c-ink)}
+.navbar h2{margin:0;font-size:var(--fs-h2);font-weight:800;letter-spacing:var(--ls-tight)}
+.nb-sub{margin-left:auto;font-family:var(--mono);font-size:10px;font-weight:700;color:var(--c-ink-3);letter-spacing:.02em}
+.back{width:24px;height:24px;display:flex;align-items:center;justify-content:center;margin-left:-5px;color:var(--c-ink);background:none;border:0;cursor:pointer}
+
+.body{flex:1;min-height:0;overflow:hidden;padding:14px 16px 0;display:flex;flex-direction:column;gap:12px}
+.body.flush{padding:0}
+.body.dark{background:var(--c-ink-deep)}
+
+/* ---------------------------- 8. 卡片三级制 ---------------------------- */
+.panel{background:var(--c-surface);border:1.5px solid var(--c-ink);border-radius:var(--r-lg);box-shadow:var(--sh-hard)}
+.plane{background:var(--c-surface);border:1px solid var(--c-line);border-radius:var(--r-md)}
+.well{background:var(--c-fill);border-radius:var(--r-sm)}
+
+.grp{display:flex;align-items:center;gap:7px;padding-top:9px;border-top:1.5px solid var(--c-ink)}
+.grp b{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.grp span{margin-left:auto;font-size:10px;font-weight:700;color:var(--c-ink-4)}
+
+/* ---------------------------- 9. 行 / 标签 / 计数 ---------------------------- */
+.row{display:flex;align-items:center;gap:9px;min-height:var(--h-cell);padding:0 12px}
+.row + .row{border-top:1px solid var(--c-line-2)}
+.r-n{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
+.r-s{font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--c-ink-3);letter-spacing:0}
+.r-v{margin-left:auto;font-size:12px;font-weight:800}
+.r-arr{color:var(--c-ink-4);font-size:12px;font-weight:800;margin-left:2px}
+.r-money{font-family:var(--mono);font-size:11px;font-weight:800;color:var(--c-ink);letter-spacing:-.01em}
+
+.tag{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:var(--r-sm);
+  font-family:var(--mono);font-size:9.5px;font-weight:700;line-height:1;letter-spacing:.02em;white-space:nowrap}
+.tag--acid{background:var(--c-acid);color:var(--c-ink)}
+.tag--off{background:var(--c-primary-soft);color:var(--c-primary)}
+.tag--line{border:1.5px solid var(--c-ink);color:var(--c-ink)}
+.tag--mute{background:rgba(20,17,15,.07);color:var(--c-ink-3)}
+.tag--ok{background:var(--c-success-soft);color:var(--c-success)}
+.tag--warn{background:var(--c-warn-soft);color:var(--c-warn)}
+.tag--bad{background:var(--c-danger-soft);color:var(--c-danger)}
+.tag--info{background:var(--c-info-soft);color:var(--c-info)}
+
+.cnt{min-width:19px;height:17px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--r-pill);font-family:var(--mono);font-size:9.5px;font-weight:700;
+  background:var(--c-primary);color:#fff;border:1.5px solid var(--c-ink)}
+.cnt.q{background:var(--c-fill);color:var(--c-ink-3);border-color:var(--c-line)}
+.cnt.info{background:var(--c-info);border-color:var(--c-ink)}
+
+.ibox{width:26px;height:26px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--c-line);border-radius:var(--r-sm);background:var(--c-surface);color:var(--c-ink-2)}
+.ibox.solid{border-color:var(--c-ink);color:var(--c-ink)}
+
+/* ---------------------------- 10. 票据尺（双层刻度） ---------------------------- */
+.ruler{position:relative;height:9px;overflow:hidden;background:var(--c-fill);border:1px solid var(--c-line);border-radius:2px}
+.ruler::after{
+  content:"";position:absolute;inset:0;z-index:3;pointer-events:none;
+  background-image:
+    repeating-linear-gradient(90deg,rgba(20,17,15,.34) 0 1px,transparent 1px 20%),
+    repeating-linear-gradient(90deg,rgba(20,17,15,.14) 0 1px,transparent 1px 5%);
+}
+.ruler > i{display:block;height:100%;background:var(--c-ink);width:0}
+.ruler.acid > i{background:var(--c-acid)}
+.ruler.ghost > i{background:var(--c-ink-3)}
+.ruler .mk{position:absolute;top:-4px;bottom:-4px;left:0;width:1.5px;background:var(--c-ink);z-index:4}
+.rt{display:flex;align-items:baseline;gap:6px;margin-bottom:4px}
+.rt .rt-l{font-size:10px;font-weight:700;color:var(--c-ink-3);letter-spacing:.02em}
+.rt .rt-v{margin-left:auto;font-family:var(--mono);font-size:11px;font-weight:800;color:var(--c-ink)}
+.rb{display:flex;align-items:baseline;margin-top:3px;font-family:var(--mono);font-size:9.5px;font-weight:600;color:var(--c-ink-4)}
+.rb .rb-r{margin-left:auto}
+
+/* ---------------------------- 11. 票根卡 ---------------------------- */
+.stub{position:relative;overflow:hidden;background:var(--c-surface);border:1.5px solid var(--c-ink);border-radius:var(--r-lg);box-shadow:var(--sh-hard)}
+.stub .bar{position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--c-ink-4);z-index:2}
+.stub.tone-acid .bar{background:var(--c-acid)}
+.stub .top{padding:11px 14px 10px 17px}
+.stub .perf{position:relative;border-top:1.5px dashed rgba(20,17,15,.42);margin:0 -14px 0 -17px}
+.stub .perf::before,.stub .perf::after{content:"";position:absolute;top:calc(var(--stub-notch) / -2);
+  width:var(--stub-notch);height:var(--stub-notch);background:var(--c-paper);border:1.5px solid var(--c-ink);border-radius:50%;z-index:3}
+.stub .perf::before{left:calc(var(--stub-notch) / -2)}
+.stub .perf::after{right:calc(var(--stub-notch) / -2)}
+.stub .bot{padding:9px 14px 11px 17px}
+
+/* ---------------------------- 12. 按钮 ---------------------------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--h-btn);padding:0 16px;
+  border:1.5px solid var(--c-ink);border-radius:var(--r-md);background:var(--c-ink);color:var(--c-paper);
+  font-family:inherit;font-size:13.5px;font-weight:800;letter-spacing:-.01em;
+  box-shadow:var(--sh-hard-primary);cursor:pointer;
+  transition:transform var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.btn:hover{transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--c-primary),5px 5px 0 rgba(20,17,15,.09)}
+.btn:active{transform:translate(1px,1px);box-shadow:0 0 0 var(--c-primary)}
+.btn.ghost{background:var(--c-surface);color:var(--c-ink);box-shadow:none}
+.btn.ghost:hover{box-shadow:var(--sh-hard)}
+.btn.danger{background:var(--c-primary);color:#fff;box-shadow:var(--sh-hard)}
+.btn.danger:hover{box-shadow:3px 3px 0 var(--c-ink),5px 5px 0 rgba(20,17,15,.09)}
+.btn.sm{min-height:30px;padding:0 10px;font-size:11.5px;border-radius:var(--r-sm);box-shadow:none}
+.btn.sm:hover{box-shadow:2px 2px 0 var(--c-ink)}
+.btn.block{width:100%}
+.btn.loading{position:relative;color:transparent}
+.btn.loading::after{
+  content:"";position:absolute;left:50%;top:50%;width:15px;height:15px;margin:-7.5px 0 0 -7.5px;
+  border:2px solid rgba(250,247,242,.35);border-top-color:var(--c-paper);border-radius:50%;
+  animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---------------------------- 13. 分段 / 筛选 ---------------------------- */
+.seg{display:flex;padding:2px;background:var(--c-fill);border-radius:var(--r-sm);gap:2px}
+.seg > span{flex:1;height:26px;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--c-ink-3);border-radius:3px;letter-spacing:.01em}
+.seg > span.on{background:var(--c-ink);color:var(--c-paper);font-weight:800}
+
+.chips{display:flex;align-items:center;gap:6px}
+.chip{height:24px;padding:0 9px;display:inline-flex;align-items:center;gap:4px;
+  border:1.5px solid var(--c-line);border-radius:var(--r-pill);
+  font-size:10.5px;font-weight:700;color:var(--c-ink-2);background:var(--c-surface)}
+.chip.on{background:var(--c-ink);border-color:var(--c-ink);color:var(--c-paper)}
+.chip.acid{background:var(--c-acid);border-color:var(--c-ink);color:var(--c-ink)}
+.chip .cv{font-family:var(--mono);font-size:9.5px;opacity:.72}
+
+/* ---------------------------- 14. 数字排版 ---------------------------- */
+.money{display:inline-flex;align-items:baseline;gap:1px;font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+.money .cur{font-size:12px;font-weight:700;color:var(--c-ink-3);transform:translateY(-1px)}
+.money .int{font-size:var(--fs-metric);font-weight:800;line-height:1}
+.money .dec{font-size:13px;font-weight:700;color:var(--c-ink-3)}
+.money.hero .int{font-size:var(--fs-meter);letter-spacing:-.05em}
+.money.hero .cur{font-size:14px;transform:translateY(-3px)}
+.money.hero .dec{font-size:15px}
+
+.delta{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);font-size:10px;font-weight:700}
+.delta.up{color:var(--c-primary)}
+.delta.down{color:var(--c-success)}
+.delta.flat{color:var(--c-ink-4)}
+
+.kpi{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--c-ink);border-radius:var(--r-md);overflow:hidden;background:var(--c-surface)}
+.kpi-c{padding:10px 11px 11px;border-right:1px solid var(--c-line);border-bottom:1px solid var(--c-line)}
+.kpi-c:nth-child(2n){border-right:0}
+.kpi-c:nth-child(n+3){border-bottom:0}
+.kpi-l{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3);text-transform:uppercase}
+.kpi-v{margin-top:5px;display:flex;align-items:baseline;gap:2px;font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+.kpi-v .int{font-size:19px;font-weight:800;line-height:1}
+.kpi-v .unit{font-size:9px;font-weight:700;color:var(--c-ink-3);margin-left:2px;letter-spacing:0}
+.kpi-d{margin-top:3px}
+
+.hero{position:relative;background:var(--c-ink);color:var(--c-paper);border-radius:var(--r-lg);
+  padding:15px 16px 13px;overflow:visible;box-shadow:var(--sh-hard-lg)}
+.hero::after{content:"";position:absolute;inset:0;opacity:.07;pointer-events:none;border-radius:inherit;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='d'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23d)'/%3E%3C/svg%3E")}
+.hero > *{position:relative;z-index:1}
+.hero .h-lab{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.18em;color:rgba(250,247,242,.55)}
+.hero .h-num{display:flex;align-items:baseline;gap:5px;margin-top:6px;font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.055em}
+.hero .h-num b{font-size:var(--fs-meter);font-weight:800;line-height:.92}
+.hero .h-num small{font-size:11px;font-weight:700;color:rgba(250,247,242,.6);letter-spacing:0}
+.hero .h-num .trend{margin-left:auto;font-size:10px;font-weight:700;color:var(--c-acid);letter-spacing:0}
+.hero .h-stats{display:flex;margin-top:13px;padding-top:10px;border-top:1px solid rgba(250,247,242,.16)}
+.hero .h-stats div{flex:1;position:relative}
+.hero .h-stats div + div{padding-left:12px;margin-left:12px;border-left:1px solid rgba(250,247,242,.16)}
+.hero .h-stats span{display:block;font-size:9px;font-weight:700;letter-spacing:.06em;color:rgba(250,247,242,.5)}
+.hero .h-stats b{display:block;margin-top:2px;font-family:var(--mono);font-size:14px;font-weight:800;letter-spacing:-.03em;color:var(--c-paper)}
+.hero .h-stats b.hot{color:var(--c-acid)}
+.stamp{position:absolute;right:-14px;top:9px;z-index:2;padding:3px 16px 3px 10px;background:var(--c-acid);color:var(--c-ink);
+  font-family:var(--mono);font-size:9px;font-weight:800;letter-spacing:.1em;transform:rotate(-7deg);border:1.5px solid var(--c-ink)}
+
+/* ---------------------------- 15. 图表 ---------------------------- */
+.chart{position:relative}
+.chart .cx{display:flex;justify-content:space-between;margin-top:3px;font-family:var(--mono);font-size:9px;font-weight:600;color:var(--c-ink-4)}
+.base{height:1px;background:var(--c-line);margin-top:1px}
+.now-mark{position:absolute;top:0;bottom:0;width:1.5px;background:var(--c-primary);opacity:.5}
+.now-flag{position:absolute;top:-3px;transform:translateX(-50%);font-family:var(--mono);font-size:8px;font-weight:700;color:var(--c-primary);letter-spacing:.04em}
+
+.hbars{display:flex;align-items:flex-end;justify-content:space-between;gap:5px;height:78px;margin-top:6px;
+  border-bottom:1px solid var(--c-line);padding-bottom:0}
+.hb{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px}
+.hb b{font-family:var(--mono);font-size:9px;font-weight:700;color:var(--c-ink);letter-spacing:-.02em}
+.hb u{display:block;width:100%;background:var(--c-ink);border-radius:1px 1px 0 0;border:1px solid var(--c-ink);border-bottom:0}
+.hb.peak u{background:var(--c-acid)}
+.hb em{font-family:var(--mono);font-size:8px;font-style:normal;color:var(--c-ink-4);letter-spacing:-.02em}
+.hb.zero u{background:var(--c-fill);border-color:var(--c-line)}
+
+.strip{display:flex;border:1px solid var(--c-line);border-radius:var(--r-md);background:var(--c-surface)}
+.strip div{flex:1;padding:9px 10px 10px;position:relative}
+.strip div + div{border-left:1px solid var(--c-line-2)}
+.strip span{display:block;font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.1em;color:var(--c-ink-3)}
+.strip b{display:block;margin-top:3px;font-family:var(--mono);font-size:16px;font-weight:800;letter-spacing:-.04em}
+.strip b i{font-style:normal;font-size:9px;font-weight:700;color:var(--c-ink-4);margin-left:1px}
+
+/* ---------------------------- 16. Hub ---------------------------- */
+.hub{display:flex;flex-direction:column;gap:10px}
+.hub-card{display:flex;align-items:center;gap:11px;padding:13px 14px;border-radius:var(--r-lg);
+  border:1.5px solid var(--c-ink);background:var(--c-surface)}
+.hub-card.primary{background:var(--c-ink);color:var(--c-paper);box-shadow:var(--sh-hard-lg)}
+.hc-ic{width:34px;height:34px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--c-line);border-radius:var(--r-md);color:var(--c-ink)}
+.hub-card.primary .hc-ic{background:var(--c-acid);border-color:var(--c-acid);color:var(--c-ink)}
+.hc-t{font-size:14px;font-weight:800;letter-spacing:-.015em}
+.hc-s{font-family:var(--mono);font-size:9px;color:var(--c-ink-3);margin-top:2px}
+.hub-card.primary .hc-s{color:rgba(250,247,242,.55)}
+.hc-arr{margin-left:auto;font-size:13px;font-weight:800;color:var(--c-ink-4)}
+.hub-card.primary .hc-arr{color:rgba(250,247,242,.6)}
+
+/* ---------------------------- 17. 弹层 ---------------------------- */
+.mask{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;background:rgba(20,17,15,.52)}
+.sheet{width:100%;background:var(--c-surface);border-top:1.5px solid var(--c-ink);
+  border-radius:var(--r-lg) var(--r-lg) 0 0;padding:8px 16px 20px;display:flex;flex-direction:column;gap:12px;
+  animation:sheetUp 340ms var(--ease-out) both}
+@keyframes sheetUp{from{transform:translateY(26px)}to{transform:none}}
+.sheet .grip{width:36px;height:4px;border-radius:2px;background:var(--c-line);margin:0 auto 4px}
+.sheet .sh-t{display:flex;align-items:baseline;gap:8px}
+.sheet .sh-t b{font-size:var(--fs-h2);font-weight:900;letter-spacing:var(--ls-tight)}
+.sheet .sh-t span{margin-left:auto;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--c-ink-3)}
+.recap{padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.recap .rl{display:flex;align-items:baseline;gap:6px;font-size:11.5px}
+.recap .rl span{color:var(--c-ink-3);font-weight:700;flex:none}
+.recap .rl i{flex:1;border-bottom:1px dotted var(--c-ink-4);transform:translateY(-2px)}
+.recap .rl b{font-family:var(--mono);font-size:11.5px;font-weight:800;letter-spacing:-.01em}
+.recap .rl b.money{color:var(--c-primary);font-size:13px;letter-spacing:-.03em}
+.warn-note{display:flex;gap:7px;padding:8px 10px;background:var(--c-warn-soft);border-radius:var(--r-sm);
+  font-size:10.5px;line-height:1.5;color:var(--c-warn);font-weight:600}
+.warn-note svg{flex:none;margin-top:1px}
+.sh-btns{display:flex;gap:8px}
+.sh-btns .btn{flex:1}
+.sh-btns .btn.primary-wide{flex:1.7}
+
+/* ---------------------------- 18. 核销台 ---------------------------- */
+.cam{flex:1;position:relative;background:var(--c-ink-deep);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.cam::before{content:"";position:absolute;inset:0;opacity:.13;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='c'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23c)'/%3E%3C/svg%3E")}
+.cam-top{position:relative;z-index:5;padding:10px 14px;display:flex;align-items:center;gap:6px}
+.mode{height:24px;padding:0 9px;display:inline-flex;align-items:center;gap:4px;
+  border:1px solid rgba(250,247,242,.34);border-radius:var(--r-pill);font-size:10px;font-weight:700;color:rgba(250,247,242,.78)}
+.mode.on{background:var(--c-acid);border-color:var(--c-acid);color:var(--c-ink);font-weight:800}
+.cam-sess{margin-left:auto;display:inline-flex;align-items:center;gap:5px;
+  font-family:var(--mono);font-size:9.5px;font-weight:700;color:rgba(250,247,242,.66)}
+.viewfinder{position:relative;z-index:2;flex:1;display:flex;align-items:center;justify-content:center}
+.vf{position:relative;width:196px;height:196px;border-radius:6px;
+  box-shadow:0 0 0 2000px rgba(16,14,12,.62);outline:1px solid rgba(250,247,242,.14)}
+.vf i{position:absolute;width:28px;height:28px;border:2.5px solid var(--c-acid)}
+.vf i:nth-child(1){left:-2px;top:-2px;border-right:0;border-bottom:0;border-radius:6px 0 0 0}
+.vf i:nth-child(2){right:-2px;top:-2px;border-left:0;border-bottom:0;border-radius:0 6px 0 0}
+.vf i:nth-child(3){left:-2px;bottom:-2px;border-right:0;border-top:0;border-radius:0 0 0 6px}
+.vf i:nth-child(4){right:-2px;bottom:-2px;border-left:0;border-top:0;border-radius:0 0 6px 0}
+.scanline{position:absolute;left:6px;right:6px;height:1.5px;
+  background:linear-gradient(90deg,transparent,var(--c-acid) 18%,var(--c-acid) 82%,transparent);
+  box-shadow:0 0 12px 1px rgba(217,247,60,.55);animation:scan 2.2s cubic-bezier(.5,0,.5,1) infinite}
+@keyframes scan{0%,100%{top:8%}50%{top:90%}}
+.vf-lab{position:absolute;left:50%;bottom:-42px;transform:translateX(-50%);
+  font-family:var(--mono);font-size:9.5px;font-weight:700;letter-spacing:.16em;color:rgba(250,247,242,.5);white-space:nowrap}
+.cam-sheet{position:relative;z-index:3;flex:none;background:var(--c-paper);border-top:1.5px solid var(--c-ink);
+  border-radius:var(--r-lg) var(--r-lg) 0 0;padding:11px 14px 14px;display:flex;flex-direction:column;gap:10px}
+.last{display:flex;align-items:center;gap:7px;font-size:11px}
+.last .lk{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--c-ink-3)}
+.last .lv{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:-.01em}
+.last .lt{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--c-ink-4)}
+.cam-actions{display:flex;gap:7px}
+
+/* ---------------------------- 19. 结果 / 时间轴 ---------------------------- */
+.result{flex:1;display:flex;flex-direction:column;align-items:center;text-align:center;padding:4px 18px 0;min-height:0}
+.badge-ok{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--c-success);border:1.5px solid var(--c-ink);box-shadow:var(--sh-hard-lg);animation:pop 820ms var(--ease-out) both}
+@keyframes pop{0%{transform:scale(.8) rotate(-8deg)}55%{transform:scale(1.06) rotate(2deg)}100%{transform:none}}
+.res-t{margin-top:13px;font-size:26px;font-weight:900;letter-spacing:-.045em;line-height:1.05}
+.res-s{margin-top:3px;font-size:11px;font-weight:700;color:var(--c-ink-2)}
+.res-ticket{position:relative;margin-top:14px;width:100%;background:var(--c-ink);border-radius:var(--r-md);
+  padding:12px 14px 12px 20px;text-align:left;overflow:hidden}
+.res-ticket::before{content:"";position:absolute;left:8px;top:10px;bottom:10px;width:2px;
+  background-image:linear-gradient(var(--c-acid) 0 2px,transparent 2px 6px);background-size:2px 6px;opacity:.85}
+.res-ticket .tk{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.18em;color:rgba(250,247,242,.45)}
+.res-ticket .tn{font-family:var(--mono);font-size:16px;font-weight:800;letter-spacing:.05em;color:var(--c-paper);margin-top:3px}
+.res-ticket .tf{display:flex;align-items:center;gap:7px;margin-top:9px;padding-top:9px;border-top:1px solid rgba(250,247,242,.18)}
+.res-ticket .tf b{font-size:11.5px;font-weight:800;color:var(--c-paper)}
+.res-grid{margin-top:13px;width:100%;display:grid;grid-template-columns:1fr 1fr;text-align:left;border-top:1px solid var(--c-line-2)}
+.res-grid > div{padding:7px 0;border-bottom:1px solid var(--c-line-2)}
+.res-grid > div:nth-child(odd){padding-right:8px}
+.res-grid span{display:block;font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.12em;color:var(--c-ink-4)}
+.res-grid b{display:block;margin-top:2px;font-size:11.5px;font-weight:800}
+.res-foot{margin-top:auto;width:100%;padding:10px 0 4px;display:flex;gap:8px}
+.res-foot .btn{flex:1}
+.auto-back{margin-top:7px;font-family:var(--mono);font-size:9px;font-weight:600;letter-spacing:.04em;color:var(--c-ink-4)}
+
+/* 核销成功：原地覆盖取景区（不跳转 / 不重启相机） */
+.vf-done{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:0 16px;
+  background:rgba(16,14,12,.74);animation:fadeIn 220ms var(--ease-out) both}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.res-card{position:relative;width:100%;background:var(--c-paper);border:1.5px solid var(--c-ink);border-radius:var(--r-lg);
+  box-shadow:var(--sh-hard-lg);padding:15px 14px 0;overflow:hidden;animation:cardUp 380ms var(--ease-out) both}
+@keyframes cardUp{from{transform:translateY(20px) scale(.97);opacity:.35}to{transform:none;opacity:1}}
+.res-card .rc-top{display:flex;align-items:center;gap:10px}
+.res-card .rc-badge{width:38px;height:38px;flex:none;border-radius:50%;background:var(--c-success);
+  border:1.5px solid var(--c-ink);box-shadow:2px 2px 0 var(--c-ink);
+  display:flex;align-items:center;justify-content:center}
+.res-card .rc-t{font-size:21px;font-weight:900;letter-spacing:-.04em;line-height:1.05}
+.res-card .rc-s{font-size:11px;font-weight:700;color:var(--c-ink-2);margin-top:2px}
+.res-card .rc-ticket{margin-top:12px;background:var(--c-ink);color:var(--c-paper);border-radius:var(--r-sm);
+  padding:9px 11px;display:flex;align-items:center;gap:9px}
+.res-card .rc-ticket .k{font-family:var(--mono);font-size:8px;font-weight:700;letter-spacing:.16em;color:rgba(250,247,242,.45)}
+.res-card .rc-ticket .v{font-family:var(--mono);font-size:13px;font-weight:800;letter-spacing:.04em;margin-top:1px}
+.res-card .rc-grid{margin-top:11px;display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}
+.res-card .rc-grid span{display:block;font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.1em;color:var(--c-ink-4)}
+.res-card .rc-grid b{display:block;margin-top:2px;font-size:11.5px;font-weight:800}
+.res-card .rc-btns{margin:13px -14px 0;padding:12px 14px 14px;display:flex;gap:8px;
+  border-top:1px solid var(--c-line);background:var(--c-surface)}
+.res-card .rc-btns .btn{flex:1}
+.auto-line{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(20,17,15,.08)}
+.auto-line i{display:block;height:100%;background:var(--c-primary);transform-origin:left;animation:drain 3s linear both}
+@keyframes drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+
+.tl{position:relative;padding-left:40px}
+.tl::before{content:"";position:absolute;left:34px;top:2px;bottom:2px;width:1px;background:var(--c-line)}
+.rec{position:relative;padding:9px 0}
+.rec + .rec{border-top:1px solid var(--c-line-2)}
+.rec .t{position:absolute;left:-40px;top:10px;width:30px;text-align:right;
+  font-family:var(--mono);font-size:9.5px;font-weight:700;color:var(--c-ink-3);letter-spacing:-.01em}
+.rec .dot{position:absolute;left:-9px;top:14px;width:7px;height:7px;border-radius:50%;
+  background:var(--c-surface);border:1.5px solid var(--c-ink);z-index:2}
+.rec.revoked .dot{border-color:var(--c-ink-4);background:var(--c-paper)}
+.rec-h{display:flex;align-items:center;gap:6px}
+.rec-h b{font-size:12.5px;font-weight:800;letter-spacing:-.01em}
+.rec-no{font-family:var(--mono);font-size:10px;color:var(--c-ink-2);margin-top:2px;letter-spacing:-.01em}
+.rec-m{font-family:var(--mono);font-size:9px;color:var(--c-ink-4);margin-top:1px}
+.rec.revoked b{color:var(--c-ink-3)}
+.rec.revoked .rec-no{color:var(--c-ink-4);text-decoration:line-through;text-decoration-thickness:1px;text-decoration-color:var(--c-ink-4)}
+
+/* ---------------------------- 20. 签到 / 我的 ---------------------------- */
+.person{display:flex;align-items:center;gap:9px;padding:9px 12px}
+.person + .person{border-top:1px solid var(--c-line-2)}
+.ava{width:32px;height:32px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--c-fill);color:var(--c-ink);font-size:11px;font-weight:800;border:1px solid var(--c-line)}
+.ava.new{background:var(--c-surface);border:1.5px dashed var(--c-ink-4)}
+.p-n{display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:800;letter-spacing:-.01em}
+.p-s{font-family:var(--mono);font-size:9px;color:var(--c-ink-3);margin-top:2px;letter-spacing:0}
+
+.me-top{display:flex;align-items:center;gap:10px;padding:13px 14px}
+.ava-lg{width:42px;height:42px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:var(--c-ink);color:var(--c-acid);font-size:15px;font-weight:800;border:1.5px solid var(--c-ink)}
+.me-n{font-size:14.5px;font-weight:800;letter-spacing:-.015em}
+.me-s{font-family:var(--mono);font-size:9.5px;color:var(--c-ink-3);margin-top:2px;letter-spacing:.02em}
+
+.dev{display:flex;align-items:flex-start;gap:8px;padding:10px 12px}
+.dev + .dev{border-top:1px solid var(--c-line-2)}
+.dev.cur{background:var(--c-select)}
+.dev-n{font-size:11.5px;font-weight:800}
+.dev-s{font-family:var(--mono);font-size:9px;color:var(--c-ink-3);margin-top:2px;letter-spacing:0}
+.dev-a{flex:none;margin-left:auto;font-size:10px;font-weight:800;color:var(--c-primary);padding-top:2px}
+
+/* ---------------------------- 21. 结构化表单（撤销申请） ---------------------------- */
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+.pick button{
+  height:28px;padding:0 10px;border:1.5px solid var(--c-line);border-radius:var(--r-pill);
+  background:var(--c-surface);color:var(--c-ink-2);font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;
+  transition:border-color var(--dur-fast) var(--ease-out),background var(--dur-fast) var(--ease-out);
+}
+.pick button:hover{border-color:var(--c-ink)}
+.pick button[aria-pressed="true"]{background:var(--c-ink);border-color:var(--c-ink);color:var(--c-paper)}
+.ta{min-height:88px;padding:11px 12px;background:var(--c-fill);border:1px solid var(--c-line);
+  border-radius:var(--r-sm);font-size:12px;line-height:1.65;color:var(--c-ink-2)}
+.ta .ph{color:var(--c-ink-4)}
+.ta-foot{display:flex;justify-content:space-between;margin-top:5px;font-family:var(--mono);font-size:9px;color:var(--c-ink-4)}
+.check{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--c-select);
+  border:1.5px solid var(--c-ink);border-radius:var(--r-sm);font-size:11.5px;line-height:1.5;font-weight:600}
+.check .bx{width:15px;height:15px;flex:none;margin-top:1px;border:1.5px solid var(--c-ink);border-radius:3px;
+  background:var(--c-acid);display:flex;align-items:center;justify-content:center}
+
+/* ---------------------------- 22. 登录 ---------------------------- */
+.login{flex:1;display:flex;flex-direction:column;padding:0 22px 18px}
+.brand{padding-top:26px}
+.brand .mark{width:46px;height:46px;border:1.5px solid var(--c-ink);border-radius:var(--r-md);
+  background:var(--c-ink);color:var(--c-acid);display:flex;align-items:center;justify-content:center;
+  font-size:20px;font-weight:900;letter-spacing:-.06em;box-shadow:var(--sh-hard)}
+.brand h3{margin:15px 0 0;font-size:27px;line-height:1.06;letter-spacing:-.045em;font-weight:900}
+.brand .sub{margin-top:7px;display:flex;align-items:center;gap:7px;
+  font-family:var(--mono);font-size:9.5px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.brand .sub i{display:block;width:18px;height:1.5px;background:var(--c-ink)}
+.fields{margin-top:24px;display:flex;flex-direction:column;gap:9px}
+.field{height:46px;display:flex;align-items:center;gap:9px;padding:0 12px;background:var(--c-fill);border:1px solid transparent;border-radius:var(--r-sm)}
+.field.bad{background:var(--c-danger-soft);border:1.5px solid var(--c-danger)}
+.field .k{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.12em;color:var(--c-ink-3);flex:none;width:34px}
+.field .v{font-family:var(--mono);font-size:12.5px;font-weight:700;letter-spacing:-.01em}
+.field.on{background:var(--c-surface);border:1.5px solid var(--c-ink);box-shadow:inset 0 -2px 0 rgba(20,17,15,.06)}
+.field .err{margin-left:auto;font-size:10px;font-weight:700;color:var(--c-danger)}
+.caret{width:1.5px;height:15px;background:var(--c-ink);margin-left:1px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.cap-img{width:108px;height:46px;flex:none;position:relative;overflow:hidden;border:1.5px solid var(--c-ink);
+  border-radius:var(--r-sm);background:var(--c-surface);display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:20px;font-weight:800;letter-spacing:.16em;color:var(--c-ink)}
+.cap-img::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(103deg,transparent 0 10px,rgba(20,17,15,.2) 10px 11px)}
+.login-foot{margin-top:auto;display:flex;flex-direction:column;gap:11px}
+.agree{display:flex;gap:7px;font-size:10px;line-height:1.55;color:var(--c-ink-3)}
+.agree .bx{width:13px;height:13px;flex:none;margin-top:1px;border:1.5px solid var(--c-ink);border-radius:3px;
+  background:var(--c-acid);display:flex;align-items:center;justify-content:center}
+.meta-line{font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--c-ink-4)}
+
+/* ---------------------------- 23. tabbar ---------------------------- */
+.tabbar{flex:none;height:var(--h-tabbar);display:flex;background:var(--c-paper);border-top:1.5px solid var(--c-ink);padding-bottom:14px}
+.tb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--c-ink-4);position:relative}
+.tb .tb-t{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.06em}
+.tb.on{color:var(--c-ink)}
+.tb.on .tb-t{font-weight:800}
+.tb.on::before{content:"";position:absolute;top:5px;width:16px;height:2px;background:var(--c-acid);box-shadow:0 0 0 1px rgba(20,17,15,.55)}
+.screen.dark-ui .tabbar{background:var(--c-ink-deep);border-top-color:rgba(250,247,242,.18)}
+.screen.dark-ui .tb{color:rgba(250,247,242,.42)}
+.screen.dark-ui .tb.on{color:var(--c-paper)}
+
+/* ---------------------------- 24. 图注 ---------------------------- */
+figcaption{padding-left:11px;border-left:3px solid var(--c-ink);display:flex;flex-direction:column;gap:6px}
+.fc-head{display:flex;align-items:baseline;gap:7px}
+.fc-no{font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.1em;color:var(--c-ink-3)}
+.fc-head strong{font-size:13px;font-weight:900;letter-spacing:-.02em}
+.fc-sub{font-size:10.5px;font-weight:700;color:var(--c-ink-3)}
+figcaption ul{margin:1px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+figcaption li{font-size:11px;line-height:1.55;color:var(--c-ink-2);padding-left:9px;position:relative}
+figcaption li::before{content:"";position:absolute;left:0;top:7px;width:4px;height:1px;background:var(--c-ink-3)}
+figcaption li b{font-weight:800;color:var(--c-ink)}
+figcaption code{font-family:var(--mono);font-size:9.5px;font-weight:700;letter-spacing:-.01em;background:rgba(20,17,15,.07);padding:1px 3px;border-radius:3px}
+
+/* ---------------------------- 25. 系统级弹层小卡 ---------------------------- */
+.sys-row{max-width:1280px;margin:20px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(272px,1fr));gap:16px}
+.sys{border:1px solid var(--c-line);border-radius:var(--r-md);background:var(--c-surface);overflow:hidden;display:flex;flex-direction:column}
+.sys-bar{height:3px}
+.sys-body{padding:12px 13px 14px;display:flex;flex-direction:column;gap:8px}
+.sys-k{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.sys-t{font-size:12.5px;font-weight:800;letter-spacing:-.01em}
+.sys-d{font-size:10.5px;line-height:1.55;color:var(--c-ink-2)}
+.sys-d code{font-family:var(--mono);font-size:9.5px;background:rgba(20,17,15,.07);padding:1px 3px;border-radius:3px}
+.sys-shot{border:1px solid var(--c-line);border-radius:var(--r-sm);background:var(--c-paper);padding:10px;display:flex;flex-direction:column;gap:6px}
+.sys-shot .tbar{height:16px;border-radius:3px;background:var(--c-ink);display:flex;align-items:center;padding:0 7px;
+  font-family:var(--mono);font-size:8px;color:var(--c-paper);letter-spacing:.08em}
+.sys-shot .msg{border:1px solid var(--c-ink);border-radius:var(--r-sm);padding:8px 9px;font-size:10.5px;line-height:1.5;font-weight:600;background:var(--c-surface)}
+.sys-shot .msg b{display:block;font-size:11px;font-weight:800;margin-bottom:2px}
+.sys-shot .btns{display:flex;gap:6px}
+.sys-shot .btns span{flex:1;height:26px;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--c-ink);
+  border-radius:var(--r-sm);font-size:10.5px;font-weight:800}
+.sys-shot .btns span.pri{background:var(--c-ink);color:var(--c-paper)}
+.sys-shot .btns span.dis{background:var(--c-ink);color:var(--c-paper);opacity:.4}
+
+/* ---------------------------- 26. 状态谱 / 页脚 ---------------------------- */
+.states{max-width:1280px;margin:48px auto 0}
+.states-head{display:flex;align-items:baseline;gap:10px;padding-bottom:10px;border-bottom:1.5px solid var(--c-ink)}
+.states-head h3{margin:0;font-size:17px;font-weight:900;letter-spacing:-.03em}
+.states-head span{margin-left:auto;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.state-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:16px}
+.st{border:1px solid var(--c-line);border-radius:var(--r-md);background:var(--c-surface);overflow:hidden}
+.st-bar{height:3px}
+.st-body{padding:12px}
+.st-k{font-family:var(--mono);font-size:8.5px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.st-t{margin-top:7px;font-size:12.5px;font-weight:800;letter-spacing:-.01em}
+.st-d{margin-top:3px;font-size:10.5px;line-height:1.55;color:var(--c-ink-2)}
+.st-d code{font-family:var(--mono);font-size:9.5px;background:rgba(20,17,15,.07);padding:1px 3px;border-radius:3px}
+.sk{height:9px;border-radius:2px;background:linear-gradient(90deg,var(--c-fill) 0 40%,#EAE4DA 40% 60%,var(--c-fill) 60% 100%);
+  background-size:220% 100%;animation:shimmer 1.4s linear infinite}
+@keyframes shimmer{to{background-position:-120% 0}}
+
+.board-foot{max-width:1280px;margin:44px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:26px 20px}
+.note{border-top:1.5px solid var(--c-ink);padding-top:11px}
+.note h4{margin:0 0 9px;display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--c-ink-3)}
+.note h4 i{width:5px;height:5px;background:var(--c-acid);border:1px solid var(--c-ink);border-radius:50%}
+.note ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.note li{font-size:11.5px;line-height:1.6;color:var(--c-ink-2);padding-left:10px;position:relative}
+.note li::before{content:"";position:absolute;left:0;top:8px;width:4px;height:1px;background:var(--c-ink-3)}
+.note li b{font-weight:800;color:var(--c-ink)}
+.note code{font-family:var(--mono);font-size:9.5px;font-weight:700;background:rgba(20,17,15,.07);padding:1px 3px;border-radius:3px}
+
+/* ---------------------------- 27. 响应式 ---------------------------- */
+@media (max-width:1080px){
+  .verdicts{grid-template-columns:1fr 1fr}
+  .vd:nth-child(2){border-right:0}
+  .vd:nth-child(1),.vd:nth-child(2){border-bottom:1px solid var(--c-line)}
+}
+@media (max-width:900px){
+  body{padding:0 16px 64px}
+  .mh-body{grid-template-columns:1fr;gap:24px}
+  h1{font-size:36px}
+  .role-band{flex-direction:column;align-items:flex-start;gap:10px}
+  .rb-note{text-align:left;margin-left:0;max-width:none}
+  .rb-wm{display:none}
+  .verdicts{grid-template-columns:1fr}
+  .vd{border-right:0;border-bottom:1px solid var(--c-line)}
+  .stage{grid-template-columns:376px}
+  .stage > figure:nth-child(even){margin-top:0}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  figure.demo{opacity:1;transform:none;animation:none}
+  .scanline,.caret,.badge-ok,.sheet,.sk,.btn.loading::after{animation:none!important}
+  .btn,.fig,.pick button{transition:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════ 页眉 ══════════════════════════ -->
+<header class="masthead">
+  <div class="mh-top">
+    <span class="mh-eyebrow">Manzhan Ops · Android · UI Specimen v5</span>
+    <span class="mh-count"><b>11</b> pages <span style="opacity:.5">/</span> 12 frames <span style="opacity:.5">/</span> 2 IA</span>
+  </div>
+
+  <div class="mh-body">
+    <div>
+      <h1>一个 App<br><span class="hl">两套 IA</span></h1>
+      <p class="mh-lede">
+        超管与运营要全量，核销员只能看<b>核销 + 他个人的数据</b> —— 同一个人力口径，两种信息架构。
+        视觉沿用 <b>manzhan-miniapp</b> 的纸感令牌与票根组件，1rpx = 0.5px 逐像素对齐。
+      </p>
+      <div class="mh-sig"><i></i>Industrial · Monospace numerals · Ticket-stub geometry</div>
+    </div>
+
+    <div class="ia-cmp">
+      <div class="ia-row">
+        <div class="ia-k"><b>IA A</b><span>超管 / 运营</span><em>4 TAB</em></div>
+        <div class="ia-tabs"><i class="on">看板</i><i class="on">待办</i><i class="on">现场</i><i class="on">我的</i></div>
+        <div class="ia-note">全馆指标、五类审批、现场三入口、设备管理</div>
+      </div>
+      <div class="ia-row">
+        <div class="ia-k"><b>IA B</b><span>核销员</span><em>3 TAB</em></div>
+        <div class="ia-tabs"><i class="on">现场</i><i class="on">核销</i><i class="on">我的</i><i class="off">待办</i></div>
+        <div class="ia-note">只有个人数据与扫码；<b>不渲染</b>待办 tab（无一项他能处理）</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ══════════════════════════ 裁决 ══════════════════════════ -->
+<section class="verdicts">
+  <div class="vd">
+    <div class="vd-k"><b>1</b>装机范围</div>
+    <div class="vd-v">只做三角色</div>
+    <div class="vd-n">超管 / 运营 / 核销员。财务、审核员、观察者不装 → 退款复核在手机只剩超管</div>
+  </div>
+  <div class="vd">
+    <div class="vd-k"><b>2</b>核销员看板</div>
+    <div class="vd-v">纯个人</div>
+    <div class="vd-n">我的核销数 / 我处理入场 / 我发起撤销 / 我的时段；<b>无</b>全馆 GMV、票价与场次售票量</div>
+  </div>
+  <div class="vd">
+    <div class="vd-k"><b>3</b>核销员 tab</div>
+    <div class="vd-v">3 个，无待办</div>
+    <div class="vd-n">现场 / 核销 / 我的；记录与撤销申请降为「现场」的二级入口</div>
+  </div>
+  <div class="vd">
+    <div class="vd-k"><b>4</b>撤销申请</div>
+    <div class="vd-v">核销员保留</div>
+    <div class="vd-n">现场误扫要能当场处理；审批仍归超管 / 运营，核销员只发起</div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 角色切换器 ══════════════════════════ -->
+<section class="role-switch">
+  <span class="rs-k">可见性演示</span>
+  <div class="rs-btns" role="group" aria-label="切换角色预览可见界面">
+    <button type="button" data-role="super" aria-pressed="true">超管</button>
+    <button type="button" data-role="operator" aria-pressed="false">运营</button>
+    <button type="button" data-role="verifier" aria-pressed="false">核销员</button>
+  </div>
+  <span class="rs-note">切到<b>核销员</b> → IA A 的 6 屏整体降级并标注「核销员不可见」；切到<b>运营</b> → 退款复核页标注「运营不可见」。</span>
+</section>
+
+<!-- ══════════════════════════ IA A ══════════════════════════ -->
+<section class="role-band">
+  <div>
+    <div class="rb-k">IA A · 4 TAB</div>
+    <div class="rb-name">超管 / 运营 <em>全量</em></div>
+  </div>
+  <div class="rb-note">
+    看板 = 全馆口径；待办 = 五类审批（<b>退款复核仅超管</b>）；现场 = 三入口 hub；核销记录可见他人（<code>view:all</code>）。
+  </div>
+  <span class="rb-wm" aria-hidden="true">A</span>
+</section>
+
+<main class="stage">
+
+  <!-- A1 值班看板 -->
+  <figure class="demo" style="--i:0" data-vis="ops">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>值班看板</h2><span class="nb-sub">幻境嘉年华</span></div>
+
+      <div class="body">
+        <div class="chips">
+          <span class="chip on">今天</span>
+          <span class="chip">近 7 天</span>
+          <span class="chip acid">范围 <span class="cv">▾</span></span>
+          <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">09:41</span>
+        </div>
+
+        <div class="kpi">
+          <div class="kpi-c">
+            <div class="kpi-l">销售额 GMV</div>
+            <div class="kpi-v"><span class="int">186,420</span><span class="unit">.00</span></div>
+            <div class="kpi-d"><span class="delta up">▲ 12.4%</span></div>
+          </div>
+          <div class="kpi-c">
+            <div class="kpi-l">客单价</div>
+            <div class="kpi-v"><span class="int">328</span><span class="unit">.40</span></div>
+            <div class="kpi-d"><span class="delta down">▼ 3.1%</span></div>
+          </div>
+          <div class="kpi-c">
+            <div class="kpi-l">核销率</div>
+            <div class="kpi-v"><span class="int">62.8</span><span class="unit">%</span></div>
+            <div class="kpi-d"><span class="delta up">▲ 2.6pp</span></div>
+          </div>
+          <div class="kpi-c">
+            <div class="kpi-l">票券销量</div>
+            <div class="kpi-v"><span class="int">568</span><span class="unit">张</span></div>
+            <div class="kpi-d"><span class="delta flat">— 持平</span></div>
+          </div>
+        </div>
+
+        <div class="grp"><b>今日入场</b><span>按小时</span></div>
+
+        <div class="plane" style="padding:10px 12px 9px">
+          <div style="display:flex;align-items:baseline;margin-bottom:2px">
+            <span class="mono" style="font-size:13px;font-weight:800;letter-spacing:-.04em">812</span>
+            <span class="mono" style="font-size:9px;color:var(--c-ink-3);margin-left:3px">人次</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">峰值 <b style="color:var(--c-ink);font-size:10px">14:00 · 96</b></span>
+          </div>
+          <div class="chart">
+            <svg width="100%" height="58" viewBox="0 0 300 58" preserveAspectRatio="none" style="display:block" role="img" aria-label="今日入场人次趋势，09 时至 19 时，峰值 14 时 96 人次">
+              <defs><linearGradient id="ga" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#14110F" stop-opacity=".16"/><stop offset="1" stop-color="#14110F" stop-opacity="0"/>
+              </linearGradient></defs>
+              <path d="M0 50 L27 47 L55 36 L82 25 L110 13 L137 19 L164 5 L192 12 L219 30 L246 39 L273 45 L300 48 L300 58 L0 58 Z" fill="url(#ga)"/>
+              <path d="M0 50 L27 47 L55 36 L82 25 L110 13 L137 19 L164 5 L192 12 L219 30 L246 39 L273 45 L300 48"
+                    fill="none" stroke="#14110F" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+              <line x1="164" y1="5" x2="164" y2="58" stroke="#14110F" stroke-opacity=".18" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
+              <circle cx="164" cy="5" r="3.2" fill="#D9F73C" stroke="#14110F" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+            </svg>
+            <span class="now-mark" style="left:72%"></span>
+            <span class="now-flag" style="left:72%">现在</span>
+            <div class="base"></div>
+            <div class="cx"><span>09</span><span>11</span><span>13</span><span>15</span><span>17</span><span>19</span></div>
+          </div>
+        </div>
+
+        <div class="grp"><b>场次进度</b><span>点入看明细</span></div>
+
+        <div class="stub tone-acid">
+          <div class="bar"></div>
+          <div class="top">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:12.5px;font-weight:800;letter-spacing:-.015em">第二天 · 全天场</span>
+              <span class="tag tag--acid">当前</span>
+              <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">09:00—17:00</span>
+            </div>
+            <div style="margin-top:8px">
+              <div class="rt"><span class="rt-l">核销率</span><span class="rt-v">62.8%</span></div>
+              <div class="ruler acid"><i style="width:62.8%"></i><span class="mk" style="left:62.8%"></span></div>
+            </div>
+          </div>
+          <div class="perf"></div>
+          <div class="bot" style="display:flex;align-items:baseline">
+            <span class="mono" style="font-size:11.5px;font-weight:800">1,240 / 1,500</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-3)">入场 812 · 余票 260</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></svg><span class="tb-t">看板</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="14.6" rx="2.4"/><path d="M7.8 3.2v4M16.2 3.2v4M7.6 12.6l2.3 2.3 4.6-4.8"/></svg><span class="tb-t">待办</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A1</span><strong>值班看板</strong></div>
+      <div class="fc-sub">IA A · tab① · 超管 / 运营</div>
+      <ul>
+        <li><b>接口</b> <code>GET /dashboard/mobile</code> —— 首屏只发 1 个请求</li>
+        <li><b>场次进度</b> 取 <code>workbench.sessions</code>（运营无 <code>report:session</code>）</li>
+        <li><b>v4</b> 趋势图加「现在」标记线；峰值用酸绿点 + 虚线引出</li>
+        <li><b>KPI</b> 田字 + 发丝线，不是四张卡</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- A2 待办中心 -->
+  <figure class="demo" style="--i:1" data-vis="ops">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>待办</h2><span class="nb-sub">14 PENDING</span></div>
+
+      <div class="body">
+        <div class="plane">
+          <div class="row" style="min-height:52px">
+            <span class="ibox solid"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/><path d="M17.5 6.5 6.5 17.5"/></svg></span>
+            <div><div class="r-n">退款初审</div><div class="r-s">合计 ¥1,240.00 · 3 笔</div></div>
+            <span class="cnt">3</span><span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:52px">
+            <span class="ibox"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M20 6.5 9.2 17.3 4 12.1"/></svg></span>
+            <div><div class="r-n">退款复核 <span class="tag tag--mute">仅超管</span></div><div class="r-s">合计 ¥980.00 · 财务权限</div></div>
+            <span class="cnt">2</span><span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:52px">
+            <span class="ibox"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 4h10v16l-5-3.6L7 20z"/></svg></span>
+            <div><div class="r-n">报名待审</div><div class="r-s">最早一条已等 4h12m</div></div>
+            <span class="cnt">5</span><span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:52px">
+            <span class="ibox"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 14.5a2.5 2.5 0 0 1-2.5 2.5H8l-4 3V5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5z"/></svg></span>
+            <div><div class="r-n">留言待审</div><div class="r-s">命中敏感词 1 · 待复核</div></div>
+            <span class="cnt">2</span><span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:52px">
+            <span class="ibox"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3.6" y="4.6" width="16.8" height="14.8" rx="2"/><circle cx="9" cy="10.4" r="1.7"/><path d="M5.8 16.8c.8-1.9 1.9-2.8 3.2-2.8s2.4.9 3.2 2.8M14.8 9h3.4M14.8 12.8h3.4"/></svg></span>
+            <div><div class="r-n">申证待审 <span class="tag tag--line">补权后</span></div><div class="r-s">志愿者 / COSER · 通行证</div></div>
+            <span class="cnt">1</span><span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:52px">
+            <span class="ibox"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></span>
+            <div><div class="r-n">撤销申请审批</div><div class="r-s">涉及票券回滚 · 需二次确认</div></div>
+            <span class="cnt info">1</span><span class="r-arr">›</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>排序</b><span>按影响面</span></div>
+        <div class="plane" style="padding:9px 12px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="tag tag--warn">超时</span>
+            <span style="font-size:11px;font-weight:600;color:var(--c-ink-2)">报名待审 4h12m 未处理</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">先到先审</span>
+          </div>
+        </div>
+
+        <div class="meta-line" style="margin-top:auto;padding-bottom:9px">NO PERM ⇒ 该行不渲染（不是灰显）</div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></svg><span class="tb-t">看板</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="14.6" rx="2.4"/><path d="M7.8 3.2v4M16.2 3.2v4M7.6 12.6l2.3 2.3 4.6-4.8"/></svg><span class="tb-t">待办</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A2</span><strong>待办中心</strong></div>
+      <div class="fc-sub">IA A · tab② · 六类，按权限裁剪</div>
+      <ul>
+        <li><b>v4 信息增密</b> 退款类带<b>合计金额</b>；报名类带<b>最长等待</b>；撤销审批单列（涉资金回滚）</li>
+        <li><b>超时提示</b> 独立区块，不占用分类行</li>
+        <li><b>受限项标注</b>「仅超管」「补权后」直接写在行内</li>
+        <li><b>裁剪</b> 无权项服务端返 <code>null</code> → 整行不渲染</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- A3 退款复核 + 确认 -->
+  <figure class="demo" style="--i:2" data-vis="super-only">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar">
+        <button class="back" type="button" aria-label="返回"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>退款复核</h2>
+        <span class="nb-sub">仅超管</span>
+      </div>
+
+      <div class="body">
+        <div class="panel" style="padding:14px 15px 13px">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="tag tag--warn">待复核</span>
+            <span class="mono" style="margin-left:auto;font-size:9.5px;color:var(--c-ink-4)">RF20261020007</span>
+          </div>
+          <div class="kpi-l" style="margin-top:11px">申请退款金额</div>
+          <div class="money hero" style="margin-top:4px;color:var(--c-primary)">
+            <span class="cur">¥</span><span class="int">480</span><span class="dec">.00</span>
+          </div>
+          <div style="display:flex;margin-top:11px;padding-top:9px;border-top:1px solid var(--c-line-2)">
+            <div style="flex:1"><div class="kpi-l">实付</div><div class="mono" style="font-size:11.5px;font-weight:800;margin-top:2px">¥980</div></div>
+            <div style="flex:1"><div class="kpi-l">已退</div><div class="mono" style="font-size:11.5px;font-weight:800;margin-top:2px">¥0</div></div>
+            <div style="flex:1"><div class="kpi-l">可退余额</div><div class="mono" style="font-size:11.5px;font-weight:800;margin-top:2px">¥980</div></div>
+          </div>
+        </div>
+
+        <div class="grp"><b>申请信息</b><span>ORD 2026102014…</span></div>
+        <div class="plane">
+          <div class="row" style="min-height:38px"><span class="r-s" style="width:56px;flex:none">订单号</span><span class="mono" style="font-size:10.5px;font-weight:700">202610201430120001</span></div>
+          <div class="row" style="min-height:38px"><span class="r-s" style="width:56px;flex:none">原因</span><span style="font-size:12px;font-weight:700">行程冲突，无法到场</span></div>
+          <div class="row" style="min-height:38px"><span class="r-s" style="width:56px;flex:none">票券</span><span style="font-size:12px;font-weight:700">双日 VIP × 1 · 未核销</span></div>
+          <div class="row" style="min-height:38px"><span class="r-s" style="width:56px;flex:none">初审</span><span style="font-size:12px;font-weight:700">operator · 09:12 通过</span></div>
+        </div>
+
+        <div class="grp"><b>实际退款金额</b><span>可修正</span></div>
+        <div class="well" style="display:flex;align-items:center;padding:0 12px;height:42px">
+          <span class="mono" style="font-size:14px;font-weight:800">480.00</span>
+          <span class="mono" style="margin-left:6px;font-size:9px;color:var(--c-ink-4)">元</span>
+          <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">留空 = 全额退</span>
+        </div>
+
+        <div class="res-foot" style="margin-top:auto;padding:0 0 6px">
+          <button class="btn ghost" type="button" style="flex:1">驳回</button>
+          <button class="btn danger" type="button" style="flex:1.7">通过并退款</button>
+        </div>
+        <div class="meta-line" style="text-align:center;padding-bottom:4px">终审通过将立即触发微信退款</div>
+      </div>
+
+      <div class="mask">
+        <div class="sheet" role="dialog" aria-label="确认通过退款">
+          <div class="grip"></div>
+          <div class="sh-t"><b>确认通过退款？</b><span>IRREVERSIBLE</span></div>
+          <div class="well recap">
+            <div class="rl"><span>退款单号</span><i></i><b>RF20261020007</b></div>
+            <div class="rl"><span>订单号</span><i></i><b>202610201430120001</b></div>
+            <div class="rl"><span>退款金额</span><i></i><b class="money">¥480.00</b></div>
+          </div>
+          <div class="warn-note">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.6v5.2M12 16.4h.01"/></svg>
+            <span>通过后立即调用微信退款，资金原路退回。操作不可撤销，请核对单号与金额。</span>
+          </div>
+          <div class="sh-btns">
+            <button class="btn ghost" type="button">再想想</button>
+            <button class="btn danger primary-wide" type="button">确认退款 ¥480.00</button>
+          </div>
+        </div>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A3</span><strong>退款复核 + 二次确认</strong></div>
+      <div class="fc-sub">IA A · O4 · <b>仅超管可达</b></div>
+      <ul>
+        <li><b>接口</b> <code>GET /refund/{id}</code> <code>POST .../final-review</code></li>
+        <li><b>权限</b> <code>adm:refund:final-review</code> —— 运营没有，这一行对他不出现</li>
+        <li><b>v4</b> 切到「运营」角色时整屏降级 + 角标「运营不可见」</li>
+        <li><b>裁决 7</b> 界面不写「须他人复核」—— 后端无此约束</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- A4 现场工作台 -->
+  <figure class="demo" style="--i:3" data-vis="ops">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>现场</h2><span class="nb-sub">D2 · 全天场</span></div>
+
+      <div class="body">
+        <div class="strip">
+          <div><span>全场核销</span><b>486</b></div>
+          <div><span>入场人次</span><b>812</b></div>
+          <div><span>签到</span><b>14<i>/20</i></b></div>
+        </div>
+
+        <div class="grp"><b>现场动作</b><span>09:41 更新</span></div>
+
+        <div class="hub">
+          <div class="hub-card primary">
+            <span class="hc-ic">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M4 12h16" stroke-dasharray="1.6 1.6"/></svg>
+            </span>
+            <div>
+              <div class="hc-t">扫码核销</div>
+              <div class="hc-s">票券 · 通行证 · 手输</div>
+            </div>
+            <span class="hc-arr">›</span>
+          </div>
+
+          <div class="hub-card">
+            <span class="hc-ic">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M20 6.5 9.2 17.3 4 12.1"/></svg>
+            </span>
+            <div>
+              <div class="hc-t">志愿者签到</div>
+              <div class="hc-s">队列 6 人 · 今日已签 14</div>
+            </div>
+            <span class="cnt">6</span>
+            <span class="hc-arr">›</span>
+          </div>
+
+          <div class="hub-card">
+            <span class="hc-ic">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16v13H4z"/><path d="M8 7V4h8v3M4 12h16"/></svg>
+            </span>
+            <div>
+              <div class="hc-t">核销记录</div>
+              <div class="hc-s">全场 486 条 · 已撤销 3</div>
+            </div>
+            <span class="hc-arr">›</span>
+          </div>
+        </div>
+
+        <div class="stub tone-acid" style="margin-top:2px">
+          <div class="bar"></div>
+          <div class="top">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:12.5px;font-weight:800;letter-spacing:-.015em">第二天 · 全天场</span>
+              <span class="tag tag--acid">当前</span>
+              <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">余 4h19m</span>
+            </div>
+            <div style="margin-top:8px">
+              <div class="rt"><span class="rt-l">核销率</span><span class="rt-v">62.8%</span></div>
+              <div class="ruler acid"><i style="width:62.8%"></i><span class="mk" style="left:62.8%"></span></div>
+            </div>
+          </div>
+          <div class="perf"></div>
+          <div class="bot" style="display:flex;align-items:baseline">
+            <span class="mono" style="font-size:11px;font-weight:800">1,240 / 1,500</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-3)">入场 812</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></svg><span class="tb-t">看板</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="14.6" rx="2.4"/><path d="M7.8 3.2v4M16.2 3.2v4M7.6 12.6l2.3 2.3 4.6-4.8"/></svg><span class="tb-t">待办</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A4</span><strong>现场工作台（hub）</strong></div>
+      <div class="fc-sub">IA A · tab③ · 三入口</div>
+      <ul>
+        <li><b>为什么是 hub 不是取景</b> 运营进现场可能先给志愿者签到，不一定先扫码</li>
+        <li><b>单屏唯一主 CTA</b> 只有「扫码核销」是墨底主卡，其余两张是白底次级</li>
+        <li><b>数据</b> <code>workbench</code> 全场段（有 <code>view:all</code>）</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- A5 志愿者签到 -->
+  <figure class="demo" style="--i:4" data-vis="ops">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar">
+        <button class="back" type="button" aria-label="返回"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>志愿者签到</h2>
+        <span class="nb-sub">6 WAITING</span>
+      </div>
+
+      <div class="body">
+        <div class="seg"><span class="on">全部 6</span><span>后勤 3</span><span>引导 2</span><span>摄影 1</span></div>
+
+        <div class="plane">
+          <div class="person">
+            <div class="ava">陈</div>
+            <div style="min-width:0">
+              <div class="p-n">陈 * 岚 <span class="tag tag--acid">老</span></div>
+              <div class="p-s">SU20261020012 · 后勤组 · 出勤 7</div>
+            </div>
+            <button class="btn sm" type="button" style="margin-left:auto;flex:none">签到</button>
+          </div>
+          <div class="person">
+            <div class="ava new">林</div>
+            <div style="min-width:0">
+              <div class="p-n">林 * <span class="tag tag--line">新</span></div>
+              <div class="p-s">SU20261020018 · 引导组 · 出勤 1</div>
+            </div>
+            <button class="btn sm" type="button" style="margin-left:auto;flex:none">签到</button>
+          </div>
+          <div class="person">
+            <div class="ava">周</div>
+            <div style="min-width:0">
+              <div class="p-n">周 * 雨 <span class="tag tag--acid">老</span></div>
+              <div class="p-s">SU20261020005 · 摄影组 · 出勤 4</div>
+            </div>
+            <button class="btn sm" type="button" style="margin-left:auto;flex:none">签到</button>
+          </div>
+        </div>
+
+        <div class="grp"><b>已签到</b><span>今日 14</span></div>
+
+        <div class="plane">
+          <div class="row" style="min-height:38px">
+            <span style="font-size:12px;font-weight:700">吴 * 桐</span>
+            <span class="mono" style="margin-left:auto;font-size:9.5px;color:var(--c-ink-3)">09:02 · ADMIN 补签</span>
+          </div>
+          <div class="row" style="min-height:38px">
+            <span style="font-size:12px;font-weight:700">赵 * 一</span>
+            <span class="mono" style="margin-left:auto;font-size:9.5px;color:var(--c-ink-3)">08:58 · CODE 扫码</span>
+          </div>
+        </div>
+
+        <div class="meta-line" style="margin-top:auto;padding-bottom:9px">核销员无此页 · V5 收回 signup:checkin</div>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A5</span><strong>志愿者签到</strong></div>
+      <div class="fc-sub">IA A · O11 · 超管 / 运营</div>
+      <ul>
+        <li><b>接口</b> <code>GET /signup/checkin-queue</code> <code>POST .../checkin</code></li>
+        <li><b>权限</b> <code>adm:signup:checkin</code> —— V5 收回核销员绑定后，此页对他 403</li>
+        <li><b>一致性</b> 队列条件与后台校验链严格相同，点下去必然成功</li>
+        <li><b>等级</b> 「老 / 新」由出勤派生，不落列；新人虚线头像</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- A6 我的 -->
+  <figure class="demo" style="--i:5" data-vis="ops">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>我的</h2><span class="nb-sub">OPERATOR</span></div>
+
+      <div class="body">
+        <div class="panel" style="padding:0">
+          <div class="me-top">
+            <div class="ava-lg">O</div>
+            <div>
+              <div class="me-n">operator</div>
+              <div class="me-s">李 * 洋 · 运营</div>
+            </div>
+            <span class="tag tag--line" style="margin-left:auto">4 TAB</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>当前活动</b><span>切换</span></div>
+        <div class="plane">
+          <div class="row" style="min-height:42px">
+            <span style="font-size:12.5px;font-weight:800">夏日漫展 · 幻境嘉年华</span>
+            <span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:42px">
+            <span class="r-s" style="flex:none">场次</span>
+            <span style="margin-left:auto;font-size:12px;font-weight:800">第二天（全天场）</span>
+            <span class="r-arr">›</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>登录设备</b><span>2 / 5</span></div>
+        <div class="plane">
+          <div class="dev cur">
+            <span class="ibox solid"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6.5" y="2.6" width="11" height="18.8" rx="2.4"/><path d="M10.6 18.4h2.8"/></svg></span>
+            <div>
+              <div class="dev-n">Xiaomi 14 · Android 15</div>
+              <div class="dev-s">10.0.0.5 · 09:12 · NOW</div>
+            </div>
+            <span class="tag tag--acid" style="margin-left:auto;flex:none">本机</span>
+          </div>
+          <div class="dev">
+            <span class="ibox"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2.6" y="4.6" width="18.8" height="12" rx="2"/><path d="M8.5 20h7"/></svg></span>
+            <div>
+              <div class="dev-n">Redmi K70 · Android 14</div>
+              <div class="dev-s">10.0.0.9 · 昨天 18:40 · 3H AGO</div>
+            </div>
+            <span class="dev-a">下线</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>其他</b><span></span></div>
+        <div class="plane">
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:700">修改密码</span><span class="r-arr">›</span></div>
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:700">关于与版本</span><span class="mono" style="margin-left:auto;font-size:9.5px;color:var(--c-ink-4)">1.3.0</span><span class="r-arr">›</span></div>
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:800;color:var(--c-primary)">退出登录</span><span class="r-arr">›</span></div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></svg><span class="tb-t">看板</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="14.6" rx="2.4"/><path d="M7.8 3.2v4M16.2 3.2v4M7.6 12.6l2.3 2.3 4.6-4.8"/></svg><span class="tb-t">待办</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">A6</span><strong>我的（4 tab 版）</strong></div>
+      <div class="fc-sub">IA A · tab④ · O13</div>
+      <ul>
+        <li><b>接口</b> <code>GET /auth/sessions</code> <code>DELETE /auth/sessions/{sid}</code></li>
+        <li><b>前提</b> sid 每次 refresh 轮换 → 设备标识用持久化 <code>deviceId</code></li>
+        <li><b>与 B6 的差别</b> 只差 tabbar 项数与角色徽标，页面本身同构</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+</main>
+
+<!-- ══════════════════════════ IA B ══════════════════════════ -->
+<section class="role-band">
+  <div>
+    <div class="rb-k">IA B · 3 TAB</div>
+    <div class="rb-name">核销员 <em>只看自己</em></div>
+  </div>
+  <div class="rb-note">
+    <b>没有待办 tab</b>：退款 / 报名 / 留言 / 申证 / 撤销审批全部无权限。<br>
+    看板只到「我」：<code>myVerifiedCount</code>、<code>myHourly</code> —— 拿不到全馆 GMV 与场次售票量。
+  </div>
+  <span class="rb-wm" aria-hidden="true">B</span>
+</section>
+
+<main class="stage">
+
+  <!-- B1 我的现场 -->
+  <figure class="demo" style="--i:6" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>我的现场</h2><span class="nb-sub">D2 · 全天场</span></div>
+
+      <div class="body">
+        <div class="hero">
+          <span class="stamp">MY SHIFT</span>
+          <div class="h-lab">今日我核销</div>
+          <div class="h-num"><b>128</b><small>张</small><span class="trend">▲ 12 vs 昨日</span></div>
+          <div class="h-stats">
+            <div><span>我处理入场</span><b>128</b></div>
+            <div><span>我发起撤销</span><b class="hot">1</b></div>
+            <div><span>手动补录</span><b>4</b></div>
+          </div>
+        </div>
+
+        <div class="grp"><b>我的时段分布</b><span>今日 10—17</span></div>
+
+        <div class="plane" style="padding:10px 12px 9px">
+          <div style="display:flex;align-items:baseline">
+            <span class="mono" style="font-size:13px;font-weight:800;letter-spacing:-.04em">128</span>
+            <span class="mono" style="font-size:9px;color:var(--c-ink-3);margin-left:3px">张</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">峰值 <b style="color:var(--c-ink);font-size:10px">13:00 · 31</b></span>
+          </div>
+          <div class="hbars">
+            <div class="hb"><b>&nbsp;</b><u style="height:12px"></u><em>10</em></div>
+            <div class="hb"><b>&nbsp;</b><u style="height:22px"></u><em>11</em></div>
+            <div class="hb"><b>&nbsp;</b><u style="height:34px"></u><em>12</em></div>
+            <div class="hb peak"><b>31</b><u style="height:48px"></u><em>13</em></div>
+            <div class="hb"><b>&nbsp;</b><u style="height:40px"></u><em>14</em></div>
+            <div class="hb"><b>&nbsp;</b><u style="height:23px"></u><em>15</em></div>
+            <div class="hb"><b>&nbsp;</b><u style="height:12px"></u><em>16</em></div>
+            <div class="hb zero"><b>&nbsp;</b><u style="height:4px"></u><em>17</em></div>
+          </div>
+          <div class="rb" style="margin-top:5px">
+            <span>近 7 日均 96 张</span>
+            <span class="rb-r">今天 +33%</span>
+          </div>
+        </div>
+
+        <div class="plane">
+          <div class="row" style="min-height:42px">
+            <span class="r-n">我的核销记录</span>
+            <span class="r-s">今日 128 条</span>
+            <span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:42px">
+            <span class="r-n">撤销申请</span>
+            <span class="r-s">1 条待批 · 09:31</span>
+            <span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:42px">
+            <span class="r-n">查票查单</span>
+            <span class="r-s">只读 · 脱敏</span>
+            <span class="r-arr">›</span>
+          </div>
+        </div>
+
+        <div class="meta-line" style="margin-top:auto;padding-bottom:9px">ONLY MY DATA · 09:41 UPDATED</div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6"/><circle cx="12" cy="12" r="4.4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">核销</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B1</span><strong>我的现场</strong></div>
+      <div class="fc-sub">IA B · tab① · 纯个人（裁决 2）</div>
+      <ul>
+        <li><b>接口</b> <code>GET /verify/workbench</code>（B1 裁剪版：只 <code>my*</code>）</li>
+        <li><b>没有的东西</b> 全馆 GMV、客单价、票房；场次只剩名称与时间</li>
+        <li><b>v4</b> 时段柱加基线与「近 7 日均 96 张 / 今天 +33%」个人环比</li>
+        <li><b>二级页</b> 记录 / 撤销申请 / 查票查单 全部收进本页</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- B2 核销台 -->
+  <figure class="demo" style="--i:7" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen dark-ui">
+      <div class="statusbar" style="color:#FAF7F2">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#FAF7F2" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#FAF7F2" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#FAF7F2" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#FAF7F2"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#FAF7F2" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+
+      <div class="cam">
+        <div class="cam-top">
+          <span class="mode on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" aria-hidden="true"><path d="M20 6.5 9.2 17.3 4 12.1"/></svg>票券</span>
+          <span class="mode">通行证</span>
+          <span class="mode">手输</span>
+          <span class="cam-sess">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>
+            D2 全天场
+          </span>
+        </div>
+
+        <div class="viewfinder">
+          <div class="vf">
+            <i></i><i></i><i></i><i></i>
+            <span class="scanline"></span>
+            <span class="vf-lab">AUTO DETECT</span>
+          </div>
+        </div>
+
+        <div class="cam-sheet">
+          <div class="last">
+            <span class="lk">上次</span>
+            <span class="tag tag--ok">成功</span>
+            <span class="lv">MZ-8823-0941-7712</span>
+            <span class="lt">09:40:12</span>
+          </div>
+          <div class="cam-actions">
+            <button class="btn ghost sm" type="button" style="flex:1">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.9 13h9.2l.9-13"/></svg>
+              清空
+            </button>
+            <button class="btn sm" type="button" style="flex:1.5">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+              手工输码
+            </button>
+            <button class="btn ghost sm" type="button" style="flex:1">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 4h6v3H9zM7 7h10v13H7z"/><path d="M12 11v5"/></svg>
+              补光
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6"/><circle cx="12" cy="12" r="4.4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">核销</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B2</span><strong>核销台</strong></div>
+      <div class="fc-sub">IA B · tab② · 居中拇指区</div>
+      <ul>
+        <li><b>接口</b> <code>POST /verify/scan</code> <code>/manual</code> <code>POST /pass/scan</code></li>
+        <li><b>遮罩</b> 取景框 <code>box-shadow:0 0 0 2000px</code> 一次压暗，容器须 <code>overflow:hidden</code></li>
+        <li><b>防连扫</b> verifying 期间丢弃触发（扫码枪连发挡不住按钮禁用）</li>
+        <li><b>渠道</b> 固定 <code>client=ANDROID</code>，落 <code>verify_channel</code>，零迁移</li>
+        <li><b>成功后不跳转</b> → 结果原地覆盖取景，见 B3</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- B3 核销成功（与 B2 同一屏，原地覆盖） -->
+  <figure class="demo" style="--i:8" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen dark-ui">
+      <div class="statusbar" style="color:#FAF7F2">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#FAF7F2" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#FAF7F2" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#FAF7F2" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#FAF7F2"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#FAF7F2" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+
+      <div class="cam">
+        <div class="cam-top">
+          <span class="mode on"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" aria-hidden="true"><path d="M20 6.5 9.2 17.3 4 12.1"/></svg>票券</span>
+          <span class="mode">通行证</span>
+          <span class="mode">手输</span>
+          <span class="cam-sess">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 1.8"/></svg>
+            D2 全天场
+          </span>
+        </div>
+
+        <!-- 成功态：覆盖取景区，不跳转、不重启相机 -->
+        <div class="vf-done">
+          <div class="res-card" role="status" aria-label="核销成功，第 1/1 次入场">
+            <div class="rc-top">
+              <span class="rc-badge">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#FAF7F2" stroke-width="3.2" aria-hidden="true"><path d="M20 6.5 9.2 17.3 4 12.1"/></svg>
+              </span>
+              <div>
+                <div class="rc-t">核销成功</div>
+                <div class="rc-s">第 1/1 次入场 · 请放行</div>
+              </div>
+            </div>
+
+            <div class="rc-ticket">
+              <div style="flex:1;min-width:0">
+                <div class="k">TICKET NO.</div>
+                <div class="v">MZ-8823-0941-7712</div>
+              </div>
+              <span class="tag tag--acid">双日 VIP</span>
+            </div>
+
+            <div class="rc-grid">
+              <div><span>持票人</span><b>陈 * *</b></div>
+              <div><span>场次</span><b>第二天 · 全天场</b></div>
+              <div><span>核销方式</span><b>扫码 · CAMERA</b></div>
+              <div><span>核销时间</span><b class="mono" style="letter-spacing:0">09:41:07</b></div>
+            </div>
+
+            <div class="rc-btns">
+              <button class="btn ghost" type="button">撤销申请</button>
+              <button class="btn" type="button" style="flex:1.6">继续扫码</button>
+            </div>
+            <span class="auto-line" aria-hidden="true"><i></i></span>
+          </div>
+        </div>
+
+        <div class="cam-sheet">
+          <div class="last">
+            <span class="lk">上一次</span>
+            <span class="tag tag--ok">成功</span>
+            <span class="lv">MZ-7712-3388-0041</span>
+            <span class="lt">09:38:52</span>
+          </div>
+          <div class="cam-actions">
+            <button class="btn ghost sm" type="button" style="flex:1">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l.9 13h9.2l.9-13"/></svg>
+              清空
+            </button>
+            <button class="btn sm" type="button" style="flex:1.5">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+              手工输码
+            </button>
+            <button class="btn ghost sm" type="button" style="flex:1">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 4h6v3H9zM7 7h10v13H7z"/><path d="M12 11v5"/></svg>
+              补光
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6"/><circle cx="12" cy="12" r="4.4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">核销</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B3</span><strong>核销成功（原地覆盖）</strong></div>
+      <div class="fc-sub">IA B · 与 B2 <b>同一屏</b>，无跳转</div>
+      <ul>
+        <li><b>为什么不跳转</b> 跳转 = 重启相机 + 重授权 + 白闪一下；弱网现场最易在这时候掉链子</li>
+        <li><b>实现</b> 结果卡<b>覆盖</b>取景区，相机预览不中断；底部「上一次」仍在滚动历史</li>
+        <li><b>3 秒自动回落</b> 底部进度条即倒计时；演示中保留卡片便于查看</li>
+        <li><b>误扫当场处理</b>「撤销申请」直接长在结果卡上，不用再走一层页面</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- B4 我的核销记录 -->
+  <figure class="demo" style="--i:9" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar">
+        <button class="back" type="button" aria-label="返回"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>我的核销记录</h2>
+        <span class="nb-sub">128 TODAY</span>
+      </div>
+
+      <div class="body">
+        <div class="seg"><span class="on">全部</span><span>仅正常</span><span>已撤销 2</span></div>
+
+        <div class="tl">
+          <div class="rec">
+            <span class="t">09:41</span><span class="dot"></span>
+            <div class="rec-h"><b>双日 VIP 票</b><span class="tag tag--acid">扫码</span></div>
+            <div class="rec-no">MZ-8823-0941-7712</div>
+            <div class="rec-m">第二天 · 全天场 · ANDROID</div>
+          </div>
+          <div class="rec">
+            <span class="t">09:38</span><span class="dot"></span>
+            <div class="rec-h"><b>单日普通票</b><span class="tag tag--mute">手输</span></div>
+            <div class="rec-no">MZ-7712-3388-0041</div>
+            <div class="rec-m">第二天 · 全天场 · ANDROID</div>
+          </div>
+          <div class="rec revoked">
+            <span class="t">09:31</span><span class="dot"></span>
+            <div class="rec-h"><b>单日普通票</b><span class="tag tag--bad">已撤销</span></div>
+            <div class="rec-no">MZ-6620-1188-9923</div>
+            <div class="rec-m">误扫他人票 · VR20261020001 已批准</div>
+          </div>
+          <div class="rec">
+            <span class="t">09:27</span><span class="dot"></span>
+            <div class="rec-h"><b>单日普通票</b><span class="tag tag--acid">扫码</span></div>
+            <div class="rec-no">MZ-6620-1188-9987</div>
+            <div class="rec-m">第二天 · 全天场 · ANDROID</div>
+          </div>
+          <div class="rec">
+            <span class="t">09:19</span><span class="dot"></span>
+            <div class="rec-h"><b>双日 VIP 票</b><span class="tag tag--acid">扫码</span></div>
+            <div class="rec-no">MZ-9041-2277-6610</div>
+            <div class="rec-m">第二天 · 全天场 · ANDROID</div>
+          </div>
+        </div>
+
+        <div class="meta-line" style="margin-top:auto;padding-bottom:9px">SCOPE ENFORCED SERVER-SIDE</div>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B4</span><strong>我的核销记录</strong></div>
+      <div class="fc-sub">IA B · V2 · 时间轴</div>
+      <ul>
+        <li><b>接口</b> <code>GET /verify/records</code></li>
+        <li><b>安全</b> 无 <code>view:all</code> 时后端<b>覆写</b> <code>verifyAdminId</code>，绕不过去</li>
+        <li><b>已撤销</b> 灰点 + 票号删除线 + 撤销单号，不用整体 opacity</li>
+        <li><b>运营同款页</b> 只是能看到他人的记录</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- B5 撤销申请（结构化） -->
+  <figure class="demo" style="--i:10" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar">
+        <button class="back" type="button" aria-label="返回"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>撤销申请</h2>
+        <span class="nb-sub">需审批</span>
+      </div>
+
+      <div class="body">
+        <div class="grp" style="border-top:0;padding-top:0"><b>目标记录</b><span>09:31 核销</span></div>
+
+        <div class="stub">
+          <div class="bar"></div>
+          <div class="top">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:12.5px;font-weight:800;letter-spacing:-.015em">单日普通票</span>
+              <span class="tag tag--bad">误扫</span>
+              <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-4)">09:31:20</span>
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--c-ink-2);margin-top:5px">MZ-6620-1188-9923</div>
+          </div>
+          <div class="perf"></div>
+          <div class="bot" style="display:flex;align-items:baseline">
+            <span class="mono" style="font-size:9px;color:var(--c-ink-3)">第二天 · 全天场</span>
+            <span class="mono" style="margin-left:auto;font-size:9px;color:var(--c-ink-3)">第 1/1 次入场</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>原因类别</b><span>必选</span></div>
+        <div class="pick">
+          <button type="button" aria-pressed="true">扫错他人票</button>
+          <button type="button" aria-pressed="false">重复扫码</button>
+          <button type="button" aria-pressed="false">票券异常</button>
+          <button type="button" aria-pressed="false">其他</button>
+        </div>
+
+        <div class="grp"><b>补充说明</b><span>≥10 字</span></div>
+        <div>
+          <div class="ta">扫到观众出示的截图，实际持票人是旁边那位，已现场确认放行另一张。<span class="caret" style="display:inline-block;vertical-align:-2px;margin-left:2px"></span></div>
+          <div class="ta-foot">
+            <span>说清「你看到了什么」，审批人才能判断</span>
+            <span>32 / 500</span>
+          </div>
+        </div>
+
+        <div class="check">
+          <span class="bx"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#14110F" stroke-width="4.4" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+          <span>我已与持票人当面确认，该次入场未实际发生</span>
+        </div>
+
+        <div class="res-foot" style="margin-top:auto;padding:0 0 6px">
+          <button class="btn block" type="button">提交申请</button>
+        </div>
+        <div class="meta-line" style="text-align:center;padding-bottom:4px">核销员无撤销权 · 只发起</div>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B5</span><strong>撤销申请（结构化）</strong></div>
+      <div class="fc-sub">IA B · V3 · 裁决 4 保留</div>
+      <ul>
+        <li><b>v4 关键改良</b> 自由文本 → <b>类别 + 必填说明 + 当面确认勾选</b>；审批人不用猜「扫错了」具体指什么</li>
+        <li><b>接口</b> <code>POST /verify/revoke-applies</code>（<code>adm:verify:revoke:apply</code>）</li>
+        <li><b>目标记录重述</b> 票号 + 票种 + 核销时间 + 场次，避免撤错单</li>
+        <li><b>重复拦截</b> 已有 PENDING → <code>40523</code>，提示「已有待审申请」而非报错弹窗</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+  <!-- B6 我的 -->
+  <figure class="demo" style="--i:11" data-vis="verifier-view">
+    <span class="vis" aria-hidden="true"></span>
+    <div class="phone"><div class="screen">
+      <div class="statusbar">
+        <span>09:41</span>
+        <span class="sb-r">
+          <svg width="15" height="11" viewBox="0 0 15 11" fill="#14110F" aria-hidden="true"><rect x="0" y="7" width="2.6" height="4" rx=".6"/><rect x="4" y="5" width="2.6" height="6" rx=".6"/><rect x="8" y="2.5" width="2.6" height="8.5" rx=".6"/><rect x="12" y="0" width="2.6" height="11" rx=".6" opacity=".3"/></svg>
+          <svg width="14" height="11" viewBox="0 0 14 11" fill="none" stroke="#14110F" stroke-width="1.4" aria-hidden="true"><path d="M1 4a8.5 8.5 0 0 1 12 0M3.6 6.6a5 5 0 0 1 6.8 0M6.2 9.1a1.6 1.6 0 0 1 1.6 0"/></svg>
+          <svg width="22" height="11" viewBox="0 0 22 11" fill="none" aria-hidden="true"><rect x=".7" y=".7" width="18" height="9.6" rx="2.4" stroke="#14110F" stroke-opacity=".4"/><rect x="2.2" y="2.2" width="14" height="6.6" rx="1.4" fill="#14110F"/><path d="M20.4 4v3a2 2 0 0 0 0-3z" fill="#14110F" fill-opacity=".5"/></svg>
+        </span>
+      </div>
+      <div class="navbar"><h2>我的</h2><span class="nb-sub">VERIFIER</span></div>
+
+      <div class="body">
+        <div class="panel" style="padding:0">
+          <div class="me-top">
+            <div class="ava-lg">V</div>
+            <div>
+              <div class="me-n">verifier01</div>
+              <div class="me-s">王 * 明 · 核销员</div>
+            </div>
+            <span class="tag tag--line" style="margin-left:auto">3 TAB</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>当前活动</b><span>切换</span></div>
+        <div class="plane">
+          <div class="row" style="min-height:42px">
+            <span style="font-size:12.5px;font-weight:800">夏日漫展 · 幻境嘉年华</span>
+            <span class="r-arr">›</span>
+          </div>
+          <div class="row" style="min-height:42px">
+            <span class="r-s" style="flex:none">场次</span>
+            <span style="margin-left:auto;font-size:12px;font-weight:800">第二天（全天场）</span>
+            <span class="r-arr">›</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>登录设备</b><span>2 / 5</span></div>
+        <div class="plane">
+          <div class="dev cur">
+            <span class="ibox solid"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6.5" y="2.6" width="11" height="18.8" rx="2.4"/><path d="M10.6 18.4h2.8"/></svg></span>
+            <div>
+              <div class="dev-n">Xiaomi 14 · Android 15</div>
+              <div class="dev-s">10.0.0.5 · 09:12 · NOW</div>
+            </div>
+            <span class="tag tag--acid" style="margin-left:auto;flex:none">本机</span>
+          </div>
+          <div class="dev">
+            <span class="ibox"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2.6" y="4.6" width="18.8" height="12" rx="2"/><path d="M8.5 20h7"/></svg></span>
+            <div>
+              <div class="dev-n">Redmi K70 · Android 14</div>
+              <div class="dev-s">10.0.0.9 · 昨天 18:40 · 3H AGO</div>
+            </div>
+            <span class="dev-a">下线</span>
+          </div>
+        </div>
+
+        <div class="grp"><b>其他</b><span></span></div>
+        <div class="plane">
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:700">修改密码</span><span class="r-arr">›</span></div>
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:700">关于与版本</span><span class="mono" style="margin-left:auto;font-size:9.5px;color:var(--c-ink-4)">1.3.0</span><span class="r-arr">›</span></div>
+          <div class="row" style="min-height:40px"><span style="font-size:12.5px;font-weight:800;color:var(--c-primary)">退出登录</span><span class="r-arr">›</span></div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3.2v2.6M12 18.2v2.6M3.2 12h2.6M18.2 12h2.6"/><circle cx="12" cy="12" r="4.4"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg><span class="tb-t">现场</span></span>
+        <span class="tb"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 9V5.8A1.6 1.6 0 0 1 5.8 4.2H9M15 4.2h3.2A1.6 1.6 0 0 1 19.8 5.8V9M19.8 15v3.2a1.6 1.6 0 0 1-1.6 1.6H15M9 19.8H5.8a1.6 1.6 0 0 1-1.6-1.6V15"/><path d="M9.5 12h5" stroke-dasharray="1.4 1.4"/></svg><span class="tb-t">核销</span></span>
+        <span class="tb on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8.6" r="3.5"/><path d="M4.8 19.8c1.3-3.5 4-5.1 7.2-5.1s5.9 1.6 7.2 5.1"/></svg><span class="tb-t">我的</span></span>
+      </div>
+      <div class="home"><i></i></div>
+    </div></div>
+
+    <figcaption>
+      <div class="fc-head"><span class="fc-no">B6</span><strong>我的（3 tab 版）</strong></div>
+      <div class="fc-sub">IA B · V7 · 与 A6 同构</div>
+      <ul>
+        <li><b>差别只有 tabbar</b> 3 项、无「待办」；徽标显示 <code>3 TAB</code></li>
+        <li><b>设备</b> 与超管/运营同一套 <code>/auth/sessions</code></li>
+        <li><b>不做</b> 角色/权限配置入口 —— 那是 PC 的事</li>
+      </ul>
+    </figcaption>
+  </figure>
+
+</main>
+
+<!-- ══════════════════════════ 系统级弹层 ══════════════════════════ -->
+<section class="states">
+  <div class="states-head">
+    <h3>系统级弹层</h3>
+    <span>LOGIN-PRE · SESSION · NETWORK</span>
+  </div>
+  <div class="sys-row" style="margin-top:16px">
+    <div class="sys">
+      <div class="sys-bar" style="background:var(--c-danger)"></div>
+      <div class="sys-body">
+        <div class="sys-k">APP-01 · 强制升级</div>
+        <div class="sys-t">版本过低，需升级后使用</div>
+        <div class="sys-shot">
+          <div class="tbar">升级提示</div>
+          <div class="msg" style="border-color:var(--c-danger);background:var(--c-danger-soft)">
+            <b>当前版本 1.2.0 已停止支持</b>
+            现场核销依赖新版本的能力，请升级到 1.3.0 后再登录。
+          </div>
+          <div class="btns"><span class="pri">下载 1.3.0（8.4 MB）</span></div>
+        </div>
+        <div class="sys-d">端点 <code>GET /app/version</code> <b>必须在白名单</b>：强制升级发生在登录之前，否则旧版本用户会先撞一个跑不通的登录页。APK 地址须走 <code>/api/public/file/**</code>。</div>
+      </div>
+    </div>
+
+    <div class="sys">
+      <div class="sys-bar" style="background:var(--c-warn)"></div>
+      <div class="sys-body">
+        <div class="sys-k">40015 · 会话失效</div>
+        <div class="sys-t">会话已失效，请重新登录</div>
+        <div class="sys-shot">
+          <div class="tbar">提示</div>
+          <div class="msg" style="border-color:var(--c-warn);background:var(--c-warn-soft)">
+            <b>会话已失效</b>
+            可能是改了密码、账号被停用，或被管理员下线。重新登录后回到「我的现场」。
+          </div>
+          <div class="btns"><span class="pri">重新登录</span><span>取消</span></div>
+        </div>
+        <div class="sys-d">登录后<b>回原页</b>（沿用小程序那套「动作闭包 + 回页代跑」的做法），别把人丢回首页。提供「其他设备下线」入口，一键进 <code>/auth/sessions</code>。</div>
+      </div>
+    </div>
+
+    <div class="sys">
+      <div class="sys-bar" style="background:var(--c-info)"></div>
+      <div class="sys-body">
+        <div class="sys-k">网络异常 · 弱网</div>
+        <div class="sys-t">网络异常，请重试</div>
+        <div class="sys-shot">
+          <div class="tbar">顶部条</div>
+          <div class="msg" style="border-color:var(--c-info);background:var(--c-info-soft);display:flex;align-items:center;gap:7px">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 4v9M12 17.5h.01"/><circle cx="12" cy="12" r="9"/></svg>
+            网络异常，正在使用 09:38 的数据
+          </div>
+          <div class="btns"><span class="pri">重试</span></div>
+        </div>
+        <div class="sys-d">🔴 <b>绝不</b>把「全部失败」显示成「刚刚刷新」—— 现场会据此放人进场。失败且距上次成功 &gt; 2 个轮询周期才升级为橙色「数据可能已过期」。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 状态谱 ══════════════════════════ -->
+<section class="states">
+  <div class="states-head">
+    <h3>屏内状态谱</h3>
+    <span>4 / 8 STATES · REST ARE HOVER / FOCUS / DISABLED</span>
+  </div>
+  <div class="state-row">
+    <div class="st">
+      <div class="st-bar" style="background:var(--c-ink-4)"></div>
+      <div class="st-body">
+        <div class="st-k">LOADING</div>
+        <div class="sk" style="width:64%;margin-top:9px"></div>
+        <div class="sk" style="width:88%;margin-top:6px"></div>
+        <div class="sk" style="width:40%;margin-top:6px"></div>
+        <div class="st-d">骨架与真实卡片同高，避免加载完成时跳动（CLS &lt; 0.1）。</div>
+      </div>
+    </div>
+    <div class="st">
+      <div class="st-bar" style="background:var(--c-ink)"></div>
+      <div class="st-body">
+        <div class="st-k">EMPTY</div>
+        <div class="st-t">今日暂无核销</div>
+        <div class="st-d">给下一步动作，不给「暂无数据」四个字就完事。</div>
+      </div>
+    </div>
+    <div class="st">
+      <div class="st-bar" style="background:var(--c-warn)"></div>
+      <div class="st-body">
+        <div class="st-k">STALE</div>
+        <div class="st-t" style="color:var(--c-warn)">刷新失败 · 数据可能已过期</div>
+        <div class="st-d">距上次成功 &gt; 2 个轮询周期才升级为警告；同时给出数据年龄。</div>
+      </div>
+    </div>
+    <div class="st">
+      <div class="st-bar" style="background:var(--c-primary)"></div>
+      <div class="st-body">
+        <div class="st-k">DENIED</div>
+        <div class="st-t">整块 / 整行不渲染</div>
+        <div class="st-d">无权限返回 <code>null</code>，界面直接消失 —— 灰显等于告诉用户「有东西你不能看」。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════ 页脚 ══════════════════════════ -->
+<footer class="board-foot">
+  <div class="note">
+    <h4><i></i>v4 改了什么</h4>
+    <ul>
+      <li><b>角色切换器</b>：实时演示可见性，不必靠文字想象</li>
+      <li><b>票据尺双层刻度</b>：5% 细刻 + 20% 长刻，量具感更细</li>
+      <li><b>硬投影双层</b>：2px 实墨 + 4px 半透明，纸浮起有厚度（仍是硬边）</li>
+      <li><b>待办信息增密</b>：合计金额 / 最长等待 / 超时提示</li>
+      <li><b>撤销申请结构化</b>：类别 + ≥10 字说明 + 当面确认勾选</li>
+      <li><b>补系统级弹层</b>：强制升级 / 会话失效 / 网络异常</li>
+      <li><b>v5 核销成功合并</b>：取消独立结果页 → 原地覆盖取景（见 B2 / B3）</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h4><i></i>引擎校验（ui-ux-pro-max P0 规则）</h4>
+    <ul>
+      <li><b>UX-028</b> 单屏唯一主 CTA —— A4 只有「扫码核销」是墨底主卡 ✓</li>
+      <li><b>UX-013</b> 主操作在拇指区 —— 核销 tab 居中 ✓</li>
+      <li><b>UX-003/037</b> 不靠颜色单独表意；绿=成功 红=错误 琥珀=警告 ✓</li>
+      <li><b>UX-077</b> 图表轴与单位常驻 —— 趋势带小时轴、柱图带小时标 ✓</li>
+      <li><b>UX-033</b> 正文 ≥16px：本稿 14px，<b>与小程序同尺</b>（28rpx），属已知偏差</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h4><i></i>两套 IA 的差异只有三处</h4>
+    <ul>
+      <li><b>tab 数</b> 4 vs 3；核销员不渲染待办</li>
+      <li><b>看板口径</b> 全馆 vs 纯个人（<code>workbench</code> 一套接口、两套返回）</li>
+      <li><b>现场 tab</b> hub 三入口 vs 直接进取景</li>
+      <li>其余页面（记录 / 我的 / 核销台）两套共用同一份实现</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h4><i></i>不可越界的三条</h4>
+    <ul>
+      <li>核销员<b>永远</b>看不到全馆 GMV 与场次售票量（后端裁剪，不是 UI 隐藏）</li>
+      <li>核销员<b>永远</b>没有 <code>verify:revoke</code>，只能发起申请</li>
+      <li>App 内<b>没有</b>实名明文与证件大图（仅 PC）</li>
+    </ul>
+  </div>
+</footer>
+
+<script>
+/* 角色可见性切换：把「谁能看什么」从文档变成可点的演示 */
+(function () {
+  var group = document.querySelector('.rs-btns');
+  if (!group) return;
+  var buttons = group.querySelectorAll('button');
+  function apply(role) {
+    document.body.setAttribute('data-role', role);
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute('aria-pressed', String(buttons[i].getAttribute('data-role') === role));
+    }
+  }
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener('click', function (e) {
+      apply(e.currentTarget.getAttribute('data-role'));
+    });
+  }
+  apply('super');
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,28 @@
+# manzhan-api-c 镜像（构建上下文 = 仓库根目录，勿在本目录执行 docker build）。
+#
+# 两阶段构建：阶段一 Maven+JDK21 出 jar，阶段二只带 JRE21，镜像约 220MB。
+# Flyway 不在本镜像职责内（仅 api-admin 跑迁移，见 deploy/README.md）。
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+
+# 先只拷 pom 树：让「下载依赖」成为独立缓存层，之后改业务源码不重复下依赖
+COPY pom.xml ./
+COPY manzhan-common/pom.xml manzhan-common/
+COPY manzhan-domain/pom.xml manzhan-domain/
+COPY manzhan-api-c/pom.xml manzhan-api-c/
+COPY manzhan-api-admin/pom.xml manzhan-api-admin/
+# -am 连带 common/domain 一起解析；go-offline 失败不致命，继续走全量构建
+RUN mvn -B -q -pl manzhan-api-c -am dependency:go-offline || true
+
+COPY . .
+# 必须 clean：增量构建不清 target/classes 时，Flyway 会残留旧迁移文件导致重复执行报错
+RUN mvn -B -pl manzhan-api-c -am clean package -DskipTests
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+# ⚠️ jar 名带父 pom 版本号（当前 1.0.0-SNAPSHOT）；将来 parent 升号记得同步这里
+COPY --from=build /build/manzhan-api-c/target/manzhan-api-c-1.0.0-SNAPSHOT.jar /app/app.jar
+EXPOSE 8080
+# JAVA_OPTS 由 compose 注入（时区 / 内存百分比），这里用 sh 展开
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

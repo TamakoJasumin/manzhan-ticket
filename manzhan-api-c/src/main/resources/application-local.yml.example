@@ -95,6 +95,26 @@ manzhan:
     # 二维码签名密钥（核销端校验用；独立于 JWT 密钥）
     qr-sign-secret: manzhan-local-qr-sign-secret-change-me-please
 
+# =====================================================================
+# 【可选】本地开发 HTTPS（仅开发者工具调试用；非必填）
+# 微信 <image> 硬性拒绝 http，真实后端图片必须走 https 才能在小程序里显示。
+# 主配置（application.yml）已用环境变量驱动、默认关闭：
+#   SERVER_SSL_ENABLED=true  +  SERVER_SSL_KEYSTORE=<绝对路径>  +  SERVER_SSL_KEYSTORE_PASSWORD=<口令>
+# 也可在本文件里直接写死（取消下面注释）。本机自签证书见：
+# 本机自签证书：F:/ticket/manzhan-ticket/dev-keystore.p12（mkcert 签发，SAN 含
+# IPAddress:10.65.0.138、IPAddress:127.0.0.1、DNS:localhost，口令 changeit，
+# 有效期 825 天——超过 825 天的证书会被 Android/Chromium 拒绝，报 ERR_CERT_INVALID/-207）。
+# 重新生成：mkcert -pkcs12 10.65.0.138 127.0.0.1 localhost（口令固定 changeit）
+# server:
+#   port: 8443                 # 开 HTTPS 时通常切到 8443
+#   ssl:
+#     enabled: true
+#     key-store: F:/ticket/manzhan-ticket/dev-keystore.p12
+#     key-store-password: changeit
+#     key-store-type: PKCS12
+# 生产 / 测试由反向代理或真实证书提供，不吃本块。
+# =====================================================================
+
 logging:
   level:
     com.manzhan: debug

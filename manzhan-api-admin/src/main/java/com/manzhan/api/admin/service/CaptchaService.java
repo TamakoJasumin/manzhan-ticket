@@ -43,23 +43,21 @@ public class CaptchaService {
     private static final char[] ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ".toCharArray();
 
     /**
-     * 验证码长度：4 → <b>6</b>（2026-10-16 核销员 H5 适配）。
+     * 验证码长度：6 → <b>4</b>（2026-10-16 裁决改回）。
      *
-     * <p>为什么不「减干扰」一条路走到黑：纯降干扰会削弱防爆破能力，
-     * 6 位把枚举空间从 32⁴ 抬到 32⁶（约 1000 倍），
-     * 与降干扰形成「更易认 + 更难猜」的组合。
-     * 一次性消费 + 5 分钟 TTL 不变，爆破面不扩大。
+     * <p>H5 适配曾调到 6 位以补偿降干扰损失的防爆破强度；
+     * 裁决认定核销员场景下一次性消费 + 5 分钟 TTL 已够，
+     * 可读性优先，不再用加长补偿。
      */
-    private static final int CODE_LENGTH = 6;
+    private static final int CODE_LENGTH = 4;
 
     /**
-     * 画布宽度：130 → <b>300</b>。
+     * 画布宽度：300 → <b>220</b>（H5 适配设计值；6 位时需 300 才不重叠，改回 4 位后回落）。
      *
-     * <p>为什么不是 220：6 位 + 字号 40 时字符实测宽 22~39px，而 220px 的
-     * 槽宽只有 220/7 ≈ 31px，最宽字符<b>会重叠</b>（已用 docs/tests/CaptchaRenderCheck.java
-     * 实测）。300px 槽宽 42px > 39px，留足余量。
+     * <p>4 位 + 字号 40 时槽宽 220/5 = 44px，实测字符宽 22~39px
+     * （docs/tests/CaptchaRenderCheck.java），不重叠。
      */
-    private static final int WIDTH = 300;
+    private static final int WIDTH = 220;
 
     /** 画布高度：44 → 88（与字号 40 + ascent 40 / descent 8 匹配，纵向不越界） */
     private static final int HEIGHT = 88;

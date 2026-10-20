@@ -22,6 +22,7 @@ import com.manzhan.domain.signup.entity.SignupMaterial;
 import com.manzhan.domain.signup.entity.SignupRecord;
 import com.manzhan.domain.signup.model.MaterialDownloadView;
 import com.manzhan.domain.signup.model.SignupBatchAuditResult;
+import com.manzhan.domain.signup.model.SignupCheckinQueueItem;
 import com.manzhan.domain.signup.model.SignupMaterialView;
 import com.manzhan.domain.signup.service.SignupMaterialService;
 import com.manzhan.domain.signup.service.SignupService;
@@ -393,6 +394,34 @@ public class SignupController {
                     checkin.getStatus()));
         }
         return R.ok(PageResult.of(list, page.getTotal(), page.getCurrent(), page.getSize()));
+    }
+
+    // ==================== SIG-13 待签到队列（核销员 H5 专用） ====================
+
+    /**
+     * 待签到队列（2026-10-16 新增，核销员 H5 专用）。
+     *
+     * <p><b>解决什么</b>：签到动作 {@code /records/{id}/checkin} 需
+     * {@code adm:signup:checkin}，而名单 {@code /records} 需 {@code adm:signup:view} ——
+     * 核销员（VERIFIER）只持有前者，导致「能签到但看不到该签到谁」。
+     * 本端点<b>只用签到权限</b>返回名单，权限与动作对齐。
+     *
+     * <p><b>过滤条件</b>：{@code status = APPROVED} 且未签到 —— 与
+     * {@code SignupService#manualCheckin} 的校验链一致，
+     * 保证队列里每一条点签到都能成功。
+     */
+    @GetMapping("/checkin-queue")
+    @PreAuthorize("@admAuth.has('adm:signup:checkin')")
+    @Operation(summary = "待签到队列",
+            description = "仅已通过审核且未签到的报名记录；itemId/eventId 可选过滤；"
+                    + "按报名时间升序（先到先签）。供核销员 H5 使用，无需 adm:signup:view")
+    public R<PageResult<SignupCheckinQueueItem>> checkinQueue(
+            @RequestParam(required = false) Long itemId,
+            @RequestParam(required = false) Long eventId,
+            PageQuery query) {
+        Page<SignupCheckinQueueItem> page = signupService.pageCheckinQueue(itemId, eventId, query);
+        return R.ok(PageResult.of(page.getRecords(), page.getTotal(),
+                page.getCurrent(), page.getSize()));
     }
 
     // ==================== SIG-13 手工补签 ====================

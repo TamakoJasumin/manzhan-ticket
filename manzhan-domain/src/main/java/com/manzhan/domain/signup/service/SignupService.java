@@ -16,6 +16,7 @@ import com.manzhan.domain.signup.mapper.SignupItemMapper;
 import com.manzhan.domain.signup.mapper.SignupMaterialMapper;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
 import com.manzhan.domain.signup.model.SignupBatchAuditResult;
+import com.manzhan.domain.signup.model.SignupCheckinQueueItem;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
 import com.manzhan.domain.volunteer.entity.VolunteerAttendance;
@@ -184,6 +185,63 @@ public class SignupService {
             throw new BizException(CommonErrorCode.NOT_FOUND);
         }
         return record;
+    }
+
+    /**
+     * 待签到队列（SIG-13 的手签到名单，供核销员 H5 使用）。
+     *
+     * <p><b>过滤条件与 {@link #manualCheckin} 的校验链严格一致</b>：
+     * {@code status = APPROVED}（BR-SIG-010，40723）且 {@code checkedIn != true}
+     * （40701）。二者缺一不可 —— 少任何一个都会让队列里出现「点了签到却报错」的行。
+     *
+     * <p><b>为什么 {@code checkedIn} 用 {@code ne(true)} 而非 {@code eq(false)}</b>：
+     * 历史数据可能为 {@code NULL}（{@code checked_in} 无 NOT NULL 约束），
+     * {@code eq(false)} 会把它们漏掉，而那些记录恰恰是<b>能签到</b>的。
+     *
+     * <p><b>不按 {@code signup_item.checkin_enabled} 过滤</b>：该开关尚未接入
+     * {@link #manualCheckin}（只在项目增改时写入）。若队列按它过滤，
+     * 会出现「队列没有、但直接调签到仍成功」的行为不一致。详见
+     * {@link SignupCheckinQueueItem} 类注释。
+     *
+     * <p>项目名称与 {@code checkinEnabled} 由 {@link #itemsByIds} 批量回填，
+     * 不做 N+1 查询。
+     */
+    public Page<SignupCheckinQueueItem> pageCheckinQueue(Long itemId, Long eventId,
+                                                         PageQuery query) {
+        LambdaQueryWrapper<SignupRecord> wrapper = new LambdaQueryWrapper<>();
+        if (itemId != null) {
+            wrapper.eq(SignupRecord::getSignupItemId, itemId);
+        }
+        if (eventId != null) {
+            wrapper.eq(SignupRecord::getEventId, eventId);
+        }
+        wrapper.eq(SignupRecord::getStatus, SignupRecord.STATUS_APPROVED);
+        // 未签到：false 或 NULL 都算（历史数据无 NOT NULL 约束）
+        wrapper.ne(SignupRecord::getCheckedIn, true);
+        wrapper.orderByAsc(SignupRecord::getCreatedAt).orderByAsc(SignupRecord::getId);
+        Page<SignupRecord> page = recordMapper.selectPage(
+                Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+
+        Map<Long, SignupItem> items = itemsByIds(
+                page.getRecords().stream().map(SignupRecord::getSignupItemId).toList());
+        Page<SignupCheckinQueueItem> result = new Page<>(page.getCurrent(), page.getSize(),
+                page.getTotal());
+        result.setRecords(page.getRecords().stream().map(record -> {
+            SignupItem item = items.get(record.getSignupItemId());
+            return new SignupCheckinQueueItem(
+                    record.getId(),
+                    record.getSignupNo(),
+                    record.getSignupItemId(),
+                    item == null ? null : item.getName(),
+                    record.getEventId(),
+                    record.getRealnameMask(),
+                    Boolean.TRUE.equals(record.getCheckedIn()),
+                    record.getCheckinTime(),
+                    record.getCheckinType(),
+                    item != null && Boolean.TRUE.equals(item.getCheckinEnabled()),
+                    record.getCreatedAt());
+        }).toList());
+        return result;
     }
 
     public List<SignupMaterial> materialsOf(Long recordId) {

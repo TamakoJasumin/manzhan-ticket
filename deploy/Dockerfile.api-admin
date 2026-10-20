@@ -1,0 +1,25 @@
+# manzhan-api-admin 镜像（构建上下文 = 仓库根目录，勿在本目录执行 docker build）。
+#
+# 与 Dockerfile.api-c 的唯一差别：构建目标模块与最终端口。
+# ★ Flyway 迁移只由本应用执行（shared 库仅 api-admin 引用）——部署时必须保证
+#   本容器先启动完成迁移，C 端再起来读表，compose 里已用 depends_on 保证启动顺序。
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+
+COPY pom.xml ./
+COPY manzhan-common/pom.xml manzhan-common/
+COPY manzhan-domain/pom.xml manzhan-domain/
+COPY manzhan-api-c/pom.xml manzhan-api-c/
+COPY manzhan-api-admin/pom.xml manzhan-api-admin/
+RUN mvn -B -q -pl manzhan-api-admin -am dependency:go-offline || true
+
+COPY . .
+# 必须 clean：迁移目录有变动时增量构建不清 target/classes，Flyway 重复执行报错
+RUN mvn -B -pl manzhan-api-admin -am clean package -DskipTests
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /build/manzhan-api-admin/target/manzhan-api-admin-1.0.0-SNAPSHOT.jar /app/app.jar
+EXPOSE 8081
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

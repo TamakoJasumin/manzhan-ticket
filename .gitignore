@@ -56,6 +56,7 @@ application-local.properties
 *.pem
 *.key
 *.jks
+*.crt
 apiclient_cert*
 apiclient_key*
 
@@ -69,14 +70,9 @@ apiclient_key*
 application-*-secret.yml
 application-secret*.yml
 
-# 本机外部配置目录：Spring Boot 从【当前工作目录】下的 ./config/ 自动加载，
-# 优先级高于 jar 内的 application-{profile}.yml。
-# 放两样东西：
-#   config/application.yml      → spring.profiles.active（local / demo 档位开关）
-#   config/application-demo.yml → demo 档各 ${ENV_VAR} 占位符的真实取值（明文密钥）
-# 与 application-local.yml 同级敏感，一律不入库（各人自留一份）。
-# 用法见 config/application.yml 文件头（含 IDEA Working directory 的坑）。
-config/
+# 本机覆盖配置：统一用各模块 resources 下的 application-local.yml
+# （已 gitignore，模板见同目录 application-local.yml.example）。
+# 不再使用项目根 ./config/ 外部配置目录（该方案已推翻并删除）。
 
 # 本机启动脚本：内含 WX_APP_SECRET / DB 口令 / JWT 密钥 / 加解密密钥明文，
 # 与 application-local.yml 同级敏感，一律不入库（各人自留一份）。
@@ -92,6 +88,12 @@ tmp-*.js
 # ===================== 日志与临时文件 =====================
 logs/
 *.log
+
+# ===================== 部署件（deploy/）=====================
+# 环境变量与密钥严禁入库；模板 .env.example 与部署文件本身要入库
+deploy/.env
+deploy/secrets/
+!deploy/.env.example
 
 # ===================== 运行时生成（不入库）=====================
 # 文件上传本地落盘目录（COM-01）、验证码本地存储等运行时产物
@@ -136,3 +138,12 @@ docs/_audit_*.py
 # 跑生成脚本产生的字节码缓存
 __pycache__/
 *.pyc
+
+# ============ 竞品截图（仅本地参阅，禁止外传/入库；2026-10-20 补）============
+# 内含第三方 App 的界面截图，属他人内容，不入库、不推送。
+/docs/screenshots/
+
+# ============ 演示图生成中间产物 ============
+# 正式产物在 scripts/images/{banner,cover,detail,ui,visual}（要入库，供上传脚本直接消费）；
+# _build/ 是按 UI 稿复刻的对照截图，跑一次就重生成，不入库。
+/scripts/images/_build/

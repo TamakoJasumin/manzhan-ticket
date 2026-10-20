@@ -1,0 +1,89 @@
+# 生产编排（1Panel「自定义应用」粘贴本文件，或纯 docker compose 均可）。
+#
+# 用法：
+#   cp deploy/.env.example deploy/.env   # 填值（与 compose 同目录，自动读取）
+#   docker compose -f deploy/docker-compose.prod.yml up -d --build
+#
+# 端口只发布到 127.0.0.1：对外唯一入口是 1Panel/OpenResty 反代 + Let's Encrypt 证书，
+# 容器端口绝不对公网直开（管理端铁律）。
+# 说明：公共环境变量刻意**内联展开**而不用 YAML `<<:` 合并键——不同 compose 版本/
+#      面板粘贴场景对合并键支持不一，宁可写重一点也要保证一次跑通。
+
+services:
+  api-admin:
+    build:
+      context: ..                # 仓库根目录（Dockerfile 内的 COPY 相对它解析）
+      dockerfile: deploy/Dockerfile.api-admin
+    image: manzhan-api-admin:1.0.0
+    container_name: manzhan-api-admin
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_ADDRESS: "0.0.0.0"   # 容器内必须监听全部网卡：默认 127.0.0.1 是容器自己的回环，端口映射够不到
+      SERVER_PORT: "8081"
+      JAVA_OPTS: "-Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=70"
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-manzhan_ticket}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      STORAGE_DIR: /data/uploads   # ★ 与 api-c 同一个卷，防「C 端上传的图管理端读不到」
+      JWT_ADMIN_SECRET: ${JWT_ADMIN_SECRET}
+    ports:
+      - "127.0.0.1:8081:8081"      # 只绑本机，公网访问交给面板反代
+    volumes:
+      - manzhan-uploads:/data/uploads
+    extra_hosts:
+      # DB/Redis 若跑在本机容器里（1Panel 装的 MySQL/Redis），经宿主网关连——
+      # 容器内访问不到宿主的 127.0.0.1。用云数据库 RDS 则 .env 直接填 RDS 地址，本行无副作用。
+      - "host.docker.internal:host-gateway"
+
+  api-c:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api-c
+    image: manzhan-api-c:1.0.0
+    container_name: manzhan-api-c
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_ADDRESS: "0.0.0.0"
+      SERVER_PORT: "8080"
+      JAVA_OPTS: "-Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=70"
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-manzhan_ticket}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      STORAGE_DIR: /data/uploads   # ★ 与 api-admin 同一个卷
+      JWT_C_SECRET: ${JWT_C_SECRET}            # 必须与 JWT_ADMIN_SECRET 不同
+      MANZHAN_WX_PROVIDER: ${MANZHAN_WX_PROVIDER:-real}
+      WX_APP_ID: ${WX_APP_ID}                  # 任何 profile 必填，缺一启动失败
+      WX_APP_SECRET: ${WX_APP_SECRET}
+      WX_NOTIFY_URL: ${WX_NOTIFY_URL}          # https://api.你的域名/api/pay/notify
+      # ↓ provider=real 必填；provider=demo（联调冒烟）可留空
+      WX_MCH_ID: ${WX_MCH_ID:-}
+      WX_API_V3_KEY: ${WX_API_V3_KEY:-}
+      WX_PRIVATE_KEY_PATH: ${WX_PRIVATE_KEY_PATH:-}   # 容器内路径，见 README 挂载说明
+      WX_API_V3_SERIAL_NO: ${WX_API_V3_SERIAL_NO:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - manzhan-uploads:/data/uploads
+      # 微信支付私钥不入库、不进镜像：把 apiclient_key.pem 放 deploy/secrets/（已 gitignore）
+      # - ./secrets:/secrets:ro
+    depends_on:
+      - api-admin                              # 先建库表（Flyway 只在 api-admin 跑）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  manzhan-uploads:

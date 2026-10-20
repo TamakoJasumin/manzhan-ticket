@@ -9,20 +9,20 @@ import java.util.Base64;
 /**
  * CaptchaService 渲染效果验证（一次性脚本，不进源码树）。
  *
- * 目的：确认 6 位 + 220×88 + 固定字号 44 下字符不重叠、不越界。
+ * 目的：确认 4 位 + 220×88 + 固定字号 40 下字符不重叠、不越界。
  * 运行：javac CaptchaRenderCheck.java && java CaptchaRenderCheck
  */
 public class CaptchaRenderCheck {
     private static final char[] ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ".toCharArray();
-    private static final int CODE_LENGTH = 6;
+    private static final int CODE_LENGTH = 4;
     private static final int WIDTH = 220;
     private static final int HEIGHT = 88;
     private static final int LINE_COUNT = 2;
-    private static final int FONT_SIZE = 44;
+    private static final int FONT_SIZE = 40;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public static void main(String[] args) throws Exception {
-        // 逐字符测量实际宽度，判断是否超过 charWidth（220/7≈31px）
+        // 逐字符测量实际宽度，判断是否超过 charWidth（220/5≈44px）
         Font font = new Font(Font.SANS_SERIF, Font.BOLD, FONT_SIZE);
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
         Graphics2D pg = probe.createGraphics();

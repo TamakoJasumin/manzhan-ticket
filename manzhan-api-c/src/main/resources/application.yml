@@ -17,7 +17,8 @@ spring:
     # 默认 local；部署时用环境变量 SPRING_PROFILES_ACTIVE 覆盖。
     # ⚠️ 本文件是【入库的公共文件】，默认值必须保持 local ——
     #    改成 demo 会让所有人和 CI 一起被拖进演示档（需要独立演示库 + 一整套密钥）。
-    #    本机想跑演示档，请改【外部配置】config/application.yml（已 gitignore），
+    #    本机想跑演示档 / 覆盖本地配置，请在对应模块的 application-local.yml
+    #    （已 gitignore，模板见同目录 application-local.yml.example）里覆盖，
     #    它的优先级高于本文件，且不会污染仓库。
     active: ${SPRING_PROFILES_ACTIVE:local}
 
@@ -90,10 +91,21 @@ spring:
       timeout: 3000ms
 
 server:
-  port: 8080
+  # 端口：默认 8080。开本地 HTTPS 时用 SERVER_PORT 切到 8443 之类（配合下方 ssl 一起启用）。
+  port: ${SERVER_PORT:8080}
   # 默认只监听本机；对外唯一入口是 Nginx（见 docs/ARCHITECTURE.md §3）。
   # 本地真机预览需要对外时，用 SERVER_ADDRESS=0.0.0.0 覆盖（生产保持默认）
   address: ${SERVER_ADDRESS:0.0.0.0}
+  # ===== 本地开发 HTTPS（仅开发者工具调试用，默认关闭）=====
+  # 微信 <image> 硬性拒绝 http，真实后端图片必须走 https 才能在小程序里显示。
+  # 本块【全部来自环境变量、默认关闭】，不向仓库写入任何密钥/路径：
+  #   SERVER_SSL_ENABLED=true  +  SERVER_SSL_KEYSTORE  +  SERVER_SSL_KEYSTORE_PASSWORD
+  # 自签证书生成见下；生产/测试由反向代理或真实证书提供，不吃本块。
+  ssl:
+    enabled: ${SERVER_SSL_ENABLED:false}
+    key-store: ${SERVER_SSL_KEYSTORE:}
+    key-store-password: ${SERVER_SSL_KEYSTORE_PASSWORD:}
+    key-store-type: PKCS12
   servlet:
     encoding:
       charset: UTF-8
