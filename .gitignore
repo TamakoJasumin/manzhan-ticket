@@ -126,3 +126,13 @@ docs/_audit_*.py
 # https://github.com/TamakoJasumin/manzhan-miniapp
 # 此处保留忽略规则，防止误将旧目录重新纳入本仓。
 /manzhan-miniapp/
+
+# ============ 图标生成的中间产物（勿提交）============
+# gen_icons.py 的 Chrome 截图中间物（PNG + 临时 HTML），跑一次就有几百 KB。
+# 真正的产物是 manzhan-miniapp/constants/icons.generated.js 与 assets/tabbar/*.png。
+/scripts/icons-build/
+# 2026-10-20 换源时的候选 SVG 探索素材；正式图形源在 scripts/vendor/lucide/（要入库）。
+/scripts/svg/
+# 跑生成脚本产生的字节码缓存
+__pycache__/
+*.pyc
