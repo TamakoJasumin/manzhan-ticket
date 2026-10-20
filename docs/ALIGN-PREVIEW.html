@@ -1,0 +1,2071 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>对齐验收 · 首页 / 详情 / 选券</title>
+<style>
+:root {
+  
+  --c-ink: #14110F;          
+  --c-ink-2: #4A443E;        
+  --c-ink-3: #8A8078;        
+  --c-ink-4: #B4ACA2;        
+  --c-paper: #FAF7F2;        
+  --c-surface: #FFFFFF;      
+  --c-primary: #FF4D57;      
+  --c-primary-soft: #FFE8E9;
+  --c-acid: #D9F73C;         
+
+  
+  --c-gold: #C9A227;
+  --c-gold-soft: rgba(201, 162, 39, 0.55);
+  
+  --c-ink-deep: #100E0C;
+  --c-success: #0F7B3F;
+  --c-warn: #B8530B;
+  --c-danger: #D92D20;
+  --c-line: rgba(20, 17, 15, 0.12);   
+  --c-line-strong: #14110F;  
+
+  
+  --c-fill: #F3EFE8;         
+  --c-select: #FBFAEE;       
+  --c-warn-soft: #FFF3E2;
+  --c-danger-soft: #FFF1F0;
+  --c-success-soft: #EFF9F1;
+
+  
+  --fs-display: 28px;
+  --fs-h1: 20px;
+  --fs-h2: 16px;
+  --fs-body: 14px;
+  --fs-sub: 12px;
+  --fs-cap: 10px;
+  --lh-tight: 1.15;
+  --lh-body: 1.6;
+  --ls-tight: -0.03em;       
+
+  
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  
+  --r-sm: 4px;
+  --r-md: 7px;
+  --r-lg: 10px;
+  --r-pill: 499.5px;
+
+  
+  --sh-hard: 2px 2px 0 var(--c-ink);
+  --sh-hard-primary: 2px 2px 0 var(--c-primary);
+  --sh-float: 0 4px 12px -4px rgba(20, 17, 15, 0.18);  
+
+  
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-base: 280ms;
+
+  
+  --h-btn: 44px;            
+  --h-btn-sm: 36px;
+  --h-cell: 46px;           
+  --h-chip: 26px;
+  --h-bar: 56px;           
+  --h-tabbar: 50px;
+  --tap-min: 44px;          
+  --ratio-cover: 0.75;       
+  --w-thumb: 76px;         
+  --w-thumb-h: 100px;       
+  --stub-notch: 18px;       
+  --stub-dash: rgba(20, 17, 15, 0.4);
+
+  
+
+  
+  background-color: var(--c-paper);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--c-ink);
+  
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.host {
+  display: inline-flex;
+}
+
+.price {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  color: var(--c-primary, #ff4d57);
+}
+
+.symbol {
+  margin-right: 1px;
+  font-size: var(--fs-sub);
+  font-weight: 700;
+}
+
+.main {
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+
+.mz-num {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+
+.from {
+  margin-left: 2px;
+  font-size: var(--fs-cap, 10px);
+  font-weight: 600;
+  color: var(--c-ink-3, #8a8078);
+}
+
+
+.main-strike {
+  color: var(--c-ink-3, #8a8078);
+  text-decoration: line-through;
+}
+
+.original {
+  margin-left: 6px;
+  color: var(--c-ink-3, #8a8078);
+  text-decoration: line-through;
+}
+
+
+.size-xs .symbol {
+  font-size: var(--fs-cap);
+}
+
+.size-xs .main {
+  font-size: var(--fs-sub);
+}
+
+.size-xs .original {
+  font-size: var(--fs-cap);
+}
+
+.size-xl .symbol {
+  font-size: var(--fs-sub);
+}
+
+.size-xl .main {
+  font-size: 27px;
+  line-height: 1;
+}
+
+.size-xl .original {
+  font-size: var(--fs-sub);
+}
+
+.size-lg .symbol {
+  font-size: var(--fs-h2);
+}
+
+.size-lg .main {
+  font-size: var(--fs-h1);
+}
+
+.size-lg .original {
+  font-size: var(--fs-sub);
+}
+
+.size-md .symbol {
+  font-size: var(--fs-sub);
+}
+
+.size-md .main {
+  font-size: var(--fs-h2);
+}
+
+.size-md .original {
+  font-size: var(--fs-sub);
+}
+
+.size-sm .symbol {
+  font-size: var(--fs-cap);
+}
+
+.size-sm .main {
+  font-size: var(--fs-body);
+}
+
+.size-sm .original {
+  font-size: var(--fs-cap);
+}
+
+
+.index {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 20px;
+}
+
+
+.hd-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  margin: 2px 16px 0;
+  padding: 0 11px;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+}
+
+.hd-search-hover {
+  background: var(--c-fill);
+}
+
+.hd-search-ic {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--c-ink-3);
+}
+
+.hd-search-ph {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--c-ink-3);
+}
+
+
+.hd-quick {
+  display: flex;
+  flex-direction: row;
+  margin-top: 14px;
+  border-top: 1.5px solid var(--c-ink);
+  border-bottom: 1.5px solid var(--c-line);
+}
+
+.hd-quick-item {
+  position: relative;
+  flex: 1;
+  height: 70px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+
+.hd-quick-item + .hd-quick-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 17px;
+  bottom: 17px;
+  width: 1px;
+  background: var(--c-line);
+}
+
+.hd-quick-hover {
+  background: rgba(20, 17, 15, 0.04);
+}
+
+.hd-quick-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hd-quick-label {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--c-ink-2);
+}
+
+
+.hd-sec {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 15px 16px 8px;
+}
+
+.hd-sec-t {
+  font-size: var(--fs-h2);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  color: var(--c-ink);
+}
+
+.hd-sec-n {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-ink-3);
+}
+
+
+.hd-rail {
+  width: 100%;
+}
+
+.hd-rail-track {
+  display: flex;
+  flex-direction: row;
+  gap: 12px;
+  padding: 0 16px;
+}
+
+.hd-rail-card {
+  width: 148px;
+  flex: none;
+}
+
+.hd-rail-hover {
+  opacity: 0.9;
+}
+
+
+.hd-poster {
+  position: relative;
+  height: 197px;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--c-fill);
+}
+
+.hd-poster-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hd-poster-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hd-poster-empty-t {
+  font-size: var(--fs-cap);
+  color: var(--c-ink-3);
+}
+
+
+.hd-poster-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--c-acid);
+}
+
+.hd-rail-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 7px;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+}
+
+.hd-rail-date {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--c-ink-3);
+}
+
+
+.hd-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 16px;
+}
+
+.hd-state-title {
+  font-size: var(--fs-h2);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  color: var(--c-ink);
+}
+
+.hd-state-btn {
+  margin-top: 14px;
+  height: 36px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-pill);
+}
+
+.hd-state-btn-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.hd-state-btn-text {
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.hd-state-text {
+  font-size: var(--fs-sub);
+  line-height: 1.6;
+  color: var(--c-ink-3);
+  text-align: center;
+}
+
+.hd-state-action {
+  margin-top: 8px;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-primary);
+}
+
+
+.hd-list {
+  padding-bottom: 12px;
+}
+
+.hd-item {
+  display: flex;
+  flex-direction: row;
+  gap: 12px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--c-line);
+}
+
+.hd-item:first-child {
+  border-top: none;
+}
+
+.hd-item-hover {
+  background: rgba(20, 17, 15, 0.03);
+}
+
+
+.hd-thumb {
+  flex: none;
+  width: 76px;
+  height: 100px;
+  border-radius: var(--r-md);
+  background: var(--c-fill);
+}
+
+.hd-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hd-thumb-empty-t {
+  font-size: var(--fs-cap);
+  color: var(--c-ink-3);
+}
+
+.hd-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hd-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.025em;
+  color: var(--c-ink);
+}
+
+.hd-tags {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.hd-meta {
+  margin-top: 6px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--c-ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.hd-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.hd-stock {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-ink-3);
+}
+
+
+.hd-state-hover {
+  background: rgba(20, 17, 15, 0.05);
+}
+
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  
+  padding-bottom: calc(130px + env(safe-area-inset-bottom));
+}
+
+
+.d-demo-tip {
+  padding: 8px 16px;
+  background: var(--c-warn-soft);
+}
+
+.d-demo-tip-text {
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--c-warn);
+}
+
+
+.d-hero {
+  position: relative;
+  width: 100%;
+  height: 208px;
+  background: var(--c-fill);
+  overflow: hidden;
+}
+
+.d-hero-img {
+  width: 100%;
+  height: 208px;
+  display: block;
+}
+
+.d-hero-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-fill);
+}
+
+.d-hero-empty-text {
+  font-size: var(--fs-sub);
+  color: var(--c-ink-3);
+}
+
+
+.d-hero-accent {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  background: var(--c-acid);
+}
+
+
+.d-panel {
+  position: relative;
+  z-index: 2;
+  margin-top: -16px;
+  padding: 16px 16px 0;
+  background: var(--c-paper);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+}
+
+.d-title {
+  display: block;
+  font-size: var(--fs-h1);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: var(--ls-tight);
+  color: var(--c-ink);
+}
+
+.d-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--fs-sub);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+
+.d-rows {
+  margin-top: 10px;
+}
+
+.d-row {
+  display: flex;
+  align-items: baseline;
+  padding: 9px 0;
+  border-top: 1.5px solid var(--c-line);
+}
+
+.d-row:first-child {
+  border-top: none;
+}
+
+.d-k {
+  flex: none;
+  width: 52px;
+  font-size: var(--fs-sub);
+  font-weight: 600;
+  color: var(--c-ink-3);
+}
+
+.d-v {
+  flex: 1;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--c-ink);
+}
+
+.d-vbox {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.d-v-sub {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+
+.d-promise {
+  display: flex;
+  margin: 12px -16px 0;
+  padding: 10px 16px;
+  background: rgba(20, 17, 15, 0.035);
+}
+
+.d-promise-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  margin-right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--c-ink-2);
+  border-radius: 50%;
+}
+
+.d-promise-icon-text {
+  font-size: var(--fs-cap);
+  font-weight: 800;
+  line-height: 1;
+  color: var(--c-ink-2);
+}
+
+.d-promise-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.d-promise-line {
+  font-size: var(--fs-sub);
+  line-height: 1.6;
+  color: var(--c-ink-2);
+}
+
+.d-promise-line-last {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.d-promise-strong {
+  font-weight: 800;
+  color: var(--c-ink);
+}
+
+.d-promise-text {
+  font-size: var(--fs-sub);
+  color: var(--c-ink-2);
+}
+
+.d-promise-link {
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  color: var(--c-ink);
+  text-decoration: underline;
+}
+
+
+.d-sec {
+  padding: 16px 16px 0;
+}
+
+.d-sec-head {
+  display: flex;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.d-sec-title {
+  font-size: var(--fs-h2);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight);
+  line-height: var(--lh-tight);
+  color: var(--c-ink);
+}
+
+.d-sec-hint {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-ink-3);
+}
+
+.d-sec-hint--warn {
+  color: var(--c-primary);
+}
+
+
+.d-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.d-chip {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 8px 8px 0;
+  padding: 0 12px;
+  border: 1.5px solid var(--c-line);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+}
+
+.d-chip-hover {
+  opacity: 0.88;
+}
+
+.d-chip.is-on {
+  border: 2px solid var(--c-ink);
+  background: var(--c-select);
+}
+
+.d-chip.is-off {
+  border-color: rgba(20, 17, 15, 0.3);
+  background: rgba(20, 17, 15, 0.045);
+}
+
+.d-chip-text {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.d-chip.is-off .d-chip-text {
+  color: var(--c-ink-3);
+}
+
+.d-chip-tag {
+  margin-left: 5px;
+}
+
+
+.d-tickets {
+  display: flex;
+  flex-direction: column;
+}
+
+.d-ticket {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 12px;
+  background: var(--c-surface);
+  border: 1.5px solid var(--c-line);
+  border-radius: var(--r-md);
+}
+
+.d-ticket-hover {
+  opacity: 0.92;
+}
+
+
+.d-ticket.is-on {
+  padding-left: 16px;
+  border: 2px solid var(--c-ink);
+  background: var(--c-select);
+  box-shadow: var(--sh-hard);
+}
+
+.d-ticket.is-on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 5px;
+  background: var(--c-acid);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+
+
+.d-ticket.is-off {
+  background: rgba(20, 17, 15, 0.045);
+  border-color: rgba(20, 17, 15, 0.3);
+}
+
+.d-ticket-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-right: 8px;
+}
+
+.d-ticket-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.d-ticket-name {
+  font-size: var(--fs-body);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+}
+
+.d-ticket.is-off .d-ticket-name {
+  color: var(--c-ink-2);
+}
+
+.d-ticket-tag {
+  margin-left: 5px;
+}
+
+.d-ticket-desc,
+.d-ticket-stock {
+  margin-top: 3px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--c-ink-3);
+}
+
+.d-empty {
+  padding: 20px 0;
+  display: flex;
+  justify-content: center;
+}
+
+.d-empty-text {
+  font-size: var(--fs-sub);
+  color: var(--c-ink-3);
+}
+
+
+.d-qty {
+  display: flex;
+  align-items: center;
+  margin: 4px 16px 0;
+  padding: 10px 0;
+  border-top: 1.5px solid var(--c-line);
+}
+
+.d-qty-label {
+  flex: 1;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.d-stepper {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.d-step {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+}
+
+.d-step-hover {
+  transform: translate(1px, 1px);
+}
+
+.d-step.is-off {
+  border-color: var(--c-ink-4);
+  background: var(--c-fill);
+}
+
+.d-step-text {
+  font-size: var(--fs-h2);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--c-ink);
+}
+
+.d-step.is-off .d-step-text {
+  color: var(--c-ink-4);
+}
+
+.d-step-value {
+  min-width: 44px;
+  font-size: var(--fs-h2);
+  font-weight: 800;
+  text-align: center;
+  color: var(--c-ink);
+}
+
+
+
+.d-realname-summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--h-cell);
+  padding: 6px 12px;
+  border: 1.5px solid var(--c-line);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+}
+
+
+.d-realname-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-right: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-ink);
+  border-radius: 50%;
+}
+
+.d-realname-check-text {
+  font-size: var(--fs-cap);
+  font-weight: 800;
+  line-height: 1;
+  color: var(--c-paper);
+}
+
+.d-realname-link {
+  flex: none;
+  padding: 4px 0 4px 8px;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-ink-3);
+}
+
+.d-realname-link-hover {
+  opacity: 0.6;
+}
+
+.d-realname-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-right: 8px;
+}
+
+.d-realname-count {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.d-realname-sub {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--c-ink-3);
+}
+
+.d-realname-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1.5px dashed var(--c-line);
+  border-radius: var(--r-md);
+}
+
+.d-realname-empty-text {
+  font-size: var(--fs-sub);
+  line-height: 1.6;
+  color: var(--c-ink-2);
+}
+
+.d-ghost-btn {
+  margin-top: 10px;
+  height: var(--h-btn-sm);
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-pill);
+}
+
+.d-ghost-btn-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.d-ghost-btn-text {
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.d-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--c-ink-3);
+}
+
+
+.d-notice {
+  margin: 16px 16px 0;
+  padding: 12px;
+  background: rgba(20, 17, 15, 0.035);
+  border-left: 3px solid var(--c-acid);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+
+.d-notice-title {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--fs-cap);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--c-ink-2);
+}
+
+.d-notice-text {
+  display: block;
+  font-size: var(--fs-sub);
+  line-height: 1.7;
+  color: var(--c-ink-2);
+}
+
+
+.d-tips {
+  display: block;
+  padding-bottom: 4px;
+  font-size: var(--fs-sub);
+  line-height: 1.7;
+  color: var(--c-ink-2);
+}
+
+
+.d-publish {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-pill);
+}
+
+.d-publish-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.d-publish-text {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.d-msg-notice {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--c-warn-soft);
+  border-radius: var(--r-sm);
+}
+
+.d-msg-notice-text {
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--c-warn);
+}
+
+.d-msg-input {
+  margin-bottom: 8px;
+}
+
+.d-msg-textarea {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px 10px;
+  font-size: var(--fs-body);
+  color: var(--c-ink);
+  background: var(--c-fill);
+  border-radius: var(--r-sm);
+}
+
+.d-msg-submit {
+  height: var(--h-btn-sm);
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-ink);
+  border-radius: var(--r-pill);
+}
+
+.d-msg-submit-hover {
+  transform: translate(2px, 2px);
+}
+
+.d-msg-submit.is-off {
+  background: var(--c-ink-4);
+}
+
+.d-msg-submit-text {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--c-paper);
+}
+
+.d-msg-list {
+  margin-top: 4px;
+}
+
+.d-msg-item {
+  padding: 12px 0;
+  border-top: 1.5px solid var(--c-line);
+}
+
+.d-msg-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.d-msg-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--c-fill);
+}
+
+.d-msg-avatar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.d-msg-avatar-text {
+  font-size: var(--fs-cap);
+  color: var(--c-ink-3);
+}
+
+.d-msg-meta {
+  flex: 1;
+  margin-left: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.d-msg-nickname {
+  font-size: var(--fs-sub);
+  font-weight: 600;
+  color: var(--c-ink);
+}
+
+.d-msg-time {
+  margin-top: 1px;
+  font-size: var(--fs-cap);
+  color: var(--c-ink-3);
+}
+
+.d-msg-top {
+  margin-left: 6px;
+}
+
+.d-msg-content {
+  display: block;
+  margin-top: 7px;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--c-ink);
+}
+
+.d-msg-reply {
+  margin-top: 7px;
+  padding: 8px;
+  background: var(--c-fill);
+  border-radius: var(--r-sm);
+}
+
+.d-msg-reply-text {
+  display: block;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--c-ink-2);
+}
+
+.d-msg-reply-time {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--fs-cap);
+  color: var(--c-ink-3);
+}
+
+
+.d-foot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 6px 16px calc(8px + env(safe-area-inset-bottom));
+  background: var(--c-paper);
+  border-top: 1.5px solid var(--c-ink);
+}
+
+.d-foot-sum {
+  display: flex;
+  align-items: baseline;
+  padding: 2px 0 6px;
+}
+
+.d-foot-label {
+  margin-right: 6px;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--c-ink-3);
+}
+
+.d-foot-count {
+  margin-left: 6px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--c-ink-3);
+}
+
+.d-foot-coupon {
+  margin-left: auto;
+  padding: 3px 0 3px 12px;
+}
+
+.d-foot-coupon-hover {
+  opacity: 0.6;
+}
+
+.d-foot-coupon-text {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-primary);
+}
+
+.d-foot-reason {
+  padding-bottom: 4px;
+}
+
+.d-foot-reason-text {
+  font-size: var(--fs-cap);
+  color: var(--c-primary);
+}
+
+.d-foot-btns {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+
+.d-foot-cart {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: var(--h-btn);
+  margin-right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--r-pill);
+}
+
+.d-foot-cart-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.d-foot-cart-text {
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--c-ink);
+}
+
+.d-foot-cart-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  line-height: 16px;
+  text-align: center;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--c-paper);
+  background: var(--c-primary);
+  border-radius: var(--r-pill);
+}
+
+.d-btn {
+  height: var(--h-btn);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-pill);
+}
+
+
+.d-btn-sec {
+  flex: 26;
+  border: 1.5px solid var(--c-ink);
+  background: transparent;
+}
+
+.d-btn-sec-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.d-btn-sec-text {
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  color: var(--c-ink);
+}
+
+.d-btn-pri {
+  flex: 74;
+  margin-left: 8px;
+  background: var(--c-ink);
+  box-shadow: 3px 3px 0 var(--c-primary);
+}
+
+.d-btn-pri-hover {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+
+.d-btn-pri-text {
+  font-size: var(--fs-body);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--c-paper);
+}
+
+
+.d-btn-sec.is-off {
+  border-color: var(--c-ink-4);
+}
+
+.d-btn-sec.is-off .d-btn-sec-text {
+  color: var(--c-ink-4);
+}
+
+.d-btn-pri.is-off {
+  background: var(--c-ink-4);
+  box-shadow: none;
+}
+
+.d-btn-pri.is-off .d-btn-pri-text {
+  color: var(--c-surface);
+}
+
+.d-promise-link-hover {
+  opacity: 0.6;
+}
+
+
+.cs-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(20, 17, 15, 0.38);
+}
+
+.cs-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: 78vh;
+  background: var(--c-paper, #faf7f2);
+  border-top: 1.5px solid var(--c-ink, #14110f);
+  border-radius: var(--r-lg, 10px) var(--r-lg, 10px) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+
+.cs-head {
+  display: flex;
+  align-items: center;
+  padding: 14px 16px 8px;
+  flex: none;
+}
+
+.cs-title {
+  font-size: var(--fs-h2, 16px);
+  font-weight: 800;
+  letter-spacing: var(--ls-tight, -0.03em);
+  color: var(--c-ink, #14110f);
+}
+
+.cs-close {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+}
+
+.cs-close-hover {
+  opacity: 0.6;
+}
+
+.cs-close-text {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--c-ink-3, #8a8078);
+}
+
+
+.cs-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 4px;
+}
+
+.cs-group {
+  display: flex;
+  align-items: baseline;
+  padding: 9px 16px 4px;
+}
+
+.cs-group-gap {
+  padding-top: 14px;
+}
+
+.cs-group-name {
+  font-size: var(--fs-cap, 10px);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--c-ink-3, #8a8078);
+}
+
+.cs-group-count {
+  margin-left: 5px;
+  font-size: var(--fs-cap, 10px);
+  font-weight: 700;
+  color: var(--c-ink-4, #b4aca2);
+}
+
+
+.cs-row {
+  display: flex;
+  align-items: center;
+  padding: 11px 16px;
+  border-top: 1px dashed rgba(20, 17, 15, 0.26);
+  background: transparent;
+}
+
+.cs-row-hover {
+  background: rgba(20, 17, 15, 0.045);
+}
+
+
+.cs-row-on {
+  background: var(--c-select, #fbfaee);
+  box-shadow: inset 2px 0 0 var(--c-acid, #d9f73c);
+}
+
+
+.cs-row-off {
+  background: rgba(20, 17, 15, 0.045);
+}
+
+.cs-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 11px;
+  border: 1.5px solid var(--c-ink-3, #8a8078);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cs-radio-on {
+  border-color: var(--c-ink, #14110f);
+  background: var(--c-ink, #14110f);
+}
+
+
+.cs-radio-on::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c-acid, #d9f73c);
+}
+
+.cs-radio-off {
+  border-color: var(--c-ink-4, #b4aca2);
+}
+
+.cs-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cs-name {
+  font-size: var(--fs-body, 14px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--c-ink, #14110f);
+}
+
+.cs-name-off {
+  color: var(--c-ink-2, #4a443e);
+}
+
+.cs-desc {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+
+.cs-desc-text {
+  font-size: var(--fs-cap, 10px);
+  font-weight: 600;
+  color: var(--c-ink-3, #8a8078);
+}
+
+.cs-desc-off {
+  margin-top: 3px;
+}
+
+.cs-value {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  margin-left: 8px;
+}
+
+.cs-value-minus {
+  margin-right: 1px;
+  font-size: var(--fs-sub, 12px);
+  font-weight: 800;
+  color: var(--c-primary, #ff4d57);
+}
+
+.cs-value-off {
+  color: var(--c-ink-4, #b4aca2);
+}
+
+
+.cs-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 24px;
+}
+
+.cs-state-text {
+  font-size: var(--fs-sub, 12px);
+  line-height: 1.6;
+  color: var(--c-ink-3, #8a8078);
+  text-align: center;
+}
+
+.cs-state-sub {
+  margin-top: 6px;
+  font-size: var(--fs-cap, 10px);
+  color: var(--c-ink-4, #b4aca2);
+  text-align: center;
+}
+
+.cs-retry {
+  margin-top: 12px;
+  padding: 6px 20px;
+  border: 1.5px solid var(--c-ink, #14110f);
+  border-radius: var(--r-pill, 499.5px);
+}
+
+.cs-retry-hover {
+  background: rgba(20, 17, 15, 0.06);
+}
+
+.cs-retry-text {
+  font-size: var(--fs-sub, 12px);
+  font-weight: 700;
+  color: var(--c-ink, #14110f);
+}
+
+
+.cs-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 9px 16px 11px;
+  border-top: 1.5px dashed rgba(20, 17, 15, 0.28);
+}
+
+.cs-foot-left {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+}
+
+.cs-foot-label {
+  margin-right: 6px;
+  font-size: var(--fs-cap, 10px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--c-ink-3, #8a8078);
+}
+
+.cs-btn {
+  flex: none;
+  width: 120px;
+  height: var(--h-btn, 44px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-ink, #14110f);
+  border-radius: var(--r-pill, 499.5px);
+}
+
+.cs-btn-hover {
+  transform: translate(2px, 2px);
+  opacity: 0.9;
+}
+
+.cs-btn-text {
+  font-size: var(--fs-body, 14px);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--c-paper, #faf7f2);
+}
+
+
+/* 评审页外壳（与小程序无关，只用于摆三台手机） */
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#EFEBE4;color:#14110F;padding:42px 28px 60px;
+  font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1280px;margin:0 auto}
+.kick{font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:#4A443E}
+.kick:before{content:'';display:inline-block;width:26px;height:2px;background:#FF4D57;
+  margin-right:9px;vertical-align:middle}
+h1{font-size:32px;line-height:1.1;letter-spacing:-.035em;font-weight:800;margin:14px 0 12px}
+h1 em{font-style:normal;color:#FF4D57}
+.lede{font-size:13.5px;line-height:1.75;color:#4A443E;max-width:760px}
+.lede code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:#fff;
+  padding:1px 5px;border-radius:4px}
+.meta{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding-top:14px;
+  border-top:1px solid rgba(20,17,15,.16);font-size:11.5px;color:#8A8078}
+.meta b{color:#14110F}
+.row{display:grid;grid-template-columns:repeat(3,375px);gap:28px;margin-top:28px;align-items:start}
+.col-head{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;font-size:13px;font-weight:700}
+.col-head b{display:inline-block;font-size:10.5px;letter-spacing:.09em;color:#FF4D57;
+  border:1.5px solid #14110F;border-radius:999px;padding:2px 8px;margin-right:6px}
+.col-head span{font-size:11px;font-weight:500;color:#8A8078}
+.phone{width:375px;height:812px;border-radius:38px;overflow:hidden;background:#FAF7F2;
+  box-shadow:0 0 0 8px #1B1815,0 22px 46px -18px rgba(20,17,15,.42)}
+.screen{width:375px;height:812px;overflow:hidden;position:relative;background:#FAF7F2}
+/* 预览页里的 tabBar 复制品（真机是原生 tabBar，样式拿不到） */
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:50px;display:grid;
+  grid-template-columns:repeat(3,1fr);border-top:1.5px solid #14110F;background:#FAF7F2;
+  font-size:9.5px;font-weight:700;color:#B4ACA2;padding-bottom:8px}
+.tabbar span{display:flex;align-items:center;justify-content:center}
+.tabbar .on{color:#14110F}
+/* 选券屏的背景是「确认订单」页，这里用简化复刻，只为给出遮罩下的层次 */
+.cs-stage{background:#FAF7F2}
+.fake-order{padding:14px 14px 0}
+.fo-card{display:flex;gap:11px;border:1.5px solid #14110F;border-radius:14px;padding:12px;background:#fff}
+.fo-thumb{width:56px;height:74px;border-radius:6px;background:#2A2F86;flex:none}
+.fo-main{flex:1;min-width:0}
+.fo-title{font-size:13px;font-weight:800;letter-spacing:-.03em;line-height:1.35}
+.fo-sub{font-size:10.5px;color:#8A8078;font-weight:600;margin-top:4px}
+.fo-line{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;
+  font-size:10px;color:#8A8078;font-weight:700}
+.fo-line b{font-size:16px;font-weight:800;color:#FF4D57;letter-spacing:-.04em}
+.fo-tip{font-size:10.5px;color:#4A443E;font-weight:600;padding:12px 2px}
+.fo-group{font-size:10px;font-weight:800;letter-spacing:.1em;color:#8A8078;padding:8px 0 8px}
+.fo-row{display:flex;justify-content:space-between;padding:11px 0;border-top:1px solid rgba(20,17,15,.12);
+  font-size:12.5px;font-weight:600}
+.fo-row b{font-weight:700}
+.fo-row .minus{color:#FF4D57}
+
+
+/* 单屏模式：?only=1|2|3 只留一屏，方便逐屏截图 */
+body.only .row{grid-template-columns:375px;justify-content:center}
+body.only .col{display:none}
+body.only-1 .col-1,body.only-2 .col-2,body.only-3 .col-3{display:block}
+body.only .head .lede,body.only .meta,body.only .kick,body.only h1{display:none}
+body.only{padding:16px 16px 24px}
+body.only .head{min-height:0}
+/* 真机上横滑是 scroll-view（自带裁剪），HTML 里要手动裁，否则卡片把页面撑宽 */
+.hd-rail{overflow:hidden}
+/* 真机上这两个都是 position:fixed（贴视口），手机框里必须改 absolute */
+.cs-mask{position:absolute}
+.d-foot{position:absolute}
+.screen .detail{padding-bottom:0}
+
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <div class="head">
+    <div class="kick">Align Review · 2026-10-20</div>
+    <h1>首页 / 活动详情 / 选券　<em>回归预览稿 v2</em></h1>
+    <p class="lede">
+      下面三屏的样式**全部来自小程序 wxss 源文件**（脚本按 1rpx = 0.5px 机械换算），
+      不是重画稿。改样式后重跑 <code>python scripts/preview_aligned_screens.py</code> 即可复核。
+    </p>
+    <div class="meta">
+      <div><b>屏 1</b>运营位移除 · 板块更名「为你推荐」</div>
+      <div><b>屏 2</b>图头保留封面（本身就是海报）+ 酸黄竖条；入场人卡 / 底栏次按钮对齐</div>
+      <div><b>屏 3</b>选券层底部改「已减」</div>
+    </div>
+  </div>
+
+  <div class="row">
+
+    <!-- ================= 屏 1 · 首页 ================= -->
+    <div class="col col-1">
+      <div class="col-head"><b>01</b> 首页 · 购票 tab<span>去 banner，第一屏就是搜索 → 推荐 → 在售</span></div>
+      <div class="phone"><div class="screen">
+
+        <div class="index">
+          <div class="hd-search">
+            <span class="hd-search-ic">&#9906;</span>
+            <span class="hd-search-ph">搜漫展名称</span>
+          </div>
+
+          <div class="hd-quick">
+            <div class="hd-quick-item">
+              <div class="hd-quick-box"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#14110F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M13 6v12" stroke-dasharray="2 2"/></svg></div>
+              <span class="hd-quick-label">票券</span>
+            </div>
+            <div class="hd-quick-item">
+              <div class="hd-quick-box"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#14110F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></div>
+              <span class="hd-quick-label">订单</span>
+            </div>
+            <div class="hd-quick-item">
+              <div class="hd-quick-box"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#14110F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.5-1.5 2-2.2 3-2.2s2.5.7 3 2.2M14 10h4M14 14h4"/></svg></div>
+              <span class="hd-quick-label">实名</span>
+            </div>
+            <div class="hd-quick-item">
+              <div class="hd-quick-box"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#14110F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 9.4l1.3 2.6 2.9.4-2.1 2 .5 2.9L12 16l-2.6 1.3.5-2.9-2.1-2 2.9-.4z"/></svg></div>
+              <span class="hd-quick-label">通行证</span>
+            </div>
+          </div>
+
+          <div class="hd-sec">
+            <span class="hd-sec-t">为你推荐</span>
+            <span class="hd-sec-n mz-num">12</span>
+          </div>
+
+          <div class="hd-rail"><div class="hd-rail-track">
+            <div class="hd-rail-card">
+              <div class="hd-poster"><div class="hd-poster-img" style="background-image:url('../scripts/images/cover/202610/demo2-spring-sakura.png');background-size:cover;background-position:center"></div><div class="hd-poster-bar"></div></div>
+              <span class="hd-rail-title">春日漫游 · 同人展 2026 成都站</span>
+              <span class="hd-rail-date mz-num">04.18 — 04.20</span>
+            </div>
+            <div class="hd-rail-card">
+              <div class="hd-poster"><div class="hd-poster-img" style="background-image:url('../scripts/images/cover/202610/demo2-winter-starlight.png');background-size:cover;background-position:center"></div><div class="hd-poster-bar"></div></div>
+              <span class="hd-rail-title">霓虹回声 · Cos 专场</span>
+              <span class="hd-rail-date mz-num">05.02 — 05.03</span>
+            </div>
+            <div class="hd-rail-card">
+              <div class="hd-poster"><div class="hd-poster-img" style="background-image:url('../scripts/images/cover/202610/demo2-summer-fantasy.png');background-size:cover;background-position:center"></div><div class="hd-poster-bar"></div></div>
+              <span class="hd-rail-title">纸上集会 · 独立插画</span>
+              <span class="hd-rail-date mz-num">05.24</span>
+            </div>
+          </div></div>
+
+          <div class="hd-sec"><span class="hd-sec-t">在售活动</span><span class="hd-sec-n mz-num">12</span></div>
+
+          <div class="hd-list">
+            <div class="hd-item">
+              <div class="hd-thumb" style="background-image:url('../scripts/images/cover/202610/demo2-spring-sakura.png');background-size:cover;background-position:center"></div>
+              <div class="hd-main">
+                <span class="hd-title">春日漫游 · 同人展 2026 成都站</span>
+                <div class="hd-tags"><span class="mz-tag mz-tag--line">3 种票</span></div>
+                <span class="hd-meta mz-num">04.18 — 04.20 · 世纪城 2 号馆</span>
+                <div class="hd-foot">
+                  <span class="host price size-md tone-ink"><span class="symbol">¥</span><span class="main mz-num">128.00</span><span class="from">起</span></span>
+                  <span class="hd-stock">查看详情 ›</span>
+                </div>
+              </div>
+            </div>
+            <div class="hd-item">
+              <div class="hd-thumb" style="background-image:url('../scripts/images/cover/202610/demo2-winter-starlight.png');background-size:cover;background-position:center"></div>
+              <div class="hd-main">
+                <span class="hd-title">霓虹回声 · Cos 专场</span>
+                <div class="hd-tags"><span class="mz-tag mz-tag--line">2 种票</span></div>
+                <span class="hd-meta mz-num">05.02 — 05.03 · 东郊记忆</span>
+                <div class="hd-foot">
+                  <span class="host price size-md tone-ink"><span class="symbol">¥</span><span class="main mz-num">88.00</span><span class="from">起</span></span>
+                  <span class="hd-stock">查看详情 ›</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar"><span class="on">购票</span><span>报名</span><span>我的</span></div>
+      </div></div>
+    </div>
+
+    <!-- ================= 屏 2 · 活动详情 ================= -->
+    <div class="col col-2">
+      <div class="col-head"><b>02</b> 活动详情<span>封面自带海报语言 · 只补酸黄竖条 · 入场人卡与底栏对齐</span></div>
+      <div class="phone"><div class="screen">
+
+        <div class="detail">
+          <div class="d-hero">
+            <div class="d-hero-img" style="background-image:url('../scripts/images/cover/202610/demo2-spring-sakura.png');background-size:cover;background-position:center"></div>
+            <div class="d-hero-accent"></div>
+          </div>
+
+          <div class="d-panel">
+            <span class="d-title">春日漫游 · 同人展 2026 成都站</span>
+            <span class="d-sub">第 7 届 · 同人志 / 插画 / 舞台</span>
+            <div class="d-rows">
+              <div class="d-row"><span class="d-k">时间</span><span class="d-v">2026-04-18 09:00 — 2026-04-20 18:00</span></div>
+              <div class="d-row"><span class="d-k">场馆</span><div class="d-vbox"><span class="d-v">世纪城新国际会展中心 2 号馆</span><span class="d-v-sub">成都市武侯区世纪城路 198 号</span></div></div>
+              <div class="d-row"><span class="d-k">城市</span><span class="d-v">成都</span></div>
+            </div>
+
+            <div class="d-promise">
+              <div class="d-promise-icon"><span class="d-promise-icon-text">i</span></div>
+              <div class="d-promise-body">
+                <span class="d-promise-line"><b class="d-promise-strong">实名制 · 一票一证</b>，入场人证票三者一致</span>
+                <span class="d-promise-line">电子票二维码入场，当场核销</span>
+                <span class="d-promise-line">退款需人工审核，非即时到账</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-sec">
+            <div class="d-sec-head"><span class="d-sec-title">选择场次</span><span class="d-sec-hint">必选</span></div>
+            <div class="d-chips">
+              <div class="d-chip is-on"><span class="d-chip-text">4/18 周六</span></div>
+              <div class="d-chip"><span class="d-chip-text">4/19 周日</span></div>
+              <div class="d-chip is-off"><span class="d-chip-text">4/20 周一</span><span class="mz-tag mz-tag--mute d-chip-tag">已售罄</span></div>
+            </div>
+          </div>
+
+          <div class="d-sec">
+            <div class="d-sec-head"><span class="d-sec-title">选择票种</span><span class="d-sec-hint">售至 04.17</span></div>
+            <div class="d-tickets">
+              <div class="d-ticket is-on">
+                <div class="d-ticket-main">
+                  <div class="d-ticket-row"><span class="d-ticket-name">单日票 · 4/18</span><span class="mz-tag mz-tag--line d-ticket-tag">普通</span></div>
+                  <span class="d-ticket-stock">余 8 张 · 每人限购 4 张</span>
+                </div>
+                <span class="host price size-md tone-primary"><span class="symbol">¥</span><span class="main mz-num">128.00</span></span>
+              </div>
+              <div class="d-ticket is-off">
+                <div class="d-ticket-main">
+                  <div class="d-ticket-row"><span class="d-ticket-name">三日通票</span><span class="mz-tag mz-tag--mute d-ticket-tag">已售罄</span></div>
+                  <span class="d-ticket-stock">04.10 开售下一批</span>
+                </div>
+                <span class="host price size-md tone-primary"><span class="symbol">¥</span><span class="main mz-num main-strike">298.00</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-qty">
+            <span class="d-qty-label">购买数量</span>
+            <div class="d-stepper">
+              <div class="d-step is-off"><span class="d-step-text">−</span></div>
+              <span class="d-step-value mz-num">1</span>
+              <div class="d-step"><span class="d-step-text">+</span></div>
+            </div>
+          </div>
+
+          <div class="d-sec">
+            <div class="d-sec-head"><span class="d-sec-title">入场人</span><span class="d-sec-hint">需 1 位</span></div>
+            <div class="d-realname-summary">
+              <div class="d-realname-check"><span class="d-realname-check-text">✓</span></div>
+              <div class="d-realname-info">
+                <span class="d-realname-count">已添加 2 位实名</span>
+                <span class="d-realname-sub">下单时从你的实名中选择 1 位入场人</span>
+              </div>
+              <span class="d-realname-link">管理 ›</span>
+            </div>
+            <span class="d-hint">每张票需绑定 1 位入场人，入场时人证票三者一致</span>
+          </div>
+        </div>
+
+        <div class="d-foot">
+          <div class="d-foot-sum">
+            <span class="d-foot-label">合计</span>
+            <span class="host price size-lg tone-ink"><span class="symbol">¥</span><span class="main mz-num">128.00</span></span>
+            <span class="d-foot-count">1 张</span>
+            <span class="d-foot-coupon"><span class="d-foot-coupon-text">优惠券 ›</span></span>
+          </div>
+          <div class="d-foot-btns">
+            <div class="d-foot-cart"><span class="d-foot-cart-text">购物车</span><span class="d-foot-cart-badge">2</span></div>
+            <div class="d-btn d-btn-sec"><span class="d-btn-sec-text">加入购物车</span></div>
+            <div class="d-btn d-btn-pri"><span class="d-btn-pri-text">立即购买</span></div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+
+    <!-- ================= 屏 3 · 选券 ================= -->
+    <div class="col col-3">
+      <div class="col-head"><b>03</b> 确认订单 · 选券<span>底部给「已减」，不是「应付」</span></div>
+      <div class="phone"><div class="screen cs-stage">
+
+        <div class="fake-order">
+          <div class="fo-card">
+            <div class="fo-thumb" style="background-image:url('../scripts/images/cover/202610/demo2-spring-sakura.png');background-size:cover;background-position:center"></div>
+            <div class="fo-main">
+              <div class="fo-title">春日漫游 · 同人展 2026 成都站</div>
+              <div class="fo-sub">单日票 · 4/18　共 1 张</div>
+              <div class="fo-line"><span>原价</span><b>¥128.00</b></div>
+            </div>
+          </div>
+          <div class="fo-tip">实名制一票一证，退款需人工审核</div>
+          <div class="fo-group">优惠券</div>
+          <div class="fo-row"><span>已选 · 新用户立减</span><b class="minus">−¥40.00</b></div>
+          <div class="fo-group">其他</div>
+          <div class="fo-row"><span>入场人</span><b>张*明　已实名</b></div>
+        </div>
+
+        <div class="cs-mask">
+          <div class="cs-sheet">
+            <div class="cs-head">
+              <span class="cs-title">选择优惠券</span>
+              <div class="cs-close"><span class="cs-close-text">✕</span></div>
+            </div>
+            <div class="cs-body">
+              <div class="cs-row">
+                <div class="cs-radio"></div>
+                <div class="cs-main"><span class="cs-name">不使用优惠券</span></div>
+              </div>
+              <div class="cs-row cs-row-on">
+                <div class="cs-radio cs-radio-on"></div>
+                <div class="cs-main">
+                  <span class="cs-name">新用户立减</span>
+                  <div class="cs-desc"><span class="cs-desc-text">满 100 可用 · 05.31 前有效</span></div>
+                </div>
+                <div class="cs-value"><span class="cs-value-minus">−</span><span class="host price size-md tone-primary"><span class="symbol">¥</span><span class="main mz-num">40.00</span></span></div>
+              </div>
+              <div class="cs-group"><span class="cs-group-name">可用券</span><span class="cs-group-count">2 张</span></div>
+              <div class="cs-row">
+                <div class="cs-radio"></div>
+                <div class="cs-main">
+                  <span class="cs-name">早鸟补贴</span>
+                  <div class="cs-desc"><span class="cs-desc-text">满 200 可用 · 本单差 ¥72</span></div>
+                </div>
+                <div class="cs-value"><span class="cs-value-minus">−</span><span class="host price size-md tone-primary"><span class="symbol">¥</span><span class="main mz-num">30.00</span></span></div>
+              </div>
+              <div class="cs-group cs-group-gap"><span class="cs-group-name">不可用</span><span class="cs-group-count">1 张</span></div>
+              <div class="cs-row cs-row-off">
+                <div class="cs-radio cs-radio-off"></div>
+                <div class="cs-main">
+                  <span class="cs-name cs-name-off">Cos 专场券</span>
+                  <span class="cs-desc-text cs-desc-off">仅限「霓虹回声」活动</span>
+                </div>
+                <div class="cs-value"><span class="cs-value-minus cs-value-off">−</span><span class="host price size-md tone-mute"><span class="symbol">¥</span><span class="main mz-num">50.00</span></span></div>
+              </div>
+            </div>
+            <div class="cs-foot">
+              <div class="cs-foot-left">
+                <span class="cs-foot-label">已减</span>
+                <span class="host price size-lg tone-primary"><span class="symbol">¥</span><span class="main mz-num">40.00</span></span>
+              </div>
+              <div class="cs-btn"><span class="cs-btn-text">确定</span></div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  (function () {
+    var m = /[?&]only=(\d)/.exec(location.search)
+    if (m) { document.body.className = 'only only-' + m[1] }
+  })()
+</script>
+</body>
+</html>
