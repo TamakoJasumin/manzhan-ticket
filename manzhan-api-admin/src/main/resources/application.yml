@@ -150,6 +150,26 @@ manzhan:
     #   生产必须由 STORAGE_SIGN_KEY 注入，否则启动失败）、
     #   max-size-mb / max-count / url-ttl-seconds / dedupe-enabled / gc-retention-days。
 
+  # ===== 安卓值班台分发（APP-01，docs/MOBILE-APP-MVP.md §8.3）=====
+  #
+  # 为什么放配置而不是库表：本批红线是「零建表、不改表结构」，而版本号是
+  # 「发布动作的一部分」（每次发版才变），不是业务数据 —— 与「发版 = 出包 + 改配置」
+  # 的节奏天然一致。若日后要运营自助改文案，可整体迁 cms_config(JSON) 而不动契约。
+  #
+  # ⚠️ 默认值刻意「不拦任何人」：min-supported-version-code = 1 意味着只要客户端
+  #    上报了版本号就不会被挡；只有显式调高才生效。排查线上问题时把它写成大数，
+  #    等于一发版就把所有人锁在门外。
+  #
+  # ⚠️ /api/public/file/** 只放行图片扩展名（ImagePolicy），apk 会被 404 ——
+  #    download-url 请指向真实可下载地址（对象存储 / CDN / Nginx 静态目录）。
+  app:
+    android:
+      latest-version-code: 1
+      latest-version-name: 1.0.0
+      min-supported-version-code: 1
+      download-url: ${APP_ANDROID_DOWNLOAD_URL:/api/public/file/app/manzhan-ops-1.0.0.apk}
+      release-notes: ""
+
 # 开发态默认打印 SQL（与原 dev.yml 一致）；remote / prod 各自覆盖为 NoLogging
 mybatis-plus:
   configuration:

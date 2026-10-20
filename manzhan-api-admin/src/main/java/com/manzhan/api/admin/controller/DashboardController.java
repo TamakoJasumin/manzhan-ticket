@@ -1,5 +1,9 @@
 package com.manzhan.api.admin.controller;
 
+import com.manzhan.api.admin.dto.dashboard.MobileBoardVo;
+import com.manzhan.api.admin.security.AdminPrincipal;
+import com.manzhan.api.admin.security.SecurityUtils;
+import com.manzhan.api.admin.service.MobileDashboardService;
 import com.manzhan.common.core.R;
 import com.manzhan.domain.report.model.PatrolBoardVo;
 import com.manzhan.domain.report.model.SessionDistributionVo;
@@ -39,11 +43,14 @@ public class DashboardController {
 
     private final ReportService reportService;
     private final DashboardStatsService dashboardStatsService;
+    private final MobileDashboardService mobileDashboardService;
 
     public DashboardController(ReportService reportService,
-                               DashboardStatsService dashboardStatsService) {
+                               DashboardStatsService dashboardStatsService,
+                               MobileDashboardService mobileDashboardService) {
         this.reportService = reportService;
         this.dashboardStatsService = dashboardStatsService;
+        this.mobileDashboardService = mobileDashboardService;
     }
 
     // ==================== DASH-01 / DASH-02 ====================
@@ -119,5 +126,30 @@ public class DashboardController {
             description = "扁平结构：今日销售额/核销率/按小时入场趋势/待办数（移动端首屏直取）")
     public R<PatrolBoardVo> patrol(@RequestParam(required = false) Long eventId) {
         return R.ok(dashboardStatsService.patrol(eventId));
+    }
+
+    // ==================== DASH-07 移动端聚合首屏（安卓值班台 P0） ====================
+
+    /**
+     * DASH-07 移动端聚合首屏：一次请求返回 overview / patrol / sessions / todo 四块。
+     *
+     * <p><b>权限：仅登录</b>，<b>没有</b> {@code @PreAuthorize} —— 这是本项目首个
+     * 「一端点多权限点」形态：四个块各自判各自的权限（{@code @admAuth.has(...)}），
+     * 无权的那块返回 {@code null} 且 {@code modules.x = "DENIED"}。
+     *
+     * <p>若在这里加一个 {@code @PreAuthorize('adm:dashboard:view')}，核销员整屏 403 ——
+     * 可他本来就不该调这个端点，而运营缺 {@code patrol} 时也不该整屏拿不到数据。
+     *
+     * <p><b>部分失败绝不整体 500</b>：单块异常 → 该块 {@code null} + {@code FAILED}，
+     * 其余照常返回（详见 {@link MobileDashboardService}）。
+     */
+    @GetMapping("/mobile")
+    @Operation(summary = "移动端聚合首屏",
+            description = "四块聚合：overview（含上期环比）/ patrol / sessions（取 workbench.sessions）/ todo；"
+                    + "逐块按权限裁剪，无权为 null，单块失败不牵连整屏")
+    public R<MobileBoardVo> mobile(@RequestParam(required = false) Long eventId,
+                                   @RequestParam(required = false, defaultValue = "1") Integer range) {
+        AdminPrincipal principal = SecurityUtils.currentPrincipal();
+        return R.ok(mobileDashboardService.board(principal, eventId, range));
     }
 }

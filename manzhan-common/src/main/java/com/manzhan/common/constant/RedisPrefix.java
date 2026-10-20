@@ -36,6 +36,15 @@ public final class RedisPrefix {
     /** 管理端刷新令牌：admin:refresh:{adminId}:{sid} */
     public static final String ADMIN_REFRESH = ADMIN + "refresh:";
 
+    /**
+     * 管理端会话元数据：admin:session:meta:{adminId}:{sid}（Hash）
+     *
+     * <p>字段 {@code deviceId / deviceName / ip / loginAt / lastSeenAt}，TTL 与 refresh 令牌同寿。
+     * 与 {@code admin:token:*}（只存 "1" 标记）分开存放：会话是否有效必须是一次
+     * {@code EXISTS} 就能判定的极轻量检查，不能因为要带设备信息而变成读整个 Hash。
+     */
+    public static final String ADMIN_SESSION_META = ADMIN + "session:meta:";
+
     /** 管理端刷新频控：admin:refresh:limit:{ip}（固定窗口计数） */
     public static final String ADMIN_REFRESH_LIMIT = ADMIN_REFRESH + "limit:";
 

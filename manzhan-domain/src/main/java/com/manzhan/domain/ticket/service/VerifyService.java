@@ -400,14 +400,33 @@ public class VerifyService {
      * 票券分母排除已作废（{@code VOIDED}）票；全场通用票（{@code session_id} 为空）
      * 只计入今日概览，不计入场次进度。
      *
-     * @param adminId  当前核销员（用于 {@code myVerifiedCount}）
+     * <p><b>★ 同一个端点、两套返回（B1，2026-10-20 安卓值班台 P0）</b>：
+     * <ul>
+     *   <li>{@code viewAll = true}（超管 / 运营，持 {@code adm:verify:view:all}）：
+     *       原结构不变 —— 全馆 {@code verifiedCount} + 每场
+     *       {@code ticketCount / capacity / progress} 等经营数据；</li>
+     *   <li>{@code viewAll = false}（核销员）：<b>纯个人</b>口径。原因：
+     *       {@code ticketCount / capacity} 是「本场卖了 1,240 张 / 容量 1,500」这类
+     *       <b>经营数据</b>，不属于现场核销员；UI 拦不住，必须后端裁剪。</li>
+     * </ul>
+     * <p><b>为什么权限判断不在这里做</b>：领域层不读 {@code SecurityContextHolder}
+     * （本类类注释已立此规），权限点判定在 {@code VerifyController} 里经
+     * {@code @admAuth.has('adm:verify:view:all')} 完成后以布尔参数下传 ——
+     * 与 {@code records} 覆写 {@code verifyAdminId} 是同一手法。
+     *
+     * @param adminId  当前核销员（用于 {@code myVerifiedCount} / {@code myHourly} 等个人口径）
      * @param eventId  可选的活动过滤
      * @param sessionId 可选的场次过滤
+     * @param viewAll  是否持有 {@code adm:verify:view:all}（true = 全馆视角，false = 纯个人视角）
      */
-    public Map<String, Object> workbench(Long adminId, Long eventId, Long sessionId) {
+    public Map<String, Object> workbench(Long adminId, Long eventId, Long sessionId, boolean viewAll) {
         LocalDate today = LocalDate.now(ZONE);
         LocalDateTime dayStart = today.atStartOfDay();
         LocalDateTime dayEnd = dayStart.plusDays(1);
+
+        if (!viewAll) {
+            return personalWorkbench(adminId, eventId, sessionId, today, dayStart, dayEnd);
+        }
 
         Map<String, Object> todaySummary = new LinkedHashMap<>();
         todaySummary.put("date", today.toString());
@@ -463,6 +482,109 @@ public class VerifyService {
         data.put("today", todaySummary);
         data.put("sessions", sessionList);
         return data;
+    }
+
+    /**
+     * 核销员视角的工作台（{@code viewAll = false}，B1 裁剪版）。
+     *
+     * <p>字段集与超管/运营版<b>刻意不同</b>（不是靠前端隐藏）：
+     * <ul>
+     *   <li>{@code today} 只有「我」的四个数 + {@code myHourly} 时段分布；</li>
+     *   <li>{@code sessions[]} 只有 {@code sessionId / sessionName / sessionDate /
+     *       startTime / endTime / status} —— 保留 sessionId 是因为核销必须带场次，
+     *       去掉名称就没法切场次；</li>
+     *   <li><b>不返回</b>：全馆 {@code verifiedCount}、{@code capacity}、
+     *       {@code ticketCount}、{@code verifiedTicketCount}、
+     *       {@code verifiedEntryCount}、{@code progress}。</li>
+     * </ul>
+     *
+     * <p><b>三个「我的」计数同源同口径</b>（都以 {@code verify_admin_id = 我} 为锚）：
+     * {@code myVerifiedCount} = 今日我核销且未撤销；{@code myRevokedCount} = 今日我核销
+     * 但已被撤销（现场「我扫的被撤了」需要知道）；{@code myManualCount} = 其中手工输码的。
+     *
+     * <p><b>边界</b>：{@code adminId} 为空时一律返回 0 / 空数组，<b>绝不</b>退化成
+     * 「不带 {@code verify_admin_id} 条件」—— 那会把全馆数据当个人数据返回。
+     */
+    private Map<String, Object> personalWorkbench(Long adminId, Long eventId, Long sessionId,
+                                                  LocalDate today, LocalDateTime dayStart,
+                                                  LocalDateTime dayEnd) {
+        Map<String, Object> todaySummary = new LinkedHashMap<>();
+        todaySummary.put("date", today.toString());
+        if (adminId == null) {
+            todaySummary.put("myVerifiedCount", 0L);
+            todaySummary.put("myRevokedCount", 0L);
+            todaySummary.put("myManualCount", 0L);
+            todaySummary.put("myHourly", List.of());
+        } else {
+            todaySummary.put("myVerifiedCount", countRecords(
+                    todayScope(eventId, sessionId, dayStart, dayEnd, false)
+                            .eq(VerifyRecord::getVerifyAdminId, adminId)));
+            todaySummary.put("myRevokedCount", countRecords(
+                    todayScope(eventId, sessionId, dayStart, dayEnd, true)
+                            .eq(VerifyRecord::getVerifyAdminId, adminId)));
+            todaySummary.put("myManualCount", countRecords(
+                    todayScope(eventId, sessionId, dayStart, dayEnd, false)
+                            .eq(VerifyRecord::getVerifyAdminId, adminId)
+                            .eq(VerifyRecord::getVerifyMethod, VerifyRecord.METHOD_MANUAL)));
+            todaySummary.put("myHourly",
+                    myHourly(adminId, eventId, sessionId, dayStart, dayEnd));
+        }
+
+        List<Map<String, Object>> sessionList = scopeSessions(eventId, sessionId, today)
+                .stream().map(session -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("sessionId", session.getId());
+                    row.put("sessionName", session.getSessionName());
+                    row.put("sessionDate", session.getSessionDate());
+                    row.put("startTime", session.getStartTime());
+                    row.put("endTime", session.getEndTime());
+                    row.put("status", session.getStatus());
+                    return row;
+                }).toList();
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("today", todaySummary);
+        data.put("sessions", sessionList);
+        return data;
+    }
+
+    /**
+     * 「我」的今日时段分布（按小时聚合，{@code [{hour:"09", count:18}]}）。
+     *
+     * <p>只返回<b>有数据</b>的整点（缺的整点由前端补零）：24 个空点对弱网首屏是纯浪费，
+     * 与 {@code DashboardStatsService#patrol} 的 {@code entryTrend} 同口径。
+     *
+     * <p>口径与 {@code myVerifiedCount} 一致（未撤销 + 只看本人），否则会出现
+     * 「柱状图加起来 130、总数写 128」这种现场解释不清的偏差。
+     */
+    private List<Map<String, Object>> myHourly(Long adminId, Long eventId, Long sessionId,
+                                               LocalDateTime dayStart, LocalDateTime dayEnd) {
+        QueryWrapper<VerifyRecord> wrapper = new QueryWrapper<VerifyRecord>()
+                .select("DATE_FORMAT(verify_time, '%H') AS hourKey", "COUNT(*) AS cnt")
+                .ge("verify_time", dayStart)
+                .lt("verify_time", dayEnd)
+                .eq("is_revoked", false)
+                .eq("verify_admin_id", adminId)
+                .groupBy("DATE_FORMAT(verify_time, '%H')")
+                .orderByAsc("hourKey");
+        if (eventId != null) {
+            wrapper.eq("event_id", eventId);
+        }
+        if (sessionId != null) {
+            wrapper.eq("session_id", sessionId);
+        }
+        List<Map<String, Object>> hourly = new java.util.ArrayList<>();
+        for (Map<String, Object> row : verifyRecordMapper.selectMaps(wrapper)) {
+            Object hourKey = row.get("hourKey");
+            if (hourKey == null) {
+                continue;
+            }
+            Map<String, Object> point = new LinkedHashMap<>();
+            point.put("hour", hourKey.toString());
+            point.put("count", toLong(row.get("cnt")));
+            hourly.add(point);
+        }
+        return hourly;
     }
 
     /** 今日区间内的核销记录条件（revoked 为 null 时不过滤撤销标记）。 */

@@ -142,14 +142,22 @@ public class VerifyController {
         return R.ok(m);
     }
 
-    /** VER-05 核销员工作台（今日核销概览 + 当前场次进度；PC 与移动端共用一份数据）。 */
+    /**
+     * VER-05 核销员工作台（今日核销概览 + 当前场次进度；PC 与移动端共用一份数据）。
+     *
+     * <p><b>同一个端点、两套返回</b>（安卓值班台 P0 · B1）：持 {@code adm:verify:view:all}
+     * 的超管 / 运营拿全馆口径；核销员拿纯个人口径（无场次售票量 / 容量 / 全馆计数）。
+     * 权限判断在本层完成，领域层只收布尔参数（领域层不读安全上下文）。
+     */
     @GetMapping("/workbench")
     @PreAuthorize("@admAuth.has('adm:verify:view')")
-    @Operation(summary = "核销员工作台", description = "今日 = Asia/Shanghai 自然日；可选 eventId / sessionId 过滤；只读聚合")
+    @Operation(summary = "核销员工作台",
+            description = "今日 = Asia/Shanghai 自然日；可选 eventId / sessionId 过滤；只读聚合；"
+                    + "无 adm:verify:view:all 时返回个人口径（含 myHourly，无全馆计数与场次售票量）")
     public R<Map<String, Object>> workbench(@RequestParam(required = false) Long eventId,
                                             @RequestParam(required = false) Long sessionId) {
         return R.ok(verifyService.workbench(SecurityUtils.currentPrincipal().adminId(),
-                eventId, sessionId));
+                eventId, sessionId, admAuth.has(PERM_VERIFY_VIEW_ALL)));
     }
 
     // ==================== 内部工具 ====================

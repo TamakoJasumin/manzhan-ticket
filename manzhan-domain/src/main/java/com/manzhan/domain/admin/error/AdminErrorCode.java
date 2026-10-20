@@ -88,7 +88,36 @@ public enum AdminErrorCode implements ErrorCode {
      * 无背景的空白块——TS 不报错、构建不报错、页面也不报错。
      * 故在写入口按白名单拦截，宁可报错也不要留一个看不见的问题。
      */
-    DICT_CSS_CLASS_INVALID(40074, "标签样式须为 Arco 合法色相名（red/orange/green/gray/arcoblue 等）", 400);
+    DICT_CSS_CLASS_INVALID(40074, "标签样式须为 Arco 合法色相名（red/orange/green/gray/arcoblue 等）", 400),
+
+    // ==================== 安卓值班台（MOBILE-APP-MVP §8.5，续延 40074 之后） ====================
+
+    /**
+     * 400：会话不存在或已失效（AUTH-10/11 设备会话管理）。
+     *
+     * <p><b>与 {@link #SESSION_INVALID}（40015）的分工不可混用</b>：
+     * 40015 是「请求所携带的令牌指向的会话已被吊销」——发生在<b>鉴权过滤链</b>里，
+     * 客户端唯一正确反应是回登录页；40075 只出现在<b>会话管理接口的目标参数</b>上
+     * （要踢的那个 sid 查不到），此时调用者自己的登录态是好的，
+     * 若复用 40015 会让客户端把管理员自己也踢下线。
+     *
+     * <p>注：「踢一个已经失效的 sid」按契约走幂等 200，<b>不</b>抛本码；
+     * 本码只用于「目标 sid 不属于当前账号 / 格式非法」这类真正的不可处理情形。
+     */
+    SESSION_NOT_FOUND(40075, "会话不存在或已失效", 400),
+
+    /**
+     * 400：客户端版本过低（APP-01 服务端兜底）。
+     *
+     * <p>强制升级的主战场在客户端（{@code GET /app/version} 的 {@code minSupportedVersionCode}），
+     * 本码是服务端<b>兜底</b>：客户端若绕过升级检查直接登录并带上
+     * {@code X-App-Version-Code}，低于服务端最低支持版本时在此拦下，
+     * 客户端据业务码跳升级页（下载地址通过 {@code GET /app/version} 现取）。
+     *
+     * <p>为什么值得单开一个码而不是复用 40002：前端要区分「参数填错」与
+     * 「你该升级了」，两者的交互完全不同（前者留在登录页改输入，后者跳升级页）。
+     */
+    APP_VERSION_UNSUPPORTED(40076, "当前客户端版本过低，请升级后使用", 400);
 
     private final int code;
     private final String message;

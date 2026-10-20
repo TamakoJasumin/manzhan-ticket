@@ -4,7 +4,9 @@ import com.manzhan.api.admin.dto.auth.AdminInfoDto;
 import com.manzhan.api.admin.dto.auth.LoginRequest;
 import com.manzhan.api.admin.dto.auth.LoginResponse;
 import com.manzhan.api.admin.dto.auth.RefreshTokenResponse;
+import com.manzhan.api.admin.config.AppReleaseProperties;
 import com.manzhan.api.admin.security.AdminTokenStore;
+import com.manzhan.api.admin.security.DeviceInfo;
 import com.manzhan.api.admin.security.JwtTokenProvider;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.constant.RedisPrefix;
@@ -58,29 +60,53 @@ public class AdminLoginService {
     /** 刷新接口频控：单 IP 每分钟最多调用次数（契约：按 IP 限流防暴力刷新） */
     private static final int REFRESH_RATE_LIMIT_PER_MINUTE = 30;
 
+    /** 会话元数据里的时间口径（与全站「今日」「场次日期」一致） */
+    private static final java.time.ZoneId LOGIN_ZONE =
+            java.time.ZoneId.of(com.manzhan.common.constant.GlobalConstants.ZONE_ASIA_SHANGHAI);
+
     private final CaptchaService captchaService;
     private final AdminAuthService adminAuthService;
     private final AdminTokenStore tokenStore;
     private final JwtTokenProvider tokenProvider;
     private final StringRedisTemplate redisTemplate;
     private final CommonProperties properties;
+    private final AppReleaseProperties appReleaseProperties;
 
     public AdminLoginService(CaptchaService captchaService,
                              AdminAuthService adminAuthService,
                              AdminTokenStore tokenStore,
                              JwtTokenProvider tokenProvider,
                              StringRedisTemplate redisTemplate,
-                             CommonProperties properties) {
+                             CommonProperties properties,
+                             AppReleaseProperties appReleaseProperties) {
         this.captchaService = captchaService;
         this.adminAuthService = adminAuthService;
         this.tokenStore = tokenStore;
         this.tokenProvider = tokenProvider;
         this.redisTemplate = redisTemplate;
         this.properties = properties;
+        this.appReleaseProperties = appReleaseProperties;
     }
 
-    /** 登录。成功后签发双令牌并创建独立会话（不顶掉既有会话）。 */
-    public LoginResponse login(LoginRequest request, String ip, String userAgent) {
+    /**
+     * 登录。成功后签发双令牌并创建独立会话（不顶掉既有会话）。
+     *
+     * <p><b>★ 强制升级的服务端兜底（APP-01 / 40076）</b>：安卓客户端会在
+     * {@code X-App-Version-Code} 里上报 versionCode。低于
+     * {@code manzhan.app.android.min-supported-version-code} 时直接以
+     * {@link AdminErrorCode#APP_VERSION_UNSUPPORTED} 拒绝，<b>且发生在消费验证码之前</b>
+     * ——否则用户的验证码会被白白烧掉，升级完还得重新拉一次。
+     *
+     * <p><b>不影响 PC</b>：浏览器不带该头 → {@code appVersionCode} 为 {@code null}
+     * → 整段跳过。这是刻意设计的「只在客户端声明了版本时才管」，
+     * 避免把 Web 端也拖进版本门禁。
+     *
+     * @param device 终端信息（设备标识 / 名称 / 版本号，均可缺省）
+     */
+    public LoginResponse login(LoginRequest request, String ip, String userAgent, DeviceInfo device) {
+        // ⓪ 客户端版本兜底（必须最先判：验证码是一次性的，不该被一个注定失败的请求消费掉）
+        assertAppVersionSupported(device);
+
         // ① 图形验证码（一次性，先消费再判，防止复用爆破）
         captchaService.verifyAndConsume(request.captchaUuid(), request.captchaCode());
 
@@ -122,8 +148,14 @@ public class AdminLoginService {
         String sid = UUID.randomUUID().toString();
         String token = tokenProvider.create(profile, sid);
         String refreshToken = tokenProvider.createRefresh(user.getId(), sid);
+        // 会话元数据与访问令牌同时写入：设备列表 / 远程下线都靠它定位，
+        // 缺了它「踢设备」只能看到一串裸 sid
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(LOGIN_ZONE);
         tokenStore.createSession(user.getId(), sid,
-                tokenProvider.ttl(), tokenProvider.refreshTtl());
+                tokenProvider.ttl(), tokenProvider.refreshTtl(),
+                new AdminTokenStore.SessionMeta(device == null ? null : device.deviceId(),
+                        device == null ? null : device.deviceName(),
+                        ip, now, now));
         adminAuthService.markLoginSuccess(user.getId(), ip);
         adminAuthService.writeLoginLog(user.getId(), request.username(),
                 AdminLoginLog.TYPE_LOGIN, true, null, ip, userAgent);
@@ -180,9 +212,13 @@ public class AdminLoginService {
 
         AdminProfile profile = adminAuthService.buildProfile(user);
         String newSid = UUID.randomUUID().toString();
+        // ★ 先把会话元数据从旧 sid 迁到新 sid，再删旧会话（顺序不能反）：
+        //   refresh 每次都会轮换 sid，不迁移的话「续期一次 = 设备列表清空一次」，
+        //   而续期是静默的 —— 用户永远不知道为什么设备列表忽然什么都不剩。
+        tokenStore.migrateMeta(adminId, oldSid, newSid, tokenProvider.refreshTtl());
         tokenStore.removeSession(adminId, oldSid);
         tokenStore.createSession(adminId, newSid,
-                tokenProvider.ttl(), tokenProvider.refreshTtl());
+                tokenProvider.ttl(), tokenProvider.refreshTtl(), null);
         String token = tokenProvider.create(profile, newSid);
         String newRefreshToken = tokenProvider.createRefresh(adminId, newSid);
         log.info("管理端令牌刷新成功 adminId={} ip={}", adminId, ip);
@@ -196,6 +232,30 @@ public class AdminLoginService {
      */
     public void revokeAllSessions(Long adminId) {
         tokenStore.revokeAll(adminId);
+    }
+
+    // ==================== 版本兜底 ====================
+
+    /**
+     * 客户端版本兜底校验（APP-01）。
+     *
+     * <p>三条边界，缺一不可：
+     * <ol>
+     *   <li>{@code appVersionCode == null}（PC / 老客户端 / 上报非法）→ <b>放行</b>。
+     *       把「没上报」当成「版本 0」会把所有 Web 端用户锁死；</li>
+     *   <li>{@code minSupportedVersionCode <= 1} → 放行（默认不设门禁）；</li>
+     *   <li>低于最低支持版本 → {@code 40076}。</li>
+     * </ol>
+     */
+    private void assertAppVersionSupported(DeviceInfo device) {
+        if (device == null || device.appVersionCode() == null) {
+            return;
+        }
+        int min = appReleaseProperties.getMinSupportedVersionCode();
+        if (min > 1 && device.appVersionCode() < min) {
+            log.warn("拒绝低版本客户端登录 versionCode={} min={}", device.appVersionCode(), min);
+            throw new BizException(AdminErrorCode.APP_VERSION_UNSUPPORTED);
+        }
     }
 
     // ==================== 刷新频控 ====================

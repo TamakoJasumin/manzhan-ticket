@@ -47,7 +47,16 @@ public class SecurityConfig {
     private static final String[] WHITELIST = {
             "/api/admin/auth/captcha",
             "/api/admin/auth/login",
-            "/api/admin/auth/refresh"
+            "/api/admin/auth/refresh",
+            /**
+             * 安卓值班台的版本检查（APP-01）。
+             *
+             * <p><b>必须放行</b>：强制升级要在<b>登录之前</b>生效。若它要求登录态，
+             * 旧版本客户端会先撞一个跑不通的登录页 —— 用户看到的是「登录失败」
+             * 而不是「请升级」，现场只会当成密码问题反复重试。
+             * 返回内容只有版本号与下载地址，不含任何业务数据，匿名可读是安全的。
+             */
+            "/api/admin/app/version"
     };
 
     /**
