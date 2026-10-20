@@ -240,6 +240,16 @@ public class CommonProperties {
 
             /** 被举报后是否自动隐藏，默认 false */
             private boolean hideOnReport = false;
+
+            /**
+             * 留言板顶部官方提示条文案（BR-MSG-005，冻结文案）。
+             *
+             * <p><b>为什么放配置而不是写死在代码里</b>：与 {@code rateLimitCount}
+             * 同一纪律 —— 运营要改提示口径时不该重新发版。C 端留言列表
+             * （API-C-031）的 {@code notice} 字段就是直接取这个值。
+             */
+            private String notice =
+                    "留言板仅供交流，禁止发布出票、收票、换票等交易信息；如需转让门票请使用官方『领取转让』功能";
         }
 
         /** 上传参数（§10.1 第 34 项） */

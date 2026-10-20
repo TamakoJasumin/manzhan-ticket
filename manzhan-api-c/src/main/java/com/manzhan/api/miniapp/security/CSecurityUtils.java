@@ -31,6 +31,25 @@ public final class CSecurityUtils {
         return currentPrincipal().userId();
     }
 
+    /**
+     * 当前用户 ID；<b>未登录返回 {@code null} 而不抛异常</b>。
+     *
+     * <p>用于「免登录但仍想区分游客与登录用户」的读接口（目前唯一消费点：
+     * API-C-031 留言列表的 {@code canPublish}）。免登录白名单路径上
+     * {@code CJwtAuthFilter} 依然会解析合法令牌并写入上下文，
+     * 所以带 token 的游客请求这里拿得到 userId，不带 token 的就是 null。
+     *
+     * <p>⚠️ 令牌过期/非法时是 {@code null}（退化游客），不是 401 ——
+     * 白名单路径不校验认证失败，这是预期行为。
+     */
+    public static Long currentUserIdOrNull() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof CUserPrincipal principal) {
+            return principal.userId();
+        }
+        return null;
+    }
+
     /** 当前用户 openid（微信侧调用时使用）。 */
     public static String currentOpenid() {
         return currentPrincipal().openid();

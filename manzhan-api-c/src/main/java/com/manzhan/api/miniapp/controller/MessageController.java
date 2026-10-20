@@ -1,6 +1,7 @@
 package com.manzhan.api.miniapp.controller;
 
 import com.manzhan.api.miniapp.dto.PageVo;
+import com.manzhan.api.miniapp.dto.message.MessageBoardVo;
 import com.manzhan.api.miniapp.dto.message.MessageListVo;
 import com.manzhan.api.miniapp.dto.message.MessagePublishRequest;
 import com.manzhan.api.miniapp.dto.message.MessagePublishVo;
@@ -22,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 留言板接口（契约 §5.8 API-C-031 / 032）。
@@ -47,12 +50,23 @@ public class MessageController {
     /** API-C-031：留言列表（<b>只返回 VISIBLE</b>，BR-MSG-006；置顶优先）。 */
     @GetMapping
     @Operation(summary = "留言列表",
-            description = "免登录；仅返回 VISIBLE；置顶优先；含官方回复标识 isOfficial")
-    public R<PageVo<MessageListVo>> list(@PathVariable Long id, PageQuery query) {
+            description = "免登录；仅返回 VISIBLE；置顶优先；含官方回复标识 isOfficial；"
+                    + "含板级字段 notice（BR-MSG-005）与 canPublish（登录 且 活动未结束）")
+    public R<MessageBoardVo> list(@PathVariable Long id, PageQuery query) {
         var page = messagePublishService.pageMessages(id, query);
-        return R.ok(PageVo.of(page.getRecords().stream()
-                .map(MessageController::toVo).toList(),
-                page.getTotal(), page.getCurrent(), page.getSize()));
+        // canPublish = 已登录 且 活动未 FINISHED（契约 §5.8）。
+        // ★ 登录态只在 Web 层解析，领域层只回答「活动还开不开」（boardOpen）。
+        // ★ 游客恒 false 是契约明写的语义，前端不可拿它判断「活动已结束」——
+        //   否则未登录用户会看到所有活动都显示只读态。只读判定应走 detail.status。
+        boolean canPublish = CSecurityUtils.currentUserIdOrNull() != null
+                && messagePublishService.boardOpen(id);
+        List<MessageListVo> list = page.getRecords().stream()
+                .map(MessageController::toVo).toList();
+        PageVo<MessageListVo> paged = PageVo.of(list, page.getTotal(),
+                page.getCurrent(), page.getSize());
+        return R.ok(new MessageBoardVo(messagePublishService.boardNotice(), canPublish,
+                paged.getList(), paged.getTotal(), paged.getPageNum(), paged.getPageSize(),
+                paged.isHasNext()));
     }
 
     /**
@@ -84,7 +98,8 @@ public class MessageController {
 
     private static MessageListVo toVo(MessageListItem m) {
         return new MessageListVo(m.messageId(), m.eventId(), m.userId(), m.userNo(),
-                m.nickname(), m.content(), m.images(), m.isOfficial(), m.replyContent(),
-                m.replyTime(), m.likeCount(), m.publishTime());
+                m.nickname(), m.avatarUrl(), m.content(), m.images(), m.isTop(),
+                m.isOfficial(), m.replyContent(), m.replyTime(), m.likeCount(),
+                m.createdAt());
     }
 }

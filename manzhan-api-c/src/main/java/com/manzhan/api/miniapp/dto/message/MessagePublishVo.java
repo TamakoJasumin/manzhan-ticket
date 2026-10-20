@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  * @param interceptType 命中处理策略（NONE / REJECT / REVIEW / REPLACE）
  * @param hitSensitive  是否命中拦截词
  * @param hitWords      命中的词（脱敏后回显，让用户知道改哪里）
- * @param publishTime   发布时间
+ * @param createdAt     发布时间（契约 §5.8 API-C-032 响应表口径）
  * @param noticeTip     提示文案（命中时非空）
  */
 public record MessagePublishVo(
@@ -26,6 +26,6 @@ public record MessagePublishVo(
         String interceptType,
         boolean hitSensitive,
         String hitWords,
-        LocalDateTime publishTime,
+        LocalDateTime createdAt,
         String noticeTip) {
 }

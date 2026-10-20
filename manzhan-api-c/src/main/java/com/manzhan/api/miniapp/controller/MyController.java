@@ -77,8 +77,9 @@ public class MyController {
 
     private static MessageListVo toMessageVo(MessageListItem m) {
         return new MessageListVo(m.messageId(), m.eventId(), m.userId(), m.userNo(),
-                m.nickname(), m.content(), m.images(), m.isOfficial(), m.replyContent(),
-                m.replyTime(), m.likeCount(), m.publishTime());
+                m.nickname(), m.avatarUrl(), m.content(), m.images(), m.isTop(),
+                m.isOfficial(), m.replyContent(), m.replyTime(), m.likeCount(),
+                m.createdAt());
     }
 
     private static MyTransferVo toTransferVo(TransferListItem t) {

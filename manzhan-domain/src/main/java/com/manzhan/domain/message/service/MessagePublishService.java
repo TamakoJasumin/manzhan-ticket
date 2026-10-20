@@ -101,6 +101,36 @@ public class MessagePublishService {
     // ==================== API-C-031 留言列表（免登录） ====================
 
     /**
+     * 留言板是否开放（BR-MSG-009「活动下架/结束后留言板可读不可发」）。
+     *
+     * <p><b>刻意只判活动状态，不判登录态</b>：登录态的解析归 Web 层
+     * （{@code CSecurityUtils}），领域层不该知道「谁在请求」。契约里
+     * {@code canPublish} = 已登录 <b>且</b> 活动未 {@code FINISHED}，
+     * 由 Controller 把两段布尔合起来。
+     *
+     * <p>★ 本方法同时被 {@link #publish} 复用：**列表说能发、发布就必须能发**，
+     * 否则用户会看到亮着的「我要留言」点下去报 40805。
+     *
+     * @param eventId 活动 id
+     * @return 活动存在且未结束 → {@code true}
+     */
+    public boolean boardOpen(Long eventId) {
+        Event event = eventMapper.selectById(eventId);
+        return event != null && !Event.STATUS_FINISHED.equals(event.getStatus());
+    }
+
+    /**
+     * 留言板公告文案（BR-MSG-005「留言板顶部固定展示官方提示条」）。
+     *
+     * <p><b>读配置不写死</b>（{@code manzhan.c.message.notice}）：与
+     * {@code checkRateLimit} 读 {@code manzhan.c.message.*} 同一纪律 ——
+     * 运营要改口径时不该重新发版。
+     */
+    public String boardNotice() {
+        return properties.getC().getMessage().getNotice();
+    }
+
+    /**
      * 某活动的留言列表（<b>只返回 {@code VISIBLE}</b>，BR-MSG-006）。
      *
      * <p>排序：<b>置顶优先</b>（{@code is_top DESC}），其余按 {@code created_at DESC, id DESC} ——
@@ -209,8 +239,9 @@ public class MessagePublishService {
         validateCommand(command);
 
         // 1. 活动可读不可发（BR-MSG-009）
-        Event event = eventMapper.selectById(eventId);
-        if (event == null || Event.STATUS_FINISHED.equals(event.getStatus())) {
+        // 复用 boardOpen：列表接口用它算 canPublish，发布用它拦截 —— 同一谓词，
+        // 展示态与拦截态不可能漂移（否则会出现「按钮亮着、点下去 40805」）。
+        if (!boardOpen(eventId)) {
             throw new BizException(CMessageErrorCode.BOARD_CLOSED);
         }
 
@@ -467,7 +498,9 @@ public class MessagePublishService {
             items.add(new MessageListItem(message.getId(), message.getEventId(),
                     message.getUserId(), user == null ? null : user.getUserNo(),
                     user == null ? null : SensitiveCrypto.maskName(user.getNickname()),
+                    user == null ? null : user.getAvatarUrl(),
                     message.getContent(), parseImages(message.getImages()),
+                    Boolean.TRUE.equals(message.getIsTop()),
                     message.getReplyContent() != null && !message.getReplyContent().isBlank(),
                     message.getReplyContent(), message.getReplyTime(),
                     message.getLikeCount() == null ? 0L : message.getLikeCount(),

@@ -159,6 +159,9 @@ manzhan:
       rate-window-seconds: 300
       rate-limit-count: 3
       hide-on-report: false
+      # 留言板顶部公告（BR-MSG-005 冻结文案，API-C-031 的 notice 字段直接取这个值）。
+      # 显式落配置而非只靠代码默认值：运营改口径不该重新发版。
+      notice: "留言板仅供交流，禁止发布出票、收票、换票等交易信息；如需转让门票请使用官方『领取转让』功能"
     upload:
       max-size-mb: 10
       max-count: 5
