@@ -16,10 +16,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 只要客户端上报了任何版本号都不会被挡；只有运维显式调高才会生效。
  * 排查线上问题时若把默认值写成一个大数，等于一发版就把所有人锁在门外。
  *
- * <p><b>⚠️ 已知缺口</b>：{@code downloadUrl} 按契约走 {@code /api/public/file/**}，
- * 但该端点由 {@code ImagePolicy} 把关，只放行 jpg/jpeg/png/gif/webp ——
- * apk 会被 404。故此处允许配<b>任意绝对 URL</b>（对象存储 / CDN / Nginx 静态目录），
- * 上线前必须指向真实可下载地址。
+ * <p><b>安装包放哪</b>（2026-10-20 起两种都行）：
+ * <ol>
+ *   <li><b>站内</b> {@code /api/public/file/app/{文件名}.apk} —— 两个应用都注册了这个端点
+ *       （换域名 / 换端口都不会 404），文件放到 {@code manzhan.storage.dir} 的 {@code app/} 子目录。
+ *       放行范围被 {@code ImagePolicy.APP_PACKAGE_PATTERN} 钉死在「app/ 下一层 + .apk」；</li>
+ *   <li><b>站外</b>任意绝对 URL（对象存储 / CDN / Nginx 静态目录）—— 大文件与多环境分发更省事。</li>
+ * </ol>
+ * 上线前必须指向<b>真实可下载</b>地址；默认值只是占位。
  */
 @Getter
 @Setter

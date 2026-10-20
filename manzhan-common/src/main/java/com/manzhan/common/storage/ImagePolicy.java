@@ -51,6 +51,23 @@ public final class ImagePolicy {
     /** 年月段（第二段）必须形如 202610。 */
     private static final Pattern MONTH_PATTERN = Pattern.compile("\\d{6}");
 
+    /**
+     * 安装包形状：{@code app/文件名.apk}，**恰好两段且固定落在 app/ 下**。
+     *
+     * <p><b>为什么安装包也要走公开端点</b>：安卓值班台不上架、侧载分发，
+     * 客户端要能在**登录之前**拿到升级包 —— 而 {@code downloadUrl} 必须与端口无关
+     * （{@code /api/admin/common/download/**} 只有 api-admin 有，小程序/换域名即 404），
+     * 所以只能在 {@code /api/public/file/**} 多开这一种形状。
+     *
+     * <p><b>为什么必须收得这么死</b>：本端点免鉴权。若允许 {@code **}{@code /*.apk}，
+     * 任何目录（含 {@code signup/}、{@code pass_apply/}）下的文件都能被改名下载；
+     * 而 apk 本身是公开分发的产物，把范围钉死在 {@code app/} 且强制 {@code .apk} 后缀，
+     * 等于「除了我们自己放进 app/ 的安装包，什么都出不去」。
+     * 文件名限制 80 字符、不含路径分隔符（正则里没有 {@code /}），天然堵住目录穿越。
+     */
+    private static final Pattern APP_PACKAGE_PATTERN =
+            Pattern.compile("app/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\\.apk");
+
     private ImagePolicy() {
     }
 
@@ -125,6 +142,48 @@ public final class ImagePolicy {
         return hasImageExtension(objectKey);
     }
 
+    /**
+     * {@code /api/public/file/**} 允许匿名读取的资源（公开图片 <b>或</b> 安卓安装包）。
+     *
+     * <p>两者都是「本就该被匿名下载」的东西：图片展示在公开列表页，
+     * 安装包是侧载分发的产物。敏感材料（身份证件 / 通行证材料）永远不在此列，
+     * 只能经 {@code LocalFileController} 的短时效签名 URL 读取。
+     *
+     * @param objectKey 相对键
+     * @return 允许匿名读取返回 true
+     */
+    public static boolean isPublicAsset(String objectKey) {
+        return isPublicImage(objectKey) || isAppPackage(objectKey);
+    }
+
+    /**
+     * 是否为安卓安装包（{@code app/文件名.apk}）。
+     *
+     * @param objectKey 相对键
+     * @return 形状匹配返回 true
+     */
+    public static boolean isAppPackage(String objectKey) {
+        return objectKey != null && APP_PACKAGE_PATTERN.matcher(objectKey).matches();
+    }
+
+    /**
+     * 读取公开资源（图片或安装包）内容；任何不满足准入条件的情形都按「不存在」处理。
+     *
+     * <p>与 {@link #readPublicImage} 的区别只有准入判定：两者都交给同一个
+     * {@link FileStorage#read} 读盘，不存在第二条读取路径。
+     *
+     * @param fileStorage 存储实现
+     * @param objectKey   相对键
+     * @return 文件字节
+     * @throws BizException 不满足准入条件 / 文件不存在 / 读失败时抛 NOT_FOUND
+     */
+    public static byte[] readPublicAsset(FileStorage fileStorage, String objectKey) {
+        if (!isPublicAsset(objectKey)) {
+            throw new BizException(com.manzhan.common.error.CommonErrorCode.NOT_FOUND);
+        }
+        return readOrNotFound(fileStorage, objectKey);
+    }
+
     /** 扩展名是否在图片白名单内。 */
     private static boolean hasImageExtension(String objectKey) {
         int lastDot = objectKey.lastIndexOf('.');
@@ -155,6 +214,11 @@ public final class ImagePolicy {
         if (name.endsWith(".webp")) {
             return MediaType.parseMediaType("image/webp");
         }
+        if (name.endsWith(".apk")) {
+            // 安卓安装包（app/ 目录下的侧载分发产物，见 APP_PACKAGE_PATTERN）。
+            // 用官方 media type 而不是 octet-stream：部分浏览器/下载器据此决定「安装」还是「存文件」
+            return MediaType.parseMediaType("application/vnd.android.package-archive");
+        }
         if (name.endsWith(".pdf")) {
             return MediaType.APPLICATION_PDF;
         }
@@ -179,6 +243,11 @@ public final class ImagePolicy {
         if (!isPublicImage(objectKey)) {
             throw new BizException(com.manzhan.common.error.CommonErrorCode.NOT_FOUND);
         }
+        return readOrNotFound(fileStorage, objectKey);
+    }
+
+    /** 唯一的读盘出口：准入判定各自负责，读取与「读不到一律 404」只写一遍。 */
+    private static byte[] readOrNotFound(FileStorage fileStorage, String objectKey) {
         try {
             return fileStorage.read(objectKey);
         } catch (RuntimeException ex) {

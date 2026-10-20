@@ -160,8 +160,10 @@ manzhan:
   #    上报了版本号就不会被挡；只有显式调高才生效。排查线上问题时把它写成大数，
   #    等于一发版就把所有人锁在门外。
   #
-  # ⚠️ /api/public/file/** 只放行图片扩展名（ImagePolicy），apk 会被 404 ——
-  #    download-url 请指向真实可下载地址（对象存储 / CDN / Nginx 静态目录）。
+  # 安装包位置（二选一）：
+  #   ① 站内 /api/public/file/app/xxx.apk —— 2026-10-20 起 ImagePolicy 已放行该形状
+  #      （文件放 ${STORAGE_DIR}/app/ 下，两个应用同一路径都能出，换端口/域名不 404）；
+  #   ② 站外绝对 URL（对象存储 / CDN / Nginx 静态目录），用 APP_ANDROID_DOWNLOAD_URL 注入。
   app:
     android:
       latest-version-code: 1

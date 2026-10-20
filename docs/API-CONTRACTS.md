@@ -11,6 +11,7 @@
 
 > 🔴 **本文是「契约基线」，不是现状报告。** 字段名一律取自 `ARCHITECTURE.md（数据模型篇）`，校验口径引用 `BUSINESS-RULES.md`。
 > **现状（2026-10-14 复核，`942bfe5` 后）**：契约 **149** 条中 **147 条有实现**，P0 硬缺口 **2 条**（RPT-03/04 对账报表，阻塞于支付数据源；REF-05 退款重试已于 2026-10-14 解决）。
+> **2026-10-20 补登记后**：契约 **154** 条中 **152 条有实现**（新增 5 条见下方 ④，安卓值班台 P0）。
 > → 实测数据见 [`ROADMAP-AND-STATUS.md §四`](ROADMAP-AND-STATUS.md)（文首含 2026-10-14 复核块）
 >
 > **本文与现状的已知差异（2026-10-14 复核）**：
@@ -41,6 +42,25 @@
 > **③ 管理端前端未接入（19 条，扣除 5 条有合理替代 → 真实缺口 14 条）**
 > P0 级 2 条：`API-REF-05`（退款重试无入口）、`API-RPT-04`（手动对账无 UI）。
 > 注意：前端**零个 UI 壳子页面** —— 这些是**入口连 UI 都没有**，属需求未开工。
+>
+> **④ 安卓值班台 P0：新增端点 5 条（2026-10-20 补登记，代码已实现）**
+>
+> 需求来源：`MOBILE-APP-MVP.md`（单一事实源）§8。**本批是「代码先落地、契约后补登记」**，
+> 与 ② 同性质 —— 补登记不涉及任何代码改动。**合计口径 149 → 154**（有实现 147 → **152**）。
+>
+> | 编号 | 方法 | 路径（省略 `/api/admin`） | 权限 | 落点 |
+> |---|---|---|---|---|
+> | `API-DASH-07` | GET | `/dashboard/mobile` | 仅登录（**块级逐块裁剪**） | §4.14 / §5.13 |
+> | `API-AUTH-10` | GET | `/auth/sessions` | 仅登录（操作自己） | §4.1 / §5.1 |
+> | `API-AUTH-11` | DELETE | `/auth/sessions/{sid}` | 仅登录（操作自己） | §4.1 / §5.1 |
+> | `API-AUTH-12` | DELETE | `/auth/sessions` | 仅登录（操作自己） | §4.1 / §5.1 |
+> | `API-APP-01` | GET | `/app/version` | **放行**（登录前） | §4.20 / §5.15 |
+>
+> 🔴 **编号冲突订正（不改需求文档，仅在此登记事实）**：`MOBILE-APP-MVP.md` §8.2 把在线设备三接口
+> 称作 `AUTH-08` / `AUTH-09`，但这两个编号**在本契约里已被占用**
+> （`API-AUTH-08` = `POST /auth/refresh`、`API-AUTH-09` = `PUT /auth/profile`），
+> 且 §4.1 的既有约定是「空号不复用、从 08 之后顺延」。故实际登记为 **`AUTH-10` / `AUTH-11` / `AUTH-12`**。
+> 前端按本节与 §5.1 的编号引用，勿按需求文档的 AUTH-08/09。
 >
 > **`POST /user/menu` 的判定（2026-10-12 实测结论）**：**后端未实现，且前端默认不会调用**
 > —— 故<b>不补契约、不删前端调用</b>，理由如下：
@@ -321,6 +341,8 @@
 | `40032` | 400 | 仅支持 {格式} 格式 | 上传格式不在白名单（BR-SIG-005） |
 | `40040` | 429 | 导出任务进行中，请稍后重试 | 同一账号并发导出超过限流阈值（ADM-M06） |
 | `40050` | 404 | 数据不存在或已被删除 | 按 id 查询不到记录（逻辑删除后） |
+| `40075` | 400 | 会话不存在或已失效 | 设备会话管理的**目标 sid** 非法/查不到（`API-AUTH-11`）。⚠️ 与 `40015` 分工不同：`40015` 表示**请求令牌本身**所指会话已被吊销（客户端应回登录页），`40075` 只针对「要踢的那台设备」，此时调用者自己的登录态是好的 |
+| `40076` | 400 | 当前客户端版本过低，请升级后使用 | 客户端上报 `X-App-Version-Code` 且低于 `manzhan.app.android.min-supported-version-code`（`API-APP-01` 的服务端兜底） |
 | `40121` | **403** | 无实名信息查看权限 | 实名明文查看未二次授权/无权限（BR-VAL-054、BR-RN-011） |
 | `40122` | 400 | 二次授权密码错误 | 明文查看时二次输入的管理员密码校验失败 |
 | `50000` | 500 | 系统繁忙，请稍后重试 | 未捕获异常 |
@@ -460,7 +482,7 @@
 
 | 分组 | 编码段 | 条数（不含 `code=0`） |
 |---|---|---|
-| 通用 / 鉴权与权限 | `400xx` `401xx` | 19 |
+| 通用 / 鉴权与权限 | `400xx` `401xx` | 21 |
 | 活动 / 场次 / 票种 | `410xx` | 15 |
 | 库存 | `403xx` | 5 |
 | 订单 / 退款 | `402xx` `406xx` | 18 |
@@ -468,7 +490,7 @@
 | 报名 / 签到 | `407xx` | 14 |
 | 留言 / 举报 | `408xx` | 8 |
 | 系统 / 字典 / 角色 | `400xx` 补充 | 12 |
-| **合计** | — | **112**（**8 个分组**） |
+| **合计** | — | **114**（**8 个分组**） |
 
 ---
 
@@ -490,6 +512,16 @@
 | API-AUTH-06 | GET | `/auth/login-logs` | 本人登录记录（可选） | ADM-A06 | — | P1 |
 | API-AUTH-08 | POST | `/auth/refresh` | 刷新令牌（refreshToken 轮换换发新 access + refresh；放行白名单） | ADM-A01 | 放行 | P0 |
 | API-AUTH-09 | PUT | `/auth/profile` | 修改本人资料（昵称 / 头像）；至少传一个字段 | ADM-A02 | — | P1 |
+| API-AUTH-10 | GET | `/auth/sessions` | 在线设备（会话）列表，含 `current` 标记 | ADM-A01 / 安卓值班台 | — | P0 |
+| API-AUTH-11 | DELETE | `/auth/sessions/{sid}` | 远程下线指定设备（幂等；不踢自己） | ADM-A01 / 安卓值班台 | — | P0 |
+| API-AUTH-12 | DELETE | `/auth/sessions` | 吊销除当前外全部会话（「退出其他所有设备」） | ADM-A01 / 安卓值班台 | — | P0 |
+
+> **2026-10-20 补登记**：`API-AUTH-10/11/12` 随安卓值班台 P0 新增（`AdminSessionService` +
+> `AuthController`），依赖 `AdminTokenStore` 的会话元数据
+> `admin:session:meta:{adminId}:{sid}`（Hash：`deviceId/deviceName/ip/loginAt/lastSeenAt`，TTL 同 refresh）。
+> ⚠️ **编号订正**：`MOBILE-APP-MVP.md` §8.2 写的是 `AUTH-08/09`，与既有 `API-AUTH-08`（`POST /auth/refresh`）、
+> `API-AUTH-09`（`PUT /auth/profile`）**撞号**；按 §4.1「空号不复用、08 之后顺延」的既有约定，
+> 实际登记为 **10/11/12**。依据：`MOBILE-APP-MVP.md` §8.2 + `START-P0-ANDROID-APP.md` §2 B4。
 
 > **2026-10-12 补登记**：`API-AUTH-09`（`PUT /auth/profile`）此前**第 4 章与第 5 章均未登记**，
 > 但源码 `AuthController.java` 的 `@PutMapping("/profile")` **已实现**（个人中心改造时新增）。
@@ -716,7 +748,7 @@
 | API-CMS-11 | PUT | `/cms/agreements/{configKey}` | 协议文案保存与版本管理 | ADM-L04 | `adm:cms:agreement:edit` | **P0** |
 | API-CMS-12 | GET/POST | `/cms/audit-rules` | 内容审核规则 | ADM-L06 | `adm:cms:config:edit` | P2 |
 
-### 4.14 `/dashboard/**` 数据看板（ADM-B01 ~ B06，补充分组）
+### 4.14 `/dashboard/**` 数据看板（ADM-B01 ~ B07，补充分组）
 
 | 编号 | 方法 | 路径 | 用途 | 需求 | 权限 | 优先级 |
 |---|---|---|---|---|---|---|
@@ -726,6 +758,7 @@
 | API-DASH-04 | GET | `/dashboard/session-distribution` | 票种销量与场次分布 | ADM-B04 | `adm:dashboard:view` | P1 |
 | API-DASH-05 | GET | `/dashboard/signup-verify` | 报名与核销统计 | ADM-B05 | `adm:dashboard:view` | P1 |
 | API-DASH-06 | GET | `/dashboard/patrol` | 移动端巡场看板 | ADM-B06 | `adm:dashboard:patrol` | P1 |
+| API-DASH-07 | GET | `/dashboard/mobile` | **移动端聚合首屏**（overview + 上期 / patrol / sessions / todo 四块，**逐块按权限裁剪**） | ADM-B07 / 安卓值班台 | 仅登录（块内逐块判权） | P0 |
 
 ### 4.15 `/common/**` 支撑接口（补充分组）
 
@@ -787,6 +820,17 @@
 | API-VOL-A-05 | POST | `/volunteers/{id}/unblacklist` | 解除拉黑（出勤累计保留，等级按累计值恢复，资格重算） | `adm:volunteer:unblacklist` | `41301` / `41305` |
 
 > 权限点种子：`V1__baseline.sql`（DIR 2016 / BUTTON 2236~2243 / MENU 2244~2245，**当前仅绑 SUPER_ADMIN**，角色归属待评审）。
+### 4.20 `/app/**` 客户端版本分发（`API-APP-01`，**2026-10-20 新增**）
+
+> 安卓值班台侧载分发用的版本检查。**必须放行**：强制升级要在登录之前生效，
+> 否则旧版本客户端会先撞一个跑不通的登录页，看到的是「登录失败」而不是「请升级」。
+> 需求与分发口径见 `MOBILE-APP-MVP.md` §8.3 / §11。
+
+| 编号 | 方法 | 路径 | 用途 | 权限 | 优先级 |
+|---|---|---|---|---|---|
+| API-APP-01 | GET | `/app/version` | 版本检查（最新版 / 最低支持版 / 下载地址 / 是否强制升级） | **放行** | P0 |
+
+
 > 顺带裁决：志愿者报名项识别走 `signup_item.category = VOLUNTEER`（V2 新增列），出勤累计与建档挂点按此判定。
 
 ### 4.17 分组接口数汇总
@@ -1077,6 +1121,84 @@
 ```
 
 **错误码**：`40002`（新密码复杂度不足）、`40012`（旧密码错误）
+
+#### API-AUTH-10 在线设备（会话）列表
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /auth/sessions` |
+| 需求 | ADM-A01 / 安卓值班台（`MOBILE-APP-MVP.md` §8.2） |
+| 权限 | 仅登录（**操作自己**，与 `PUT /auth/password` 同口径，无 `@PreAuthorize`） |
+| 幂等 | 幂等（只读） |
+| 说明 | 「我的 · 设备会话」页数据源；`adminId` 一律取当前登录态，**不接受**外部传入 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `list` | array<object> | 会话列表；**当前会话排第一**，其余按「最近活跃」倒序 |
+| `total` | int | 有效会话总数（= `list.length`） |
+
+**`list[]` 元素**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `sid` | string | 会话 id（远程下线时作路径参数回传） |
+| `deviceId` | string \| null | 客户端生成的持久设备标识（随 `X-Device-Id` 上报；Web 端/改造前的旧会话为 `null`） |
+| `deviceName` | string \| null | 设备展示名（`X-Device-Name`，如 `Xiaomi 14 · Android 15`） |
+| `ip` | string | 登录 IP |
+| `loginAt` | string | **首次**登录时间 `yyyy-MM-dd HH:mm:ss`（refresh 轮换不重置） |
+| `lastSeenAt` | string | 最近一次请求时间（由 `touchAccess` 顺带刷新） |
+| `current` | boolean | 是否当前会话 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success",
+  "data": { "total": 2, "list": [
+    { "sid": "45db1391-…", "deviceId": "a1b2…", "deviceName": "Xiaomi 14 · Android 15", "ip": "10.0.0.5", "loginAt": "2026-10-20 09:12:00", "lastSeenAt": "2026-10-20 11:28:00", "current": true },
+    { "sid": "c055381a-…", "deviceId": "9f8e…", "deviceName": "Redmi K70 · Android 15", "ip": "10.0.0.9", "loginAt": "2026-10-20 08:40:00", "lastSeenAt": "2026-10-20 10:02:00", "current": false } ] },
+  "traceId": "a1b2c3d4e5f60718" }
+```
+
+**错误码**：`40001`
+
+#### API-AUTH-11 吊销指定会话（远程下线）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /auth/sessions/{sid}` |
+| 需求 | ADM-A01 / 安卓值班台 |
+| 权限 | 仅登录（操作自己） |
+| 幂等 | **幂等**：目标 sid 已失效或不属于当前账号 → 仍返回 200（`revoked=false`） |
+| 边界 | **不踢自己** → `40002`（提示走 `POST /auth/logout`）；`sid` 为空 → `40075` |
+| 效果 | 该设备下次请求收到 `40015`（access/refresh/meta 一并删除） |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `revoked` | boolean | 是否真的吊销了一个活着的会话（`false` = 幂等空操作） |
+
+**错误码**：`40001`、`40002`（踢自己）、`40075`（sid 非法/为空）
+
+#### API-AUTH-12 吊销其他所有会话
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `DELETE /auth/sessions` |
+| 需求 | ADM-A01 / 安卓值班台（「退出其他所有设备」） |
+| 权限 | 仅登录（操作自己） |
+| 幂等 | 幂等（本来就只有一台时返回 `revoked=0`） |
+| 说明 | **保留当前会话**；不触碰其他账号 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `revoked` | int | 实际吊销数量（客户端据此提示「已下线 N 台设备」） |
+
+**错误码**：`40001`
 
 ---
 
@@ -2941,6 +3063,57 @@
 
 **错误码**：`40510`（码无效 / 验签失败）、`40906`（通行证不存在或无权访问）、`40908`（扫到的不是通行证）、`40909`（已失效）、`40910`（已作废）、`40911`（不在有效期）、`40513`（场次不属于该证所属活动）、`40021`
 
+#### API-VER-05 核销工作台（**同一个端点、两套返回**，2026-10-20 改造）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /verify/workbench` |
+| 需求 | ADM-G / 安卓值班台（`MOBILE-APP-MVP.md` §7 B1、§8.4） |
+| 权限 | `adm:verify:view`（超管 / 运营 / 核销员都有） |
+| 幂等 | 幂等（只读聚合） |
+| 说明 | 「今日」= `Asia/Shanghai` 自然日 `[00:00, 次日 00:00)` |
+
+**Query 参数**：`eventId`（可选）、`sessionId`（可选）。
+场次范围优先级：`sessionId` > `eventId` > **当天全部场次**（都不传时只统计今天 —— 演示/历史场次不在今天时返回空数组，这不是 bug）。
+
+🔴 **两套返回由 `adm:verify:view:all` 决定**（与 `API-VER-03` 覆写 `verifyAdminId` 是同一手法）：
+
+| | 有 `view:all`（超管 / 运营） | 无 `view:all`（核销员） |
+|---|---|---|
+| `today` | `date`、`verifiedCount`（**全馆**）、`verifiedTicketCount`、`revokedCount`、`manualCount`、`myVerifiedCount` | 仅 `date`、`myVerifiedCount`、`myRevokedCount`、`myManualCount`、**`myHourly[]`** |
+| `sessions[]` | `sessionId`、`eventId`、`sessionName`、`sessionDate`、`startTime`、`endTime`、`status`、**`capacity`、`ticketCount`、`verifiedTicketCount`、`verifiedEntryCount`、`progress`** | 仅 `sessionId`、`sessionName`、`sessionDate`、`startTime`、`endTime`、`status` |
+
+> **为什么必须后端裁剪**（不是前端隐藏）：`ticketCount` / `capacity` 是「本场卖了 1,240 张 / 容量 1,500」
+> 这类**经营数据**，不属于现场核销员（`MOBILE-APP-MVP.md` §1 裁决 2「纯个人」）。
+
+**个人口径字段语义**（三者的锚都是 `verify_admin_id = 我`）
+
+| 字段 | 说明 |
+|---|---|
+| `myVerifiedCount` | 今日我核销且未撤销的记录数 |
+| `myRevokedCount` | 今日我核销**但已被撤销**的记录数（现场「我扫的被撤了」需要知道） |
+| `myManualCount` | 其中 `verify_method = MANUAL` 的 |
+| `myHourly` | `[{hour:"09", count:18}]`，按小时聚合本人未撤销记录；**只返回有数据的整点**（缺的整点由前端补零） |
+
+> ⚠️ `myRevokedCount` 的口径是「我核销的、被撤销的」，**不是**「我执行撤销的」——
+> 核销员本身无 `adm:verify:revoke`，按后者统计会恒为 0，反而不如前者能反映现场异常。
+> 若产品要求按「我发起撤销」统计（`revoke_admin_id = 我`），需另立字段，勿直接改语义。
+
+**响应示例（核销员视角）**
+
+```json
+{ "code": 0, "message": "success",
+  "data": {
+    "today": { "date": "2026-10-20", "myVerifiedCount": 128, "myRevokedCount": 1, "myManualCount": 4,
+               "myHourly": [ { "hour": "09", "count": 18 }, { "hour": "10", "count": 31 } ] },
+    "sessions": [ { "sessionId": 9002…12, "sessionName": "第二天（全天场）", "sessionDate": "2026-10-20",
+                    "startTime": "09:00", "endTime": "17:00", "status": "IN_PROGRESS" } ]
+  },
+  "traceId": "9a8b7c6d5e4f3021" }
+```
+
+**错误码**：`40021`
+
 ---
 
 ### 5.8 `/signup/**` 报名管理
@@ -3939,6 +4112,91 @@
 
 **错误码**：`40002`、`40021`
 
+#### API-DASH-07 移动端聚合首屏（**2026-10-20 新增**）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /dashboard/mobile` |
+| 需求 | ADM-B07 / 安卓值班台（`MOBILE-APP-MVP.md` §8.1） |
+| 权限 | **仅登录**，**无 `@PreAuthorize`** —— 四块各自判各自的权限点（本项目首个「一端点多权限点」形态） |
+| 幂等 | 幂等（只读） |
+| 缓存 | **不缓存**（现场数据必须实时；报表侧已是 SQL 聚合） |
+| 说明 | 首屏只发 1 个请求。若按权限拆成 3~5 个请求，弱网 4G 首屏会回到 3~5 秒，且每块各写一套降级逻辑 |
+
+**请求参数**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动过滤；不传 = 全部 |
+| `range` | int | 否 | 统计窗口 `1` / `7` / `30`（默认 1；**非法值按 1 处理，不报错**） |
+
+> **窗口口径**：按 `Asia/Shanghai` **自然日锚定** —— `range=1` = 今天 00:00 ~ 此刻；
+> `range=N` = (今天 − N + 1) 00:00 ~ 此刻。上期窗口与本期**等长**且紧邻（用于环比）。
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `scope` | object | `{eventId, rangeDays, startTime, endTime}`，客户端顶部标签据此回显 |
+| `updatedAt` | string | 数据生成时间 `yyyy-MM-dd HH:mm:ss` |
+| `modules` | object | `{overview, patrol, sessions, todo}`，取值 `OK` / `DENIED`（无权）/ `FAILED`（有权限但取数失败） |
+| `overview` | object \| null | DASH-01 原样字段；无权 / 失败为 `null` |
+| `overviewPrev` | object \| null | 上一同长区间，**仅环比用**；单独失败只降级环比，不影响 `overview` |
+| `patrol` | object \| null | DASH-06 `PatrolBoardVo` 原样；无权 / 失败为 `null` |
+| `sessions` | object | `{summary, list}`；无权为 `null`（见下） |
+| `todo` | object \| null | 六项待办计数；**六项全无权时为整块 `null`** |
+
+**`sessions.summary`（范围内合计）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `sessionCount` | int | 场次数 |
+| `ticketCount` / `capacity` / `verifiedTicketCount` / `verifiedEntryCount` | int \| null | 合计；**任一场次缺该字段则整项 `null`**（把「不知道」当 0 求和会伪造更小的分母） |
+| `progress` | int \| null | 核销率百分比 0~100；分母为 0 或缺失时 `null` |
+
+**`sessions.list[]`**：取 `API-VER-05`（`/verify/workbench`）的 `sessions[]`，**截断 5 条**，
+按 `progress` 降序（无 `adm:verify:view:all` 时该字段不存在，保持「日期 + 场次」原序）。
+⚠️ 元素字段随 `adm:verify:view:all` **两套形状**（全馆口径 / 个人口径），详见 §5.7 `API-VER-05`。
+
+**`todo`（六项，`null` = 无权）**
+
+| 字段 | 类型 | 数据源 | 所需权限 |
+|---|---|---|---|
+| `refundFirstReviewCount` | int \| null | `refund_apply.status = APPLIED` | `adm:refund:first-review` |
+| `refundFinalReviewCount` | int \| null | `refund_apply.status = FIRST_APPROVED` | `adm:refund:final-review`（运营无 → `null`） |
+| `signupPendingCount` | int \| null | `signup_record.status = PENDING` | `adm:signup:audit` |
+| `messagePendingCount` | int \| null | `message.status = PENDING` | `adm:message:audit` |
+| `passApplyPendingCount` | int \| null | `pass_apply.audit_status = PENDING`（**不含 RETURNED**） | `adm:pass:audit`（V5 起运营也有） |
+| `revokeApplyPendingCount` | int \| null | `verify_revoke_apply.audit_status = PENDING` | `adm:verify:revoke` |
+
+**响应示例（运营 = 五项有权限，缺退款复核）**
+
+```json
+{ "code": 0, "message": "success",
+  "data": {
+    "scope": { "eventId": null, "rangeDays": 1, "startTime": "2026-10-20 00:00:00", "endTime": "2026-10-20 11:30:00" },
+    "updatedAt": "2026-10-20 11:30:00",
+    "modules": { "overview": "OK", "patrol": "OK", "sessions": "OK", "todo": "OK" },
+    "overview": { "salesAmount": 18642000, "orderCount": 568, "…": "（DASH-01 原样字段）" },
+    "overviewPrev": { "…": "上一同长区间" },
+    "patrol": { "todaySalesAmount": 18642000, "verifyRate": 0.6280, "…": "（DASH-06 原样）" },
+    "sessions": { "summary": { "sessionCount": 2, "ticketCount": 1240, "capacity": 1500, "verifiedTicketCount": 779, "verifiedEntryCount": 812, "progress": 63 }, "list": [ { "sessionId": "9002…12", "sessionName": "第二天（全天场）", "progress": 63, "…": "…" } ] },
+    "todo": { "refundFirstReviewCount": 3, "refundFinalReviewCount": null, "signupPendingCount": 5, "messagePendingCount": 0, "passApplyPendingCount": 2, "revokeApplyPendingCount": 1 }
+  },
+  "traceId": "7f8e9d0c1b2a3456" }
+```
+
+**语义铁律**
+
+| # | 规则 | 原因 |
+|---|---|---|
+| 1 | **部分失败绝不整体 500**：单块异常 → 该块 `null` + `modules.x = "FAILED"`，其余照常返回 | 首屏白屏在现场等于「什么都看不了」 |
+| 2 | **无权 → `null`，不是 `0`** | `0` 是「真的没有待办」，`null` 是「不该看」；混淆会让运营看着假的 0 以为没事 |
+| 3 | **计数字段是 JSON 数字**（`int`），不是字符串 | 本工程把 `Long` 全局序列化成字符串是为保护雪花 ID，计数不属该范畴 |
+| 4 | **场次进度取 `workbench.sessions`，不走 `/report/sessions`** | 运营没有 `adm:report:session`，后者必 403 |
+
+**错误码**：`40001`（未登录）。**单块失败不返回业务错误码**，看 `modules` 即可。
+
 ---
 
 ### 5.14 `/common/**` 支撑接口
@@ -3978,6 +4236,62 @@
 ```
 
 **错误码**：`40030`（上传失败）、`40031`（大小超限）、`40032`（格式不支持）
+
+---
+
+### 5.15 `/app/**` 客户端版本分发（`API-APP-01`）
+
+#### API-APP-01 版本检查（**放行**）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /app/version` |
+| 需求 | 安卓值班台（`MOBILE-APP-MVP.md` §8.3 / §11） |
+| 权限 | **放行**（已进 `SecurityConfig#WHITELIST`） |
+| 幂等 | 幂等（只读） |
+| 缓存 | 不缓存（要让运维改完配置后下一次请求就生效） |
+
+> 🔴 **必须放行**：强制升级要在**登录之前**生效。若要求登录态，旧版本客户端会先撞一个跑不通的登录页
+> —— 用户看到的是「账号或密码错误」而不是「请升级」，现场只会当成密码问题反复重试。
+> 响应体不含任何身份信息，匿名可读是安全的。
+
+**请求参数**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `platform` | string | 否 | 默认 `ANDROID`（目前只有安卓调用；非法值也按安卓处理，**不拦截**） |
+| `versionCode` | int | 否 | 客户端当前 versionCode；不传视为「未知」，此时 `forceUpdate=false`，客户端自行与 `minSupportedVersionCode` 比对 |
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `latestVersionCode` | int | 最新版本号（Android versionCode） |
+| `latestVersionName` | string | 最新版本名，如 `1.3.0` |
+| `minSupportedVersionCode` | int | 最低支持版本；`versionCode < 该值` 必须拦截 |
+| `downloadUrl` | string | 安装包地址（绝对 URL 或站内路径） |
+| `releaseNotes` | string | 更新说明 |
+| `forceUpdate` | boolean | **服务端算好**的结论（`versionCode < minSupportedVersionCode`），客户端不必二次判断 |
+
+**响应示例**
+
+```json
+{ "code": 0, "message": "success",
+  "data": { "latestVersionCode": 14, "latestVersionName": "1.3.0", "minSupportedVersionCode": 12,
+            "downloadUrl": "https://cdn.example.com/app/manzhan-ops-1.3.0.apk",
+            "releaseNotes": "修复弱网下连续扫码卡顿", "forceUpdate": false },
+  "traceId": "1122334455667788" }
+```
+
+**配置来源**（零建表）：`manzhan.app.android.*` —— `latest-version-code` / `latest-version-name` /
+`min-supported-version-code` / `download-url` / `release-notes`。
+
+> ⚠️ **分发路径注意**：契约原写 `downloadUrl` 走 `/api/public/file/**`，但该端点由 `ImagePolicy` 把关，
+> **只放行 jpg/jpeg/png/gif/webp**，`.apk` 会被 404。故 `download-url` 现支持任意绝对 URL
+> （对象存储 / CDN / Nginx 静态目录），上线前必须指向**真实可下载**地址。
+
+**错误码**：无（永远 200）。服务端兜底码 `40076` 由**登录接口**在客户端上报
+`X-App-Version-Code` 且低于最低支持版本时返回（见 §3.1）。
 
 ---
 
@@ -4067,6 +4381,7 @@
 | 接口组（前缀） | 超级管理员 | 运营 | 审核员 | 财务 | 核销员 | 只读观察者 |
 |---|:--:|:--:|:--:|:--:|:--:|:--:|
 | `/auth/**`（登录/改密/profile） | ● | ● | ● | ● | ● | ● |
+| `/auth/sessions`（在线设备 / 远程下线，**操作自己**） | ● | ● | ● | ● | ● | ● |
 | `/system/admins`、`/system/roles`、`/system/menus` | ● | — | — | — | — | — |
 | `/system/op-logs`、`/system/login-logs` | ● | — | — | — | — | ◐ |
 | `/system/dicts` | ● | — | — | — | — | ◐ |
@@ -4111,7 +4426,9 @@
 | `/cms/**`（Banner/公告/客服/协议） | ● | ● | ◐（敏感词库） | — | — | ◐ |
 | `/dashboard/overview`、`sales-trend` | ● | ● | ◐ | ◐ | ◐ | ◐ |
 | `/dashboard/patrol`（巡场看板） | ● | ● | ◐ | ◐ | —（V13 已收回） | ◐ |
+| `/dashboard/mobile`（移动端聚合首屏，**逐块裁剪**） | ● | ● | ◐ | ◐ | ◐（仅个人块，实际不调用） | ◐ |
 | `/common/upload`、`messages`、`export-tasks` | ● | ● | ● | ● | ● | ◐ |
+| `/app/version`（**放行**：登录前强制升级检查） | ● | ● | ● | ● | ● | ● |
 
 ### 7.2 关键权限标识清单（`adm:{模块}:{动作}`）
 
@@ -4144,10 +4461,10 @@
 | 角色编码 | 角色 | 权限包（要点） |
 |---|---|---|
 | `SUPER_ADMIN` | 超级管理员 | `is_super = 1`，鉴权链直接放行全部（不查 `perms`）；拥有含 `adm:verify:revoke`、`adm:user:realname:reveal` 的全部权限 |
-| `OPERATOR` | 运营 | `adm:event:*`（**不含 `adm:event:review`** —— 活动审核仅超管可用，运营可建活动与提交审核）、`adm:tickettype:*`、`adm:order:close`、`adm:order:export`、`adm:refund:first-review`、`adm:verify:revoke`、`adm:verify:view:all`、`adm:pass:scan`、`adm:pass:identity`、`adm:signup:*`（受限）、`adm:message:*`、`adm:marketing:*`、`adm:cms:*`、`adm:report:sales`、`adm:report:verify`、`adm:dashboard:*`；**不含** `adm:refund:final-review`、`adm:user:realname:view/reveal`、`adm:system:*` |
+| `OPERATOR` | 运营 | `adm:event:*`（**不含 `adm:event:review`** —— 活动审核仅超管可用，运营可建活动与提交审核）、`adm:tickettype:*`、`adm:order:close`、`adm:order:export`、`adm:refund:first-review`、`adm:verify:revoke`、`adm:verify:view:all`、`adm:pass:scan`、`adm:pass:identity`、**`adm:pass:apply:list` / `adm:pass:apply:detail` / `adm:pass:audit`（V5 补授，运营可审申证）**、`adm:signup:*`（受限）、`adm:message:*`、`adm:marketing:*`、`adm:cms:*`、`adm:report:sales`、`adm:report:verify`、`adm:dashboard:*`；**不含** `adm:refund:final-review`、`adm:user:realname:view/reveal`、`adm:system:*`。V5 补授时**连带补了**「志愿者管理」的 DIR 2016 与 MENU 2244/2245（只给 BUTTON 不给导航 = 权限点有了但没入口） |
 | `AUDITOR` | 审核员 | `adm:signup:view/item/audit/material:download/checkin`、`adm:message:view/audit/report`、`adm:message:sensitive`（受限）、`adm:user:view`、`adm:dashboard:view`；**不含**实名查看/明文 |
 | `FINANCE` | 财务 | `adm:order:view/export`、`adm:refund:view/first-review/final-review/execute`、`adm:report:sales/session/refund/verify/reconcile/export`、`adm:tickettype:view`、`adm:user:view/realname:view/realname:reveal`、`adm:user:realname:audit`；**不含**活动/票种写操作、`adm:verify:revoke` |
-| `VERIFIER` | 核销员 | 仅 `adm:verify:scan`、`adm:verify:view`（**无 `adm:verify:view:all`，核销记录只看得到自己的**）、`adm:pass:scan`（通行证只查身份，**仅脱敏**）；**无 `adm:verify:revoke` / `adm:pass:identity`**；**V13 已收回 `adm:dashboard:patrol` 巡场看板**；菜单级仅可见「核销管理」 |
+| `VERIFIER` | 核销员 | 仅 `adm:verify:scan`、`adm:verify:view`（**无 `adm:verify:view:all`，核销记录只看得到自己的**）、`adm:pass:scan`（通行证只查身份，**仅脱敏**）、`adm:verify:revoke:apply`（V3，撤销申请发起）；**无 `adm:verify:revoke` / `adm:pass:identity`**；**V13 已收回 `adm:dashboard:patrol` 巡场看板**；**V5 已收回 `adm:signup:checkin`（志愿者签到归超管/运营，连带回收「报名管理」DIR 2007 与 MENU 2216~2218）**；菜单级仅可见「核销管理」 |
 | `VIEWER` | 只读观察者 | 各业务模块 `*:view` 只读权限 + `adm:dashboard:view`；**无任何写权限、无任何导出权限**（`adm:*:export` 全部不授予）；**V14 已从 VIEWER 收回 `adm:verify:view`，「核销管理」模块整体不可见** —— 核销记录只给超管 / 运营 / 核销员 |
 
 ### 7.4 需二次确认 / 二次授权的接口（安全强化）
