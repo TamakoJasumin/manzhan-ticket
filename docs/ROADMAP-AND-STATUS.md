@@ -185,15 +185,20 @@
 | 管理端后端 | 152 端点 / 22 Controller；3 条 P0 硬缺口（REF-05 / RPT-03 / RPT-04）**全部同源支付未接入** |
 | 定时任务 | **7/14** 已落地（`e4210f5` 4 个真机验证 + `c9f7bf0` D7 三任务）；剩余 7 个（api-c 5 + admin 2，均依赖支付或报表表） |
 
+> 📌 **2026-10-21 复测**：本表「真实功能缺口 14 条」已过期 —— D2/D3/D4/D5 共 13 个 UI 入口落地后，前端无入口的功能点剩 **3 个**（REF-05 人工重试 / RPT-03、RPT-04 对账），且均阻塞于微信支付。后端管理端现为 **27 Controller / 178 映射**，前端 **46 个业务页**，契约唯一编号 **157**。
+
 ---
 
-## 二、已完成批次（D0 ~ D2）
+## 二、已完成批次（D0 ~ D5）
 
 | 批次 | 提交 | 内容 | 证据 |
 |---|---|---|---|
 | D0 文档收口 | manzhan-ticket `95fc481` | 阻断项三态化 / 审计补注 / 看板复测 / 契约 144→149 索引同步 | 过期表述 grep 0 残留；12 份文档链接 0 死链 |
 | D1 工程债清零 | admin-web `74e7b92` | 3 hooks + 2 死导出 + 空 glob；5 个死按钮；build 并入 typecheck | 死代码 grep 0；gate:local + build 通过 |
 | D2 活动域 4 入口 | admin-web `4d7aa72` + manzhan-ticket `7f3ad01` | EVT-12/13 审核链 + TT-09/10 排序与批量；**连带修复 remark 溢出 bug** | 本地起服务全链路实测（见下） |
+| D3 留言域 4 入口 | admin-web `0b2a0f1` | 举报列表/处置（MSG-07/08）+ 官方回复（MSG-09）+ 置顶（MSG-10）；留言审核与举报分 Tab | 9 端点 OpenAPI 实测在库；`GET /message/reports` 返回 2 条待处置；`gate:local` 三绿 |
+| D4 报名域 2 入口 | admin-web `0b2a0f1` | 批量审核（SIG-10，41023 部分失败明细落表）+ 异步导出（SIG-11） | 实测 41023 返回 failList；导出任务 41 行 SUCCESS，csv 下载 200 / 8989 字节 |
+| D5 三域 3 入口 | admin-web `0b2a0f1` | TKT-05 转让记录（票券展开内）+ USER-02 用户概览 + COM-03 导出任务中心（新菜单） | 转让记录返回 1 条 PENDING；用户详情含 stats；导出台账可按类型/状态筛 |
 
 > 📌 **D2 后续**：`feat/p0-2-verify-and-jobs` 已合入 main 并推送（admin-web `e5d0a76`、manzhan-ticket `f3943ec`，三仓均 ahead 0）。
 > 📌 **D2 抓到的真 bug**（已修 `7f3ad01`）：EVT-13「审核通过」第三笔留痕必炸 500 —— `event.remark` 为 VARCHAR(255) 而 `appendReason` 无长度控制。静态审查发现不了，是真实环境验收暴露的。
@@ -201,9 +206,13 @@
 
 ---
 
-## 三、剩余批次（D3 ~ D6、D8）
+## 三、剩余批次（D6、D8）
 
-### D3 · 留言域 4 个 UI 入口（MSG-07/08/09/10）
+> ✅ **D3 / D4 / D5 已于 2026-10-21 落地**（admin-web `0b2a0f1`），三节保留原文备查；
+> 完成证据见 §二 对应行。其中 D4/D5 顺带修复了「导出 csv 下载 401」的既有缺陷
+> （`window.open` 不带 Authorization 头 → 改 blob 下载，实测带 token 200 / 不带 401）。
+
+### D3 · 留言域 4 个 UI 入口（MSG-07/08/09/10）✅ 已完成（`0b2a0f1`）
 
 | 项 | 内容 |
 |---|---|
@@ -214,7 +223,7 @@
 | 验收 | 4 端点有 UI 入口且走真实 API；`gate:local` pass；实测留证：处置一条举报（IGNORE/HIDE/BAN 各试一）、回复一条留言、置顶后再取消，列表状态实时刷新 |
 | 停止点 | 任一端点 5xx 或 id 语义串位 → 修复后重验，不带病进下一批 |
 
-### D4 · 报名域 2 个 UI 入口（SIG-10/11）
+### D4 · 报名域 2 个 UI 入口（SIG-10/11）✅ 已完成（`0b2a0f1`）
 
 | 项 | 内容 |
 |---|---|
@@ -224,7 +233,7 @@
 | 验收 | 批量审核弹窗（意见必填）+ 导出可触发；实测留证：批量通过/驳回若干条、导出一份；**导出文件落盘验证等 D5 的 COM-03 落地后闭环** |
 | 停止点 | 同 D3 |
 
-### D5 · 票券/用户/系统域 3 个 UI 入口（TKT-05 / USER-02 / COM-03）
+### D5 · 票券/用户/系统域 3 个 UI 入口（TKT-05 / USER-02 / COM-03）✅ 已完成（`0b2a0f1`）
 
 | 项 | 内容 |
 |---|---|
@@ -239,7 +248,7 @@
 | 项 | 内容 |
 |---|---|
 | 目标 | 富文本降级 / logo 外链两个残留 |
-| 内容 | ① `src/views/event/edit` 富文本编辑器替换纯 textarea（实测 2026-10-12 仍是 `a-textarea`）<br>② `src/views/login` logo 本地化（实测 2026-10-12 仍外链 `p3-armor.byteimg.com`，既是 UX 残留也是供应链/可用性风险） |
+| 内容 | ① `src/views/event/edit` 富文本编辑器替换纯 textarea —— ❌ **仍未做**（2026-10-21 复测仍是 `a-textarea` 3 处）。**落地前须先定 C 端渲染方式**：小程序正文用 `<text>` 展示，存 HTML 会露出标签，需同步改 `<rich-text>`，属跨端改动<br>② `src/views/login` logo 本地化 ✅ **已完成**（2026-10-12 B5，`@/assets/logo.png`） |
 | ~~③ MSG-05 敏感词导入~~ | ✅ **已完成（2026-10-12 实测）**：`src/views/message/sensitive/index.vue` 已调 `importSensitiveWords`（API `src/api/signup.ts:259`），导入弹窗 + 表单 + 提交链路齐备 |
 | 验收 | 无死按钮；logo 无外链；富文本可保存富格式 |
 | 停止点 | 同 D3 |
@@ -4660,8 +4669,8 @@ storage key 集中定义 · 敏感数据仅渲染 `*_mask` · Long 前端按 str
 | 35 | C-035 | GET /api/refunds/{id} | refund.detail → GET /refunds/{id} | ✅ |
 | 36 | C-036 | GET /api/passes | pass.list → GET /passes | ✅ |
 | 37 | C-037 | GET /api/passes/{id} | pass.detail → GET /passes/{id} | ✅ |
-| 38 | C-038 | POST /api/pass-applies | pass.apply → POST /pass-applies | ✅ |
-| 39 | C-039 | GET /api/pass-applies | pass.applies → GET /pass-applies | ✅ |
+| 38 | C-038 | POST /api/pass-applies | —（端点与 `pass.apply` 于 2026-10-20 删除） | ❌ 改由报名审核自动发证 |
+| 39 | C-039 | GET /api/pass-applies | —（端点、`pass.applies`、`pages/pass/applies` 于 2026-10-21 一并删除） | ❌ 进度并入 `pages/volunteer/profile`，走 `GET /volunteer/pass-applies` |
 | 40 | C-040 | POST /api/transfers | transfer.initiate → POST /transfers | ✅ |
 | 41 | C-041 | GET /api/transfers/{id} | transfer.detail → GET /transfers/{id} | ✅ |
 | 42 | C-042 | POST /api/transfers/{id}/claim | transfer.claim → POST /transfers/{id}/claim | ✅ |
@@ -4687,7 +4696,7 @@ storage key 集中定义 · 敏感数据仅渲染 `*_mask` · Long 前端按 str
 | C-107 | POST /redeem | order.js | ✅ |
 | C-108 | POST /messages/{id}/report | message.js | ✅ |
 | C-109 | GET /my/messages | message.js | ✅ |
-| C-110 | POST /pass-applies/{id}/resubmit | pass.js | ✅ |
+| C-110 | POST /pass-applies/{id}/resubmit | —（端点与 `pass.resubmit` 于 2026-10-20 删除） | ❌ 退回重提并入 `submitApply` |
 | C-111 | DELETE /transfers/{id} | transfer.js | ✅ |
 | C-112 | GET /my/transfers | transfer.js | ✅ |
 | C-113 | GET /orders/{id}/pay-status | pay.js | ✅ |

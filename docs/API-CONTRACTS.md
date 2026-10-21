@@ -5230,8 +5230,8 @@ sequenceDiagram
 | **J. 通行证** | | | | | | | |
 | API-C-036 | GET | `/api/passes` | 我的通行证列表 | ME-009 ★ | P1★ | Y | N |
 | API-C-037 | GET | `/api/passes/{id}` | 通行证详情（含核验二维码） | ME-009 ★ | P1★ | Y | N |
-| API-C-038 | POST | `/api/pass-applies` | 通行证申请提交 | ME-009 ★ | P1★ | Y | **Y** |
-| API-C-039 | GET | `/api/pass-applies` | 我的通行证申请列表 | ME-009 ★ | P1★ | Y | N |
+| API-C-038 | POST | `/api/pass-applies` | 通行证申请提交 ❌ 已删除（2026-10-20） | ME-009 ★ | P1★ | Y | **Y** |
+| API-C-039 | GET | `/api/pass-applies` | 我的通行证申请列表 ❌ 已删除（2026-10-21） | ME-009 ★ | P1★ | Y | N |
 | **K. 转让** | | | | | | | |
 | API-C-040 | POST | `/api/transfers` | 发起票券转让 | ME-012 ★ | P1★ | Y | **Y** |
 | API-C-041 | GET | `/api/transfers/{id}` | 转让详情（领取页） | ME-012 ★ | P1★ | Y | N |
@@ -8322,7 +8322,8 @@ Authorization: Bearer <accessToken>
 > 留一条后门；而且它的 `passType` 白名单已收窄为单值 `VOLUNTEER`，与
 > `/api/volunteer/pass-apply` 完全重复。
 >
-> 历史申请单不受影响：`GET /api/pass-applies`（API-C-039）仍可查询。
+> 历史申请单不受影响：数据仍在 `pass_apply` 表，管理端审核台
+> （`GET /api/admin/pass-applies`）可查；C 端查询出口见 API-C-039 说明。
 >
 > 本节以下内容仅作**历史契约留档**，不再有效。
 
@@ -8408,13 +8409,26 @@ X-Idempotency-Key: 4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f9a
 
 ---
 
-#### API-C-039 我的通行证申请列表
+#### API-C-039 我的通行证申请列表（**2026-10-21 已删除**）
+
+> ❌ **端点已移除**：`GET /api/pass-applies` 不再存在，小程序 `services/pass.js#applies`
+> 与页面 `pages/pass/applies` 同步删除 —— 申证进度并入 `pages/volunteer/profile`
+> 的「免票申证」分区，改走 `GET /api/volunteer/pass-applies`（API-VOL-C-04，
+> 同一领域方法 `PassService#pageApplies`，passType 写死 `VOLUNTEER`）。
+>
+> 删除理由：`pass_apply` 与 `signup_record` 已实质合流 —— 报名联动发证
+> （`PassIssueService#issueForSignup`）恒 `passApplyId=null`，**不写申请行**，
+> 于是 pass_apply 只剩「老志愿者逐届申领免票入场」一条活路。通用版端点留着
+> 只会让人误以为系统仍有「通用申证」能力，而写入口（C-038）早在 10-20 已删除。
+>
+> 本节以下内容仅作**历史契约留档**，不再有效。
 
 | 项 | 内容 |
 |---|---|
 | 接口编号 | API-C-039 |
 | 名称 | 我的通行证申请列表 |
 | 方法 + 路径 | `GET /api/pass-applies` |
+| 现役替代 | `GET /api/volunteer/pass-applies`（API-VOL-C-04） |
 | 需求编号 | ME-009 |
 | 业务规则 | `pass_apply.audit_status`：`PENDING`/`APPROVED`/`RETURNED`/`REJECTED`；索引 `idx_pa_user_type_event` |
 | 鉴权 | 需登录 |
