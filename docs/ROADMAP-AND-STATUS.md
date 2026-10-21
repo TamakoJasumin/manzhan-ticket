@@ -720,13 +720,14 @@ grep -rn "qrcode\|QRCode\|canvas" pages/ components/ | wc -l
 
 ### 🔴 D2｜定时任务 0/14，状态机在生产永不流转
 
-> ✅ **2026-10-12 后续更新（`e4210f5`）**：本节「0/14」结论**已部分过期**。现已落地 **4/14**
-> （order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳）并真机验证，
-> 超时关单、票券过期、库存对账三条高危流转已激活；`SchedulingConfig` 也已加上
-> `@EnableScheduling` + `@ConditionalOnProperty` 分档开关。剩余 10 个未实现
-> （api-c 5：order-pay-query / event-finish / signup-notify / transfer-expire / order-completed-batch；
-> admin 5：refund-query / pay-reconcile / report-precompute / admin-log-archive / signup-item-close）。
-> 下文保留原始实测记录供追溯。
+> ✅ **2026-10-21 再次更新**：本节「0/14」结论已多轮过期。截至当日 §9 已落地 **8/14** ——
+> api-c 4（`order-timeout-close` / `ticket-expire` / `stock-reconcile` / `transfer-expire`）、
+> api-admin 4（`refund-retry` / `report-precompute` / `admin-log-archive` / `signup-item-close`）。
+> 其中 `transfer-expire` 于 2026-10-21 补位（`TransferExpireJob` 调度壳 +
+> `TransferService.expireOverdue` 条件更新加固，本地冒烟通过：过期 PENDING 单翻 EXPIRED、
+> 原票回 UNUSED、并发下已领取单不被覆写）。剩余 6 个：api-c 的 `order-pay-query` /
+> `event-finish` / `signup-notify` / `order-completed-batch`，api-admin 的 `refund-query` /
+> `pay-reconcile`。本节下文保留原始实测记录供追溯。
 
 **文档**：`BUSINESS-RULES.md` §9 定义 14 个任务；`ARCHITECTURE.md` §8 分配归属（api-c 8 / admin 6）。
 **实测**：`@Scheduled` 全项目 **3 处命中，全部在 Javadoc 注释里**；两个 `SchedulingConfig.java` 是**空类体**，注释自认：
@@ -2533,27 +2534,27 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 
 ## 4. 定时任务对照表
 
-**实测：全项目 `@Scheduled` 方法数 = 0**（已排除注释与 Javadoc 中的 `@Scheduled` 字样——两处 `SchedulingConfig.java` 仅在注释里提及）。`BUSINESS-RULES.md §9` 定义 **14** 个任务，**实现率 0%**。
+> ⚠️ **本表为 2026-10-12 前的原始实测快照**；下方「实现状态」列已按 **2026-10-21 代码实测**刷新（`@Scheduled` 有效方法 = api-c 4 + api-admin 5；另 `file-object-gc` 非 §9 项）。`BUSINESS-RULES.md §9` 定义 **14** 个任务，**已落地 8/14**。
 
 | # | 任务名 | 归属服务 | 频率 | 实现状态 | 依赖微信 |
 |---|---|---|---|---|---|
-| 1 | `order-timeout-close` | api-c | 每 1 分钟 | ❌ 缺失 | 否 |
+| 1 | `order-timeout-close` | api-c | 每 1 分钟 | ✅ 已落地（2026-10-12） | 否 |
 | 2 | `order-pay-query` | api-c | 每 2 分钟 | ❌ 缺失 | 是 |
-| 3 | `ticket-expire` | api-c | 每小时 | ❌ 缺失 | 否 |
+| 3 | `ticket-expire` | api-c | 每小时 | ✅ 已落地（2026-10-12） | 否 |
 | 4 | `event-finish` | api-c | 每小时 | ❌ 缺失 | 否 |
 | 5 | `signup-notify` | api-c | 每 5 分钟 | ❌ 缺失 | 是 |
-| 6 | `transfer-expire` | api-c | 每 10 分钟 | ❌ 缺失 | 否 |
-| 7 | `stock-reconcile` | api-c | 每 5 分钟 | ❌ 缺失 | 否 |
-| 8 | `refund-retry` | api-admin | 每 5 分钟 | ❌ 缺失 | 是 |
+| 6 | `transfer-expire` | api-c | 每 10 分钟 | ✅ 已落地（2026-10-21，`TransferExpireJob` + `expireOverdue` 条件更新加固，本地冒烟通过） | 否 |
+| 7 | `stock-reconcile` | api-c | 每 5 分钟 | ✅ 已落地（2026-10-12） | 否 |
+| 8 | `refund-retry` | api-admin | 每 5 分钟 | ✅ 已落地（2026-10-12） | 是 |
 | 9 | `refund-query` | api-admin | 每 10 分钟 | ❌ 缺失 | 是 |
 | 10 | `pay-reconcile` | api-admin | 每日 03:00 | ❌ 缺失 | 是 |
-| 11 | `report-precompute` | api-admin | 每日 04:00 | ❌ 缺失 | 否 |
-| 12 | `admin-log-archive` | api-admin | 每月 1 日 | ❌ 缺失 | 否 |
-| 13 | `signup-item-close` | api-admin | 每小时 | ❌ 缺失 | 否 |
+| 11 | `report-precompute` | api-admin | 每日 04:00 | ✅ 已落地（2026-10-12） | 否 |
+| 12 | `admin-log-archive` | api-admin | 每月 1 日 | ✅ 已落地（2026-10-12） | 否 |
+| 13 | `signup-item-close` | api-admin | 每小时 | ✅ 已落地（2026-10-12） | 否 |
 | 14 | `order-completed-batch` | api-c | 每小时 | ❌ 缺失 | 否 |
 
-**汇总**：api-c 应落 **8** 个（T05）、api-admin 应落 **6** 个（T04），当前均为 **0**。
-锁 key 前缀 `biz:lock:job:` 与开关 `manzhan.job.enabled` 的约定已写入 `BUSINESS-RULES.md §9` 通用约定，但**代码中无对应实现**（`SchedulingConfig.java` 仅有注释说明，无 `@EnableScheduling` 生效逻辑）。
+**汇总（2026-10-21 实测）**：api-c 已落 **4/8**（`order-timeout-close` / `ticket-expire` / `stock-reconcile` / `transfer-expire`），api-admin 已落 **4/6**（`refund-retry` / `report-precompute` / `admin-log-archive` / `signup-item-close`），§9 合计 **8/14**。剩余 6 个：api-c 的 `order-pay-query` / `event-finish` / `signup-notify` / `order-completed-batch`，api-admin 的 `refund-query` / `pay-reconcile`（后三项依赖微信支付 / 订阅消息）。
+锁 key 前缀 `biz:lock:job:` 与开关 `manzhan.job.enabled` **已落地**：两端 `SchedulingConfig` 均有 `@EnableScheduling` + `@ConditionalOnProperty(manzhan.job.enabled=true)`，任务统一走 `JobLockGuard`；shared 默认 `false`，仅 prod / remote 分档置 `true`。
 
 ---
 
