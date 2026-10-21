@@ -1,0 +1,158 @@
+[
+  {
+    "key": "u01",
+    "label": "晚",
+    "targetId": "9010000000000000001",
+    "nickname": "晚晴不晚"
+  },
+  {
+    "key": "u02",
+    "label": "南",
+    "targetId": "9010000000000000002",
+    "nickname": "南舟"
+  },
+  {
+    "key": "u03",
+    "label": "一",
+    "targetId": "9010000000000000003",
+    "nickname": "一只白团子"
+  },
+  {
+    "key": "u04",
+    "label": "清",
+    "targetId": "9010000000000000004",
+    "nickname": "清和"
+  },
+  {
+    "key": "u05",
+    "label": "小",
+    "targetId": "9010000000000000005",
+    "nickname": "小薛不吃香菜"
+  },
+  {
+    "key": "u06",
+    "label": "亦",
+    "targetId": "9010000000000000006",
+    "nickname": "亦航"
+  },
+  {
+    "key": "u07",
+    "label": "照",
+    "targetId": "9010000000000000007",
+    "nickname": "照野"
+  },
+  {
+    "key": "u08",
+    "label": "宋",
+    "targetId": "9010000000000000008",
+    "nickname": "宋辞辞"
+  },
+  {
+    "key": "u09",
+    "label": "时",
+    "targetId": "9010000000000000009",
+    "nickname": "时安"
+  },
+  {
+    "key": "u10",
+    "label": "斯",
+    "targetId": "9010000000000000010",
+    "nickname": "斯年"
+  },
+  {
+    "key": "u11",
+    "label": "白",
+    "targetId": "9010000000000000011",
+    "nickname": "白鹿殿下"
+  },
+  {
+    "key": "u12",
+    "label": "知",
+    "targetId": "9010000000000000012",
+    "nickname": "知微姐姐"
+  },
+  {
+    "key": "u13",
+    "label": "延",
+    "targetId": "9010000000000000013",
+    "nickname": "延川"
+  },
+  {
+    "key": "u14",
+    "label": "元",
+    "targetId": "9010000000000000014",
+    "nickname": "元夕"
+  },
+  {
+    "key": "u15",
+    "label": "昭",
+    "targetId": "9010000000000000015",
+    "nickname": "昭昭"
+  },
+  {
+    "key": "u16",
+    "label": "越",
+    "targetId": "9010000000000000016",
+    "nickname": "越越"
+  },
+  {
+    "key": "u17",
+    "label": "微",
+    "targetId": "9010000000000000017",
+    "nickname": "微尘"
+  },
+  {
+    "key": "u18",
+    "label": "听",
+    "targetId": "9010000000000000018",
+    "nickname": "听澜"
+  },
+  {
+    "key": "u19",
+    "label": "拾",
+    "targetId": "9010000000000000019",
+    "nickname": "拾光"
+  },
+  {
+    "key": "u20",
+    "label": "万",
+    "targetId": "9010000000000000020",
+    "nickname": "万里无云"
+  },
+  {
+    "key": "admin-01",
+    "label": "O",
+    "targetId": "9029000000000000001",
+    "username": "operator01"
+  },
+  {
+    "key": "admin-02",
+    "label": "A",
+    "targetId": "9029000000000000002",
+    "username": "auditor01"
+  },
+  {
+    "key": "admin-03",
+    "label": "F",
+    "targetId": "9029000000000000003",
+    "username": "finance01"
+  },
+  {
+    "key": "admin-04",
+    "label": "V",
+    "targetId": "9029000000000000004",
+    "username": "verifier01"
+  },
+  {
+    "key": "admin-05",
+    "label": "V",
+    "targetId": "9029000000000000005",
+    "username": "viewer01"
+  },
+  {
+    "key": "admin-06",
+    "label": "O",
+    "targetId": "9029000000000000006",
+    "username": "operator02"
+  }
+]

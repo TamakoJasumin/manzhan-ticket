@@ -148,3 +148,7 @@ __pycache__/
 # 正式产物在 scripts/images/{banner,cover,detail,ui,visual}（要入库，供上传脚本直接消费）；
 # _build/ 是按 UI 稿复刻的对照截图，跑一次就重生成，不入库。
 /scripts/images/_build/
+# _gen/ 是多模态模型直出的原始文件（文件名带时间戳，仅作再生成前的对照）；
+# _prev/ 是覆盖前的上一版图（回滚用）。两者都不入库。
+/scripts/images/_gen/
+/scripts/images/_prev/
