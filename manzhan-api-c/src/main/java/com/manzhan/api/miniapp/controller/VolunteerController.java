@@ -50,7 +50,7 @@ import java.util.List;
  */
 @RestController
 @RequestMapping("/api/volunteer")
-@Tag(name = "志愿者档案", description = "我的志愿者档案 / 可申证活动 / 提交申证 / 申证进度")
+@Tag(name = "志愿者档案", description = "我的志愿者档案 / 可申证活动 / 提交申证 / 申证进度 / 出勤档案")
 public class VolunteerController {
 
     /** 志愿者申证幂等场景名（键 {@code c:idem:volunteer-apply:{userId}:{key}}）。 */
@@ -158,7 +158,13 @@ public class VolunteerController {
         return trimmed.length() > 64 ? trimmed.substring(0, 64) : trimmed;
     }
 
-    /** 我的志愿者申证进度（API-C-039 的 VOLUNTEER 过滤视图）。 */
+    /**
+     * 我的志愿者申证进度（API-C-039 的 VOLUNTEER 过滤视图）。
+     *
+     * <p>2026-10-21 起这是 C 端<b>唯一</b>的申证记录出口：原 {@code pages/pass/applies}
+     * 撤页，进度并入 {@code pages/volunteer/profile}。通用的 {@code GET /api/pass-applies}
+     * 仍存在但已无前端调用（历史数据 / 客服查询用）。
+     */
     @GetMapping("/pass-applies")
     @Operation(summary = "我的志愿者申证进度",
             description = "等价 GET /pass-applies?passType=VOLUNTEER；auditStatus 可选")

@@ -1,13 +1,11 @@
 package com.manzhan.api.miniapp.controller;
 
 import com.manzhan.api.miniapp.dto.PageVo;
-import com.manzhan.api.miniapp.dto.pass.PassApplyVo;
 import com.manzhan.api.miniapp.dto.pass.PassDetailVo;
 import com.manzhan.api.miniapp.dto.pass.PassVo;
 import com.manzhan.api.miniapp.security.CSecurityUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.R;
-import com.manzhan.domain.ticket.model.PassApplyListItem;
 import com.manzhan.domain.ticket.model.PassDetailView;
 import com.manzhan.domain.ticket.model.PassListItem;
 import com.manzhan.domain.ticket.service.PassService;
@@ -20,18 +18,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 通行证查询接口（契约 §5.10 API-C-036 / 037 / 039）。
+ * 通行证查询接口（契约 §5.10 API-C-036 / API-C-037，均只读）。
  *
- * <p><b>★ 2026-10-20 起本类只读</b>：
+ * <p><b>★ 本类只读，且只剩「查我的证」两件事</b>：
  * <ul>
  *   <li>{@code POST /api/pass-applies}（API-C-038 自助申证）与
- *       {@code POST /api/pass-applies/{id}/resubmit}（API-C-110 退回重提）<b>已删除</b>；
- *   </li>
- *   <li>删除理由：COSER / 官方摄影师改由「报名审核通过自动发证」，
+ *       {@code POST /api/pass-applies/{id}/resubmit}（API-C-110 退回重提）
+ *       <b>2026-10-20 已删除</b> —— 理由：COSER / 官方摄影师改由「报名审核通过自动发证」，
  *       老志愿者观众证走 {@code POST /api/volunteer/pass-apply}，
- *       C 端已无任何入口会调用这两个写接口 —— 留着等于给「绕过报名拿证」留后门；</li>
- *   <li>保留 {@code GET /api/pass-applies}：用户仍能查看申证记录与审核结果
- *       （历史数据 + VOLUNTEER 当前进度）。</li>
+ *       留下写接口等于给「绕过报名拿证」留后门；</li>
+ *   <li>{@code GET /api/pass-applies}（API-C-039 我的申证记录）<b>2026-10-21 已删除</b> ——
+ *       理由：申证记录页 {@code pages/pass/applies} 撤页，进度并入志愿者档案页
+ *       {@code pages/volunteer/profile}，C 端唯一出口是
+ *       {@code GET /api/volunteer/pass-applies}（同一领域方法
+ *       {@code PassService#pageApplies}，passType 写死 VOLUNTEER）。
+ *       通用版留着只会让人误以为系统仍有「通用申证」能力，而写入口早已不存在。</li>
  * </ul>
  *
  * <p><b>状态是独立三值</b>（UNUSED / EXPIRED / VOIDED），<b>没有 USED</b>：
@@ -39,7 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api")
-@Tag(name = "通行证", description = "我的通行证 / 通行证详情 / 申证记录（均只读）")
+@Tag(name = "通行证", description = "我的通行证 / 通行证详情（均只读）")
 public class PassController {
 
     private final PassService passService;
@@ -87,37 +88,12 @@ public class PassController {
                 view.physicalPassNo(), view.entryCredentialNote()));
     }
 
-    /**
-     * API-C-039：我的通行证申请记录。
-     *
-     * <p>只读：新申请只可能来自 {@code POST /api/volunteer/pass-apply}（档案页逐届申证）。
-     */
-    @GetMapping("/pass-applies")
-    @Operation(summary = "我的通行证申请记录",
-            description = "auditStatus 可选；canResubmit 保留字段但 C 端已无重提入口")
-    public R<PageVo<PassApplyVo>> myApplies(@RequestParam(required = false) String auditStatus,
-                                            @RequestParam(required = false) String passType,
-                                            PageQuery query) {
-        var page = passService.pageApplies(CSecurityUtils.currentUserId(), auditStatus,
-                passType, query);
-        return R.ok(PageVo.of(page.getRecords().stream()
-                .map(PassController::toApplyVo).toList(),
-                page.getTotal(), page.getCurrent(), page.getSize()));
-    }
-
     // ==================== 转换 ====================
 
     private static PassVo toVo(PassListItem p) {
         return new PassVo(p.passId(), p.passNo(), p.passType(), p.passTypeName(),
                 p.eventId(), p.eventTitle(), p.eventCoverUrl(), p.orgName(), p.realnameMask(),
                 p.validStart(), p.validEnd(), p.status(), p.statusText(), p.actions());
-    }
-
-    private static PassApplyVo toApplyVo(PassApplyListItem a) {
-        return new PassApplyVo(a.passApplyId(), a.applyNo(), a.passType(), a.passTypeName(),
-                a.eventId(), a.eventTitle(), a.auditStatus(), a.auditStatusText(),
-                a.auditOpinion(), a.returnCount(), a.canResubmit(), a.passId(),
-                a.auditTime(), a.submitTime());
     }
 
     /** 事件 ID 的宽松解析（非数字时按「不筛选」处理，避免 40002 卡住前端）。 */
