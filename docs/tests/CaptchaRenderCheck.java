@@ -13,7 +13,7 @@ import java.util.Base64;
  * 运行：javac CaptchaRenderCheck.java && java CaptchaRenderCheck
  */
 public class CaptchaRenderCheck {
-    private static final char[] ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ".toCharArray();
+    private static final char[] ALPHABET = "0123456789".toCharArray();
     private static final int CODE_LENGTH = 4;
     private static final int WIDTH = 220;
     private static final int HEIGHT = 88;

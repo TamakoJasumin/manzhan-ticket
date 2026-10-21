@@ -39,8 +39,8 @@ import java.util.UUID;
 @Service
 public class CaptchaService {
 
-    /** 去掉易混淆字符（0/O、1/I/l），降低人工识别错误率 */
-    private static final char[] ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ".toCharArray();
+    /** 纯数字验证码：0~9 标准数字集（含 0、1） */
+    private static final char[] ALPHABET = "0123456789".toCharArray();
 
     /**
      * 验证码长度：6 → <b>4</b>（2026-10-16 裁决改回）。
