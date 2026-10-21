@@ -1,6 +1,7 @@
 package com.manzhan.domain.ticket.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.constant.RedisPrefix;
@@ -323,9 +324,29 @@ public class TransferService {
     }
 
     /**
-     * 转让超时失效（定时任务 {@code transfer-expire} 调用）。
+     * 转让超时失效（由定时任务 {@code transfer-expire} 调用，见
+     * {@code manzhan-api-c} 的 {@code TransferExpireJob}；BUSINESS-RULES §9 第 6 项，每 10 分钟）。
      *
-     * @return 本次失效的单数
+     * <p><b>判定口径</b>：{@code status=PENDING AND expire_time < now}。{@code expire_time}
+     * 在发起时写入（= {@code initiate_time + transfer.expire_hours}，默认 24 小时），
+     * 与 §9 表述的 {@code now > created_at + transfer_expire_hours} 等价；
+     * {@code expire_time} 列 NOT NULL，不存在「漏扫」问题。
+     *
+     * <p><b>★ 为什么必须条件更新（{@code WHERE status='PENDING'}）</b>：
+     * 本批单扫出之后、逐条更新之前，领取可能刚好成功（{@code PENDING → CLAIMED}）。
+     * 若用 {@code updateById} 无条件覆写，会把已 {@code CLAIMED} 的单<b>改回 EXPIRED</b> ——
+     * 状态机被污染，且领取人的幂等判定（{@code claim()} 里的 {@code CLAIMED + toUserId}）随之失效。
+     * 条件更新命中 0 行即说明并发下已被领取 / 取消，属正常竞态，跳过即可。
+     *
+     * <p><b>票券回退</b>：{@link TicketMapper#cancelTransferring} 内已带
+     * {@code WHERE status='TRANSFERRING'}，已被领取（{@code TRANSFERRED}）或已回退的票券不会被误改；
+     * {@code operatorId} 传 {@code null} 表示系统触发（与 {@code OrderTimeoutCloseJob} 的
+     * {@code closeOrder(null, ...)} 同 Convention）。
+     *
+     * <p><b>为什么固定取第 1 批（≤ 200 条）、不翻页</b>：本方法会改变被扫描数据的状态，
+     * 翻页会导致结果集前移、<b>漏掉整批未处理的单</b>（分页漂移）；剩余由下一轮继续。
+     *
+     * @return 本次失效的单数（被并发领取 / 取消而跳过的不计入）
      */
     @Transactional
     public int expireOverdue() {
@@ -336,8 +357,21 @@ public class TransferService {
                         .last("LIMIT 200"));
         int count = 0;
         for (TransferRecord record : overdue) {
-            record.setStatus(TransferRecord.STATUS_EXPIRED);
-            transferRecordMapper.updateById(record);
+            // ★ 条件更新：只有当前仍是 PENDING 才会被翻（§9 第 6 项「条件更新」）。
+            //   扫出本批后、更新前，领取可能刚好成功 —— 无条件覆写会把已 CLAIMED 的单
+            //   改回 EXPIRED（详见方法 Javadoc）。updated_by 置 null = 系统触发。
+            int rows = transferRecordMapper.update(null,
+                    new LambdaUpdateWrapper<TransferRecord>()
+                            .eq(TransferRecord::getId, record.getId())
+                            .eq(TransferRecord::getStatus, TransferRecord.STATUS_PENDING)
+                            .set(TransferRecord::getStatus, TransferRecord.STATUS_EXPIRED)
+                            .set(TransferRecord::getUpdatedBy, null));
+            if (rows == 0) {
+                // 已被领取 / 取消 / 失效：并发下的正常竞态，不是失败
+                log.debug("转让单状态已变更，跳过超时失效：transferId={}", record.getId());
+                continue;
+            }
+            // 原票券回 UNUSED（mapper 内已带 WHERE status='TRANSFERRING' 条件保护）
             ticketMapper.cancelTransferring(record.getTicketId(), null);
             count++;
         }
