@@ -104,7 +104,7 @@ server:
   # 默认只听本机回环（生产铁律：管理端不对公网直开，唯一入口是 Nginx/面板反代）。
   # 可用 SERVER_ADDRESS 覆盖：Docker 部署时必须设 0.0.0.0
   # —— 容器内的 127.0.0.1 是容器自己的回环，宿主/端口映射访问不到（2026-10-19 部署时踩坑预埋）。
-  address: ${SERVER_ADDRESS:127.0.0.1}
+  address: ${SERVER_ADDRESS:0.0.0.0}
   servlet:
     encoding:
       charset: UTF-8
