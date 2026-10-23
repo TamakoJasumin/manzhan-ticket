@@ -19,6 +19,7 @@
 
 | 日期 | 变更 | 影响面 |
 |---|---|---|
+| 2026-10-23 | **§9 定时任务补齐 2 项（10/14）**：`event-finish`（到期活动 ON_SALE/OFF_SHELF → FINISHED + 未核销票券置 EXPIRED + PAID 订单批次置 COMPLETED + 清浏览缓存）与 `order-completed-batch`（票券全部终态且仍 PAID → 置 COMPLETED + finish_time）落地，两者共用 `OrderService#completeTerminalOrders` 同一完成判定；新增 api-c 集成测试（`EventFinishJobTest` / `OrderCompletedBatchJobTest`，@SpringBootTest + @Transactional 零数据痕迹，3 用例全绿）。剩余 4 个任务全部阻塞微信支付资质。测试类发现并修复「测试夹具 @Configuration 被应用组件扫描扫入导致 WxProperties 双 Bean」的坑（`WxAuthProviderRealTest` 移出 `com.manzhan.api.miniapp` 扫描包树） | `manzhan-domain`：`OrderService#completeTerminalOrders`、新增 `EventFinishService`；`manzhan-api-c`：新增 `EventFinishJob`/`OrderCompletedBatchJob`、`SchedulingConfig` 注释回填、测试目录重组（`miniapptest` 包） |
 | 2026-10-20 | **报名 → 通行证打通（原 V7，已并入基线）**：报名项新增 `grant_pass_type`，COSER/摄影师报名审核通过即发证；执勤志愿者签到后发 `STAFF`；`VOLUNTEER` 收窄为「老志愿者非执勤观众入场」，仍走逐届申证 + 运营审核（守卫升级为 ACTIVE + SENIOR + 本届非执勤）。同步新增管理端「通行证发放记录」页与申证统计条。小程序「申请通行证」弹层下线 | `V1__baseline.sql`（V2~V7 全部并入，迁移目录重新收敛为单文件）、`SignupService`/`SignupSubmitService`/`PassService`/`VolunteerProfileService`/`PassApplyAdminService`；管理端新增 `views/volunteer/pass-list`；小程序 `pages/pass/list` 只读 |
 | 2026-10-20 | **实体证制卡（系统打印二维码）+ 废弃代码清理**：`GET/POST /api/admin/passes/*/card` 由服务端 ZXing 渲染 `qr_token` 为 PNG，管理端 A4 排版打印；删除 C 端自助申证端点（`POST /pass-applies`、`/{id}/resubmit`）及整条材料链路，「退回后重提」合并进 `submitApply` 的唯一入口 | `PassCardService`/`PassCardQrRenderer`（api-admin）；`PassController` 转只读；`PassService` 532→441 行；小程序 `services/pass.js` 精简 |
 
@@ -2534,14 +2535,14 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 
 ## 4. 定时任务对照表
 
-> ⚠️ **本表为 2026-10-12 前的原始实测快照**；下方「实现状态」列已按 **2026-10-21 代码实测**刷新（`@Scheduled` 有效方法 = api-c 4 + api-admin 5；另 `file-object-gc` 非 §9 项）。`BUSINESS-RULES.md §9` 定义 **14** 个任务，**已落地 8/14**。
+> ⚠️ **本表为 2026-10-12 前的原始实测快照**；下方「实现状态」列已按 **2026-10-23 代码实测**刷新（`@Scheduled` 有效方法 = api-c 6 + api-admin 5；另 `file-object-gc` 非 §9 项）。`BUSINESS-RULES.md §9` 定义 **14** 个任务，**已落地 10/14**。
 
 | # | 任务名 | 归属服务 | 频率 | 实现状态 | 依赖微信 |
 |---|---|---|---|---|---|
 | 1 | `order-timeout-close` | api-c | 每 1 分钟 | ✅ 已落地（2026-10-12） | 否 |
 | 2 | `order-pay-query` | api-c | 每 2 分钟 | ❌ 缺失 | 是 |
 | 3 | `ticket-expire` | api-c | 每小时 | ✅ 已落地（2026-10-12） | 否 |
-| 4 | `event-finish` | api-c | 每小时 | ❌ 缺失 | 否 |
+| 4 | `event-finish` | api-c | 每小时 | ✅ 已落地（2026-10-23，`EventFinishService` + `EventFinishJob`：到期活动置 FINISHED + 未核销票券置 EXPIRED + PAID 订单批次置 COMPLETED + 清浏览缓存；集成测试 3 用例全绿） | 否 |
 | 5 | `signup-notify` | api-c | 每 5 分钟 | ❌ 缺失 | 是 |
 | 6 | `transfer-expire` | api-c | 每 10 分钟 | ✅ 已落地（2026-10-21，`TransferExpireJob` + `expireOverdue` 条件更新加固，本地冒烟通过） | 否 |
 | 7 | `stock-reconcile` | api-c | 每 5 分钟 | ✅ 已落地（2026-10-12） | 否 |
@@ -2551,9 +2552,9 @@ C 端（小程序后端）**尚未开工任何接口层**：契约 43 条接口�
 | 11 | `report-precompute` | api-admin | 每日 04:00 | ✅ 已落地（2026-10-12） | 否 |
 | 12 | `admin-log-archive` | api-admin | 每月 1 日 | ✅ 已落地（2026-10-12） | 否 |
 | 13 | `signup-item-close` | api-admin | 每小时 | ✅ 已落地（2026-10-12） | 否 |
-| 14 | `order-completed-batch` | api-c | 每小时 | ❌ 缺失 | 否 |
+| 14 | `order-completed-batch` | api-c | 每小时 | ✅ 已落地（2026-10-23，`OrderCompletedBatchJob` + `OrderService#completeTerminalOrders`：票券全部终态且仍 PAID → 置 COMPLETED + finish_time；与 event-finish 共用同一判定；零票订单守卫） | 否 |
 
-**汇总（2026-10-21 实测）**：api-c 已落 **4/8**（`order-timeout-close` / `ticket-expire` / `stock-reconcile` / `transfer-expire`），api-admin 已落 **4/6**（`refund-retry` / `report-precompute` / `admin-log-archive` / `signup-item-close`），§9 合计 **8/14**。剩余 6 个：api-c 的 `order-pay-query` / `event-finish` / `signup-notify` / `order-completed-batch`，api-admin 的 `refund-query` / `pay-reconcile`（后三项依赖微信支付 / 订阅消息）。
+**汇总（2026-10-23 实测）**：api-c 已落 **6/8**（`order-timeout-close` / `ticket-expire` / `stock-reconcile` / `transfer-expire` / `event-finish` / `order-completed-batch`），api-admin 已落 **4/6**（`refund-retry` / `report-precompute` / `admin-log-archive` / `signup-item-close`），§9 合计 **10/14**。剩余 4 个：api-c 的 `order-pay-query` / `signup-notify`，api-admin 的 `refund-query` / `pay-reconcile` —— **全部依赖微信支付 / 订阅消息**，阻塞于外部资质（商户号 + 订阅消息模板），见本篇 §四-4 全局外部依赖清单。
 锁 key 前缀 `biz:lock:job:` 与开关 `manzhan.job.enabled` **已落地**：两端 `SchedulingConfig` 均有 `@EnableScheduling` + `@ConditionalOnProperty(manzhan.job.enabled=true)`，任务统一走 `JobLockGuard`；shared 默认 `false`，仅 prod / remote 分档置 `true`。
 
 ---

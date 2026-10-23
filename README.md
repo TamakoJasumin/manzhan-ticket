@@ -215,7 +215,7 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 
 ## 八、状态
 
-> 📌 **快照日期 2026-10-12，2026-10-14 复核刷新**，依据 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第四篇实测。
+> 📌 **快照日期 2026-10-12，2026-10-23 复核刷新**，依据 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第四篇实测。
 > ⚠️ **两套完成度口径必须分开报**：「代码完成度」= 存在性；「可用完成度」= 真实环境验证过。**严禁混用。**
 
 | 阶段 | 代码完成度 | 可用完成度 |
@@ -226,8 +226,8 @@ npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 | 管理端前端（35 页零壳子） | ✅ 100% | 🟢 85~90% |
 | 小程序前端（19 页） | ✅ 100% | 🔴 62%（61 处 mock 未回收、回归未跑） |
 | 支付与资金链路 | 🟡 SDK 已接入 | 🔴 真实起调 0（商户号材料未到位） |
-| 定时任务 | 7/14 | 🟢 7/14（4 个高危已激活） |
-| 测试 | 🔴 2~5% | 🔴 2~5% |
+| 定时任务 | 10/14 | 🟢 10/14（`event-finish` / `order-completed-batch` 于 2026-10-23 落地并有集成测试；剩余 4 个全部阻塞微信支付 / 订阅消息资质） |
+| 测试 | 🔴 2~5% | 🟢 api-c 新增 event-finish / order-completed-batch 全上下文集成测试（3 用例，@Transactional 零数据痕迹）；整体覆盖率仍低 |
 
 ### 上线阻断项（2026-10-14 复核）
 

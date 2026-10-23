@@ -23,6 +23,8 @@ import com.manzhan.domain.ticket.entity.Ticket;
 import com.manzhan.domain.ticket.mapper.TicketMapper;
 import com.manzhan.domain.user.entity.User;
 import com.manzhan.domain.user.mapper.UserMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,10 +36,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -54,6 +58,8 @@ import java.util.stream.Collectors;
  */
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     /** ORD-05 差异类型：订单已支付但无支付成功流水 */
     public static final String DIFF_ORDER_WITHOUT_PAYMENT = "ORDER_WITHOUT_PAYMENT";
@@ -522,5 +528,105 @@ public class OrderService {
         // 优惠券回滚（BR-COUPON-007）：订单关闭后释放券（未过期回 UNUSED / 已过期置 EXPIRED）
         couponDeductService.rollbackByOrder(order.getId(), reason);
         return order;
+    }
+
+    // ==================== 批次完成（§9 第 14 项 order-completed-batch / 第 4 项 event-finish） ====================
+
+    /**
+     * 阻断订单完成的票券状态：还有这两种状态的票，订单就不能判「完成」。
+     *
+     * <ul>
+     *   <li>{@code UNUSED}：未核销（含 VIP 票部分入场、{@code used_count < entry_limit} 的口径）；</li>
+     *   <li>{@code TRANSFERRING}：转让进行中（票券冻结，归属未定，结果取决于领取 / 取消 / 超时）。</li>
+     * </ul>
+     * 其余四种（{@code USED} / {@code EXPIRED} / {@code VOIDED} / {@code TRANSFERRED}）均为终态。
+     */
+    private static final List<String> OPEN_TICKET_STATUSES =
+            List.of(Ticket.STATUS_UNUSED, Ticket.STATUS_TRANSFERRING);
+
+    /**
+     * 批次完成订单：订单下票券<b>全部终态</b>且订单仍 {@code PAID} → 置 {@code COMPLETED}
+     * 并写 {@code finish_time}（BUSINESS-RULES §2.1 / §3.1.2；§9 第 14 项
+     * {@code order-completed-batch}；第 4 项 {@code event-finish} 的
+     * 「{@code PAID} 订单批次置 {@code COMPLETED}」副作用<b>复用同一判定</b>，
+     * 两个入口对「什么叫完成」必须同口径，否则同一张订单会被两个任务判出两种结果）。
+     *
+     * <h3>为什么不在 SQL 里做 NOT EXISTS，而是「查票 → Java 分组 → 逐条条件更新」</h3>
+     * <ol>
+     *   <li>逐条条件更新（{@code WHERE id=? AND status='PAID'}）是幂等与并发安全的核心：
+     *      重复执行第二次匹配 0 行；管理员同一时刻的其它流转（如退款置 {@code REFUND_APPLYING}）
+     *      也只有一方能改成功，不会把已退款的单覆写回 {@code COMPLETED}；</li>
+     *   <li>{@code ticket} 上有 {@code idx_ticket_order (order_id)}，按批 {@code IN} 取
+     *      （orderId, status）两列的代价可控；</li>
+     *   <li>SQL 子查询写法（{@code UPDATE order ... NOT EXISTS (SELECT ... FROM ticket)}）
+     *      调试与执行计划都不透明，且与既有任务的条件更新范式不一致。</li>
+     * </ol>
+     *
+     * <h3>「PAID 却零票券」的订单：跳过并告警，绝不自动判完成</h3>
+     * <p>{@code PayService} 出票与置 {@code PAID} 同事务，正常不存在这种单；
+     * 一旦出现即是数据异常。「全部终态」在零票时 vacuously 成立，但把异常单
+     * 自动判完成会掩盖问题（用户看到「已完成」却一张票都没有）。
+     * 故显式守卫：只完成<b>至少有一张票且无进行中票</b>的订单。
+     *
+     * <h3>事务粒度</h3>
+     * <p>本方法<b>不声明</b> {@code @Transactional}：每条 UPDATE 独立提交
+     * （§9「单条处理独立事务，避免大批量长事务锁表」）。中途失败时，
+     * 已完成的订单保持完成（幂等，下轮不重复改），未完成的下轮重扫。
+     * 被 {@code event-finish} 在单活动事务内调用时，则自然并入该事务一同提交/回滚。
+     *
+     * @param candidateOrderIds 候选订单 ID（调用方负责初筛，通常为 {@code status='PAID'} 的一批）；
+     *                           方法内部仍会以条件更新复核状态
+     * @return 实际置为 {@code COMPLETED} 的订单数
+     */
+    public int completeTerminalOrders(Collection<Long> candidateOrderIds) {
+        if (candidateOrderIds == null || candidateOrderIds.isEmpty()) {
+            return 0;
+        }
+        List<Long> ids = candidateOrderIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        LocalDateTime now = LocalDateTime.now();
+        int completed = 0;
+        for (int from = 0; from < ids.size(); from += CHUNK_SIZE) {
+            List<Long> chunk = ids.subList(from, Math.min(from + CHUNK_SIZE, ids.size()));
+            // 一次取回本批订单的全部票券（只查两列），在 Java 侧分组：
+            //   hasTickets —— 至少一张票（排除零票异常单）；
+            //   openOrders —— 含 UNUSED / TRANSFERRING（未完成，直接排除）。
+            Set<Long> hasTickets = new HashSet<>();
+            Set<Long> openOrders = new HashSet<>();
+            for (Ticket ticket : ticketMapper.selectList(new LambdaQueryWrapper<Ticket>()
+                    .select(Ticket::getOrderId, Ticket::getStatus)
+                    .in(Ticket::getOrderId, chunk))) {
+                if (ticket.getOrderId() == null) {
+                    continue;
+                }
+                hasTickets.add(ticket.getOrderId());
+                if (OPEN_TICKET_STATUSES.contains(ticket.getStatus())) {
+                    openOrders.add(ticket.getOrderId());
+                }
+            }
+            for (Long orderId : chunk) {
+                if (openOrders.contains(orderId)) {
+                    continue; // 还有未核销 / 转让中的票：留待下一轮收敛
+                }
+                if (!hasTickets.contains(orderId)) {
+                    log.warn("PAID 订单未关联任何票券，跳过批次完成（疑似数据异常，需人工排查）：orderId={}", orderId);
+                    continue;
+                }
+                int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                        .eq(Order::getId, orderId)
+                        .eq(Order::getStatus, Order.STATUS_PAID)
+                        .set(Order::getStatus, Order.STATUS_COMPLETED)
+                        .set(Order::getFinishTime, now)
+                        .set(Order::getUpdatedBy, null));
+                if (rows > 0) {
+                    completed++;
+                }
+                // rows == 0：扫描后、更新前状态已被其它流转改变（并发竞态），
+                // 不是失败，静默跳过即可（与 TicketExpireJob / TransferService 同口径）
+            }
+        }
+        return completed;
     }
 }

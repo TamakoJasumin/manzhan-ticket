@@ -1,5 +1,6 @@
-package com.manzhan.api.miniapp.integration.wx;
+package com.manzhan.api.miniapptest.integration.wx;
 
+import com.manzhan.api.miniapp.integration.wx.WxAuthProviderReal;
 import com.manzhan.domain.config.WxProperties;
 import com.manzhan.domain.integration.wx.WxAuthProvider;
 import org.junit.jupiter.api.Assertions;
@@ -26,6 +27,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>用 {@link ApplicationContextRunner} 而非 {@code @SpringBootTest}：
  * 断言 bean 装配与启动失败不需要数据源 / Redis，runner 纯内存、秒级。
+ *
+ * <p>⚠️ <b>为什么本类住在 {@code miniapptest} 而不是 {@code miniapp} 包</b>（2026-10-23）：
+ * 本类携带 {@link Providers} 这个 {@code @Configuration}（内含
+ * {@code @EnableConfigurationProperties(WxProperties.class)}）。而
+ * {@code MiniAppApplication} 的 {@code @ComponentScan} 基包是
+ * {@code com.manzhan.api.miniapp} —— 测试类目录同样在测试 classpath 上，
+ * 一旦本类住在被扫描的包树下，{@code Providers} 会被当成正式配置类扫进
+ * <b>任何一个</b> {@code @SpringBootTest} 的上下文，与 {@code WxProperties}
+ * 自带的 {@code @Component} 注册撞车（{@code No qualifying bean ... found 2}），
+ * 让全上下文集成测试全部起不来。测试夹具类必须住在扫描基包之外，
+ * 这是 api-c 加第一条全上下文集成测试时踩出来的坑。
  */
 class WxAuthProviderRealTest {
 
