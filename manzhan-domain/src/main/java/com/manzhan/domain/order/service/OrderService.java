@@ -8,6 +8,7 @@ import com.manzhan.common.core.PageResult;
 import com.manzhan.common.constant.GlobalConstants;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
+import com.manzhan.domain.crypto.SensitiveCrypto;
 import com.manzhan.domain.event.service.StockService;
 import com.manzhan.domain.marketing.service.CouponDeductService;
 import com.manzhan.domain.order.entity.Order;
@@ -102,6 +103,7 @@ public class OrderService {
     private final UserMapper userMapper;
     private final StockService stockService;
     private final CouponDeductService couponDeductService;
+    private final SensitiveCrypto sensitiveCrypto;
 
     public OrderService(OrderMapper orderMapper,
                         OrderItemMapper orderItemMapper,
@@ -110,7 +112,8 @@ public class OrderService {
                         TicketMapper ticketMapper,
                         UserMapper userMapper,
                         StockService stockService,
-                        CouponDeductService couponDeductService) {
+                        CouponDeductService couponDeductService,
+                        SensitiveCrypto sensitiveCrypto) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
@@ -119,20 +122,60 @@ public class OrderService {
         this.userMapper = userMapper;
         this.stockService = stockService;
         this.couponDeductService = couponDeductService;
+        this.sensitiveCrypto = sensitiveCrypto;
     }
 
     // ==================== 查询（ORD-01/02） ====================
 
-    /** ORD-01：订单分页（多条件）。 */
+    /**
+     * ORD-01：订单分页（多条件）。
+     *
+     * <p>保留这份 9 参重载只为不打断既有调用方（{@code ReportController#sessions} 等）；
+     * 手机号检索见 {@link #pageOrders(String, Long, Long, String, String, LocalDateTime,
+     * LocalDateTime, Long, Long, String, PageQuery)}。
+     */
     public Page<Order> pageOrders(String orderNo, Long userId, Long eventId, String status,
                                   String payType, LocalDateTime startTime, LocalDateTime endTime,
                                   Long minAmount, Long maxAmount, PageQuery query) {
+        return pageOrders(orderNo, userId, eventId, status, payType, startTime, endTime,
+                minAmount, maxAmount, null, query);
+    }
+
+    /**
+     * ORD-01：订单分页（多条件 + 手机号）。
+     *
+     * <p><b>为什么手机号只能精确匹配</b>：{@code user.phone_cipher} 是 AES-GCM 密文，
+     * 无法 LIKE；检索走 {@code user.phone_hash} = {@code HMAC-SHA256(domain + 手机号)}，
+     * 哈希是单向的，只有「输入完整明文 → 算出同一个 hash」这一条路。
+     * 因此前端必须传<b>完整 11 位手机号</b>，脱敏串（{@code 138****8888}）和
+     * 后四位模糊匹配都查不到 —— 这不是实现偷懒，是加密存储的必然结果。
+     *
+     * <p><b>双域兼容</b>：运行时唯一写入口是 {@code UserAccountService#bindPhone}，
+     * 用 {@link SensitiveCrypto#HASH_DOMAIN_PHONE}（{@code "phone"}）；而 2026-10-23 重建的
+     * 演示数据集（1 万用户）由脚本按 {@code "phone:"} 生成。两个值一起 IN，
+     * 既不用重灌演示库，也不影响真实库（真实库只会命中前者）。
+     *
+     * <p><b>查无此人时返回空页</b>，<b>不能</b>回落成「不加条件」：那等于把全量订单
+     * 送给一个查不到人的输入框，是最危险的一种「友善降级」。
+     *
+     * @param phone 完整手机号（可含空格）；空白 = 不做手机号过滤
+     */
+    public Page<Order> pageOrders(String orderNo, Long userId, Long eventId, String status,
+                                  String payType, LocalDateTime startTime, LocalDateTime endTime,
+                                  Long minAmount, Long maxAmount, String phone, PageQuery query) {
         LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<>();
         if (orderNo != null && !orderNo.isBlank()) {
             wrapper.eq(Order::getOrderNo, orderNo);
         }
         if (userId != null) {
             wrapper.eq(Order::getUserId, userId);
+        }
+        if (phone != null && !phone.isBlank()) {
+            List<Long> ownerIds = userIdsByPhoneHash(phone);
+            if (ownerIds.isEmpty()) {
+                return Page.of(query.normalizedPageNum(), query.normalizedPageSize());
+            }
+            wrapper.in(Order::getUserId, ownerIds);
         }
         if (eventId != null) {
             wrapper.eq(Order::getEventId, eventId);
@@ -158,6 +201,24 @@ public class OrderService {
         wrapper.orderByDesc(Order::getCreatedAt).orderByDesc(Order::getId);
         return orderMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
+    }
+
+    /**
+     * 手机号 → 归属用户 id（HMAC 精确匹配；双域兼容见 {@link #pageOrders} 注释）。
+     *
+     * <p>只 select {@code id}：本方法的目的仅是拿到过滤条件，不需要把用户行读进内存，
+     * 更不应该顺手把 {@code phone_cipher} 带到调用栈上层。
+     */
+    private List<Long> userIdsByPhoneHash(String phone) {
+        String normalized = phone.replaceAll("\\s", "");
+        String current = sensitiveCrypto.hash(normalized, SensitiveCrypto.HASH_DOMAIN_PHONE);
+        String legacy = sensitiveCrypto.hash(normalized, SensitiveCrypto.HASH_DOMAIN_PHONE_LEGACY);
+        return userMapper.selectList(new LambdaQueryWrapper<User>()
+                        .select(User::getId)
+                        .in(User::getPhoneHash, List.of(current, legacy)))
+                .stream()
+                .map(User::getId)
+                .toList();
     }
 
     /** 批量回填用户昵称 / 脱敏手机号，key = userId。 */

@@ -43,8 +43,14 @@ public class UserAccountService {
     /** 用户展示 ID 长度（{@code user_no VARCHAR(20)}，留足余量） */
     private static final int USER_NO_LENGTH = 11;
 
-    /** 手机号摘要的域标识（同一明文在不同业务域下摘要不同，避免跨库碰撞比对） */
-    private static final String PHONE_HASH_DOMAIN = "phone";
+    /**
+     * 手机号摘要的域标识（同一明文在不同业务域下摘要不同，避免跨库碰撞比对）。
+     *
+     * <p>2026-10-24 起指向 {@link SensitiveCrypto#HASH_DOMAIN_PHONE}（值为 {@code "phone"}）：
+     * 本类的 {@code bindPhone} 是 {@code user.phone_hash} 的<b>唯一写入点</b>，
+     * 常量散落在两处时任何人都可能只改一处，导致手机号检索静默失效。
+     */
+    private static final String PHONE_HASH_DOMAIN = SensitiveCrypto.HASH_DOMAIN_PHONE;
 
     /** 报名提醒设置的 Redis TTL（与「订阅授权一次性」语义匹配，不设永久） */
     private static final java.time.Duration REMIND_TTL = java.time.Duration.ofDays(180);

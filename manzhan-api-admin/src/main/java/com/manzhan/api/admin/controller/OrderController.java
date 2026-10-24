@@ -48,7 +48,8 @@ import java.util.stream.Collectors;
  * ORD-03 {@code POST /{id}/close}、ORD-04 {@code POST /export}、
  * ORD-05 {@code GET /reconcile}。ORD-04 与本类其他路径不重叠，无 Ambiguous mapping。
  *
- * <p>ORD-06 备注（P2）随订单详情编辑落地。phone 检索需 HMAC 密钥，暂未开放。
+ * <p>ORD-06 备注（P2）随订单详情编辑落地。phone 检索自 2026-10-24 起开放：
+ * 走 {@code user.phone_hash} 的 HMAC 精确匹配（需完整 11 位明文，脱敏串查不到）。
  *
  * <p>⚠️ {@code order} 是 MySQL 保留字：{@link Order} 实体已用
  * {@code @TableName("`order`")} 处理，MyBatis-Plus 生成的 SQL 自动带反引号；
@@ -87,10 +88,13 @@ public class OrderController {
     /** ORD-01 订单列表（多条件；昵称/脱敏手机号回填）。 */
     @GetMapping("/list")
     @PreAuthorize("@admAuth.has('adm:order:view')")
-    @Operation(summary = "订单列表", description = "orderNo 精确 / status / eventId / 金额区间（分）/ 时间范围；phone 检索待 HMAC 落地")
+    @Operation(summary = "订单列表",
+            description = "orderNo 精确 / phone 完整手机号（HMAC 精确匹配）/ status / eventId / "
+                    + "金额区间（分）/ 时间范围")
     public R<PageResult<Map<String, Object>>> list(
             @RequestParam(required = false) String orderNo,
             @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) String phone,
             @RequestParam(required = false) Long eventId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String payType,
@@ -102,7 +106,7 @@ public class OrderController {
             @RequestParam(required = false) Long maxAmount,
             PageQuery query) {
         var page = orderService.pageOrders(orderNo, userId, eventId, status, payType,
-                startTime, endTime, minAmount, maxAmount, query);
+                startTime, endTime, minAmount, maxAmount, phone, query);
         List<Order> records = page.getRecords();
         Map<Long, User> users = orderService.usersByIds(
                 records.stream().map(Order::getUserId).toList());
@@ -135,12 +139,90 @@ public class OrderController {
         return R.ok(PageResult.of(list, page.getTotal(), page.getCurrent(), page.getSize()));
     }
 
-    /** ORD-02 订单详情（聚合）。 */
+    /**
+     * ORD-02 订单详情（聚合）。
+     *
+     * <p><b>出参经白名单投影</b>（2026-10-24）：{@code orderService.orderDetail} 直出
+     * {@code Ticket} / {@code PaymentRecord} 实体，其中
+     * <ul>
+     *   <li>{@code Ticket.qrToken} —— 票券<b>真签名</b>，拿去就能生成可核销二维码；</li>
+     *   <li>{@code PaymentRecord.openid / callbackContent / notifyId} ——
+     *       微信用户标识与支付回调原文（PII）。</li>
+     * </ul>
+     * 安卓值班台（「我要查 → 订单查询」）接入后，等价于「人手一台能出码的设备」，
+     * 故在此统一剔除。管理端 web 只用 {@code transactionId}（微信交易号），字段是子集，行为不变。
+     */
     @GetMapping("/{id}")
     @PreAuthorize("@admAuth.has('adm:order:view')")
-    @Operation(summary = "订单详情", description = "一次返回 order/items/payments/tickets/refunds/timeline")
+    @Operation(summary = "订单详情",
+            description = "一次返回 order/items/payments/tickets/refunds/timeline；"
+                    + "票券不含 qrToken、支付流水不含 openid 与回调原文")
     public R<Map<String, Object>> detail(@PathVariable Long id) {
-        return R.ok(orderService.orderDetail(id));
+        return R.ok(redactAggregate(orderService.orderDetail(id)));
+    }
+
+    /**
+     * 订单详情聚合体的出参投影：只剔敏感字段，不改结构、不改字段名。
+     *
+     * <p>刻意<b>不</b>改成「白名单重建每个实体」：管理端 web 已经按当前字段集写了
+     * 类型定义（{@code api/order.ts}），重建白名单等于把两侧耦合拉满，
+     * 后续后端加一个展示字段就要同步改前端类型。剔除法是单向的 —— 少什么一目了然。
+     */
+    private static Map<String, Object> redactAggregate(Map<String, Object> raw) {
+        Map<String, Object> out = new LinkedHashMap<>(raw);
+
+        // 票券：去掉真签名与签名版本号（客户端要展示的是票号与状态，二维码另走专用出码端点）
+        out.put("tickets", ((List<?>) raw.getOrDefault("tickets", List.of())).stream()
+                .map(o -> {
+                    if (!(o instanceof com.manzhan.domain.ticket.entity.Ticket t)) {
+                        return o;
+                    }
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", t.getId());
+                    m.put("ticketNo", t.getTicketNo());
+                    m.put("userId", t.getUserId());
+                    m.put("orderId", t.getOrderId());
+                    m.put("eventId", t.getEventId());
+                    m.put("sessionId", t.getSessionId());
+                    m.put("ticketTypeName", t.getTicketTypeName());
+                    m.put("sessionName", t.getSessionName());
+                    m.put("ticketCategory", t.getTicketCategory());
+                    m.put("realnameMask", t.getRealnameMask());
+                    m.put("usedCount", t.getUsedCount());
+                    m.put("entryLimit", t.getEntryLimit());
+                    m.put("status", t.getStatus());
+                    m.put("voidReason", t.getVoidReason());
+                    m.put("voidTime", t.getVoidTime());
+                    m.put("firstVerifyTime", t.getFirstVerifyTime());
+                    m.put("usedAt", t.getUsedAt());
+                    m.put("expireTime", t.getExpireTime());
+                    m.put("source", t.getSource());
+                    return (Object) m;
+                })
+                .toList());
+
+        // 支付流水：去掉 openid / 回调原文 / 通知 id（对账只需要商户单号与微信交易号）
+        out.put("payments", ((List<?>) raw.getOrDefault("payments", List.of())).stream()
+                .map(o -> {
+                    if (!(o instanceof com.manzhan.domain.order.entity.PaymentRecord p)) {
+                        return o;
+                    }
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", p.getId());
+                    m.put("orderNo", p.getOrderNo());
+                    m.put("outTradeNo", p.getOutTradeNo());
+                    m.put("transactionId", p.getTransactionId());
+                    m.put("amount", p.getAmount());
+                    m.put("payType", p.getPayType());
+                    m.put("status", p.getStatus());
+                    m.put("tradeState", p.getTradeState());
+                    m.put("bankType", p.getBankType());
+                    m.put("callbackTime", p.getCallbackTime());
+                    return (Object) m;
+                })
+                .toList());
+
+        return out;
     }
 
     /** ORD-03 关闭未支付订单（释放锁定库存）。 */

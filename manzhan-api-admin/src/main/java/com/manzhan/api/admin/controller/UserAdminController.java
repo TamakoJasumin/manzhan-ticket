@@ -12,8 +12,8 @@ import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.model.RealnameAuditItem;
 import com.manzhan.domain.user.model.RealnameRevealView;
 import com.manzhan.domain.admin.service.ExportTaskService;
-import com.manzhan.domain.user.entity.Realname;
 import com.manzhan.domain.user.entity.User;
+import com.manzhan.domain.user.model.RealnameMaskView;
 import com.manzhan.domain.user.model.UserProfileDetail;
 import com.manzhan.domain.user.service.UserAdminService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -82,11 +82,11 @@ public class UserAdminController {
                 page.getCurrent(), page.getSize()));
     }
 
-    /** USER-07 某用户实名列表（脱敏）。 */
+    /** USER-07 某用户实名列表（脱敏投影，无任何密文）。 */
     @GetMapping("/{id}/realnames")
     @PreAuthorize("@admAuth.has('adm:user:realname:view')")
     @Operation(summary = "用户实名列表", description = "仅脱敏形态；明文查看走 /realname/reveal 并留审计")
-    public R<List<Realname>> realnames(@PathVariable Long id) {
+    public R<List<RealnameMaskView>> realnames(@PathVariable Long id) {
         return R.ok(userAdminService.realnamesOf(id));
     }
 

@@ -100,7 +100,18 @@ public class UserAdminService {
         this.sensitiveCrypto = sensitiveCrypto;
     }
 
-    /** USER-01：用户分页（keyword 匹配 userNo/nickname；status 精确）。 */
+    /**
+     * USER-01：用户分页（keyword 匹配 userNo/nickname；status 精确）。
+     *
+     * <p><b>2026-10-24 起列白名单</b>：此前直接 {@code selectPage(wrapper)} 全列查询，
+     * 出参是 {@link User} 实体 —— {@code openid / unionid / phone_cipher / phone_hash}
+     * 会随响应体明文下发（管理端 web 与安卓值班台都吃这个接口）。
+     * 现与 {@link #listForExport} 口径一致：只取展示需要的列，
+     * 从<b>取数源头</b>杜绝密文进报文，而不是靠前端不显示。
+     *
+     * <p>列白名单与 {@code profile(int)} 的详情口径保持一致，避免「列表比详情多出几个字段」
+     * 这种更难发现的不一致。
+     */
     public Page<User> pageUsers(String keyword, String status, PageQuery query) {
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -110,6 +121,10 @@ public class UserAdminService {
         if (status != null && !status.isBlank()) {
             wrapper.eq(User::getStatus, status);
         }
+        wrapper.select(User::getId, User::getUserNo, User::getNickname, User::getAvatarUrl,
+                User::getPhoneMask, User::getStatus, User::getRealnameVerified,
+                User::getRegisterSource, User::getBanReason, User::getBanUntil,
+                User::getLastLoginAt, User::getCreatedAt);
         wrapper.orderByDesc(User::getCreatedAt).orderByDesc(User::getId);
         return userMapper.selectPage(
                 Page.of(query.normalizedPageNum(), query.normalizedPageSize()), wrapper);
@@ -188,11 +203,25 @@ public class UserAdminService {
         return value == null ? "" : value;
     }
 
-    /** USER-07：某用户的实名列表（脱敏）。 */
-    public List<Realname> realnamesOf(Long userId) {
+    /**
+     * USER-07：某用户的实名列表（脱敏）。
+     *
+     * <p><b>2026-10-24 起返回投影而非实体</b>：此前返回 {@code List<Realname>}，
+     * 带 {@code real_name_cipher / id_card_cipher / id_card_hash} 三列密文；
+     * 管理端 web 与安卓端都只读 mask 字段，改投影是纯收敛、无行为变化。
+     * 与 USER-02 详情里的 {@code realnames} 用<b>同一个</b> {@link RealnameMaskView}，
+     * 避免两个接口的实名形态不一样。
+     */
+    public List<RealnameMaskView> realnamesOf(Long userId) {
         requireUser(userId);
         return realnameMapper.selectList(
-                new LambdaQueryWrapper<Realname>().eq(Realname::getUserId, userId));
+                        new LambdaQueryWrapper<Realname>()
+                                .eq(Realname::getUserId, userId)
+                                .orderByDesc(Realname::getIsDefault)
+                                .orderByDesc(Realname::getCreatedAt))
+                .stream()
+                .map(RealnameMaskView::of)
+                .toList();
     }
 
     /** USER-04：封禁 / 解封（NORMAL ↔ BANNED；幂等）。 */

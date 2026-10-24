@@ -149,8 +149,26 @@ public class SensitiveCrypto {
     /** 证件号哈希域（实名唯一约束与限购累计<b>共用</b>同一域，保证限购口径与去重口径一致）。 */
     public static final String HASH_DOMAIN_ID_CARD = "idcard:";
 
-    /** 手机号哈希域。 */
-    public static final String HASH_DOMAIN_PHONE = "phone:";
+    /**
+     * 手机号哈希域（<b>运行时真实写入口径</b>）。
+     *
+     * <p>⚠️ 值刻意<b>不带冒号</b>：{@code UserAccountService#bindPhone} 是 {@code user.phone_hash}
+     * 的唯一写入点，历史上用的是 {@code "phone"}。2026-10-24 收口前本常量误写为 {@code "phone:"}
+     * 且无人引用，若照抄它去查会恒查不到。
+     *
+     * <p>检索侧请用 {@link #HASH_DOMAIN_PHONE} + {@link #HASH_DOMAIN_PHONE_LEGACY} 双值匹配，
+     * 见 {@code OrderService#pageOrders} 的 {@code phone} 参数。
+     */
+    public static final String HASH_DOMAIN_PHONE = "phone";
+
+    /**
+     * 手机号哈希域的<b>历史口径</b>（带冒号）。
+     *
+     * <p>仅 {@code scripts/gen_demo_dataset.py} 早期版本按 {@code "phone:"} 生成过演示数据
+     * （1 万用户），与运行时口径不一致。为免重灌演示库，检索时两值一起匹配；
+     * 脚本已同步修正，新生成的数据只会命中 {@link #HASH_DOMAIN_PHONE}。
+     */
+    public static final String HASH_DOMAIN_PHONE_LEGACY = "phone:";
 
     /**
      * 证件号规范化：去空白 + 转大写。
