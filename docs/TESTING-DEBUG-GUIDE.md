@@ -322,28 +322,29 @@ GET /api/banners
 
 ## 8.5 示例数据：把自己的账号铺满（小程序验收用）
 
-`docs/tests/seed.sql` 是把演示数据铺在 20 个 `oDEMOmanzhan_*` 账号上的，
+演示数据是 `scripts/gen_demo_dataset.py` 批量生成的（1 万个新用户），
 而小程序登录拿的是**你自己的 openid** —— 于是我的票券 / 订单 / 报名全是空的。
 
 ```bash
 cd manzhan-ticket
-python scripts/seed_user_demo.py --target 风            # 昵称或 user.id 都行
-python scripts/seed_user_demo.py --target 风 --dry-run  # 只生成 SQL 不执行
+python scripts/gen_demo_dataset.py --seed-me 风            # 昵称或 user.id 都行
 ```
 
-它按「一个状态至少一条」从演示账号挑样本**整单克隆**到目标账号（演示账号不受影响，可重复跑）：
+它按「一个状态至少一条」为目标账号现造一套样本（同一账号可反复跑，自带幂等清理）：
 
 | 表 | 覆盖 |
 |---|---|
 | `order` | PENDING_PAY / PAID / COMPLETED / CLOSED / REFUND_APPLYING / REFUNDED |
-| `ticket` | UNUSED / USED / EXPIRED / TRANSFERRING / TRANSFERRED / VOIDED |
-| `signup_record` | PENDING / APPROVED / RETURNED / REJECTED（含签到与材料） |
-| `coupon_grant` | UNUSED / USED / EXPIRED / VOIDED |
-| `pass` / `pass_apply` | 6 类证件 + 4 种审核态 |
-| 其他 | 转让记录 / 购物车 / 志愿者档案与出勤 / 实名 / 活动留言 |
+| `ticket` | UNUSED / USED / EXPIRED / TRANSFERRING / VOIDED |
+| `refund_apply` | APPLIED / FAILED / REFUNDED |
+| `signup_record` | APPROVED / PENDING（含签到、志愿者档案与出勤） |
+| `coupon_grant` | UNUSED / USED / EXPIRED |
+| `pass` / `pass_apply` | 3 类证件 + 3 种审核态 |
 
-生成的 SQL 落在 `docs/tests/seed-user-<userId>.sql`，可提交、可回放。
-⚠️ 新数据主键从 `5e18` 起，和 `seed.sql` 的 `9.0xE17` 段不冲突。
+主键按账号分块：`5e18 + (uid % 10000) × 1e12`，与主数据集的 `3.0xx × 1e15` 不冲突。
+
+> 旧脚本 `scripts/seed_user_demo.py` 与 `docs/tests/seed*.sql` 已于 2026-10-23 删除，
+> 由 `gen_demo_dataset.py` 取代。完整数据说明见 `docs/tests/DEMO-DATASET.md`。
 
 ## 9. 维护规则
 

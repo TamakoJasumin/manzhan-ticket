@@ -100,7 +100,9 @@
 | 路径 | 内容 |
 |---|---|
 | `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | **唯一 SQL 初始化文件**：43 张表权威 DDL + 全部种子数据 |
-| `docs/tests/seed.sql` | 开发库种子脚本（演示数据 + 运营/核销员账号 + CMS 验证数据，**仅本地库**，严禁进生产） |
+| `docs/tests/seed_demo_data.sql` | **唯一 SQL 填充文件**：1 万用户示例数据（约 31MB，gitignore，由 `scripts/gen_demo_dataset.py` 生成；说明见 `docs/tests/DEMO-DATASET.md`） |
+| `scripts/gen_demo_dataset.py` | 示例数据生成器（`--reset --scale --apply --verify --stats --seed-me`） |
+| `scripts/reseed_demo.ps1` | 一键重灌（备份 → 生成 → 导入 → 42 项校验 → 清 Redis） |
 | `reinit-db.ps1` | 一键重建本地库（DROP → CREATE → 执行基线） |
 | `docs/archive/` | 归档区：`legacy/`（已并入主文档的旧稿 + 类图时序图）、`root/`（容器根目录的中间产物与专项分析） |
 | `docs/screenshots/` | 竞品界面截图（第三方，仅内部留档；**仓库 private，随仓入库**） |

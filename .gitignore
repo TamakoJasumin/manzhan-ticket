@@ -123,6 +123,11 @@ uploads/
 docs/_audit_out/
 docs/_audit_*.py
 
+# gen_demo_dataset.py 产出的填充数据 SQL（约 31MB，一条命令即可重新生成）。
+# 仓库里 SQL 只有两份：初始化 V1__baseline.sql（入 git）+ 本填充文件（不入 git）。
+# 生成：python scripts/gen_demo_dataset.py --apply   （或 scripts/reseed_demo.ps1）
+docs/tests/seed_demo_data.sql
+
 # ============ 小程序前端已拆为独立仓库 ============
 # 2026-10-08 起 manzhan-miniapp/ 迁出为平级独立仓库：
 # https://github.com/TamakoJasumin/manzhan-miniapp

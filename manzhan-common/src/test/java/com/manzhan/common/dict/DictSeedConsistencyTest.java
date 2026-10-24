@@ -32,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>{@code docs/ARCHITECTURE.md} 第二篇·数据模型 §6（原 ARCHITECTURE.md（数据模型篇），声称「唯一权威定义」，64 组 / 230 项）；</li>
  *   <li>{@code V1__baseline.sql}（当时只种了 pass_type 一组，{@code is_system = 0}）；</li>
- *   <li>{@code docs/tests/seed.sql}（原 demo-seed-full.sql，另种 5 组，自承「便于管理端字典管理页有数据」）。</li>
+ *   <li>{@code docs/tests/seed.sql}（原 demo-seed-full.sql，另种 5 组，自承「便于管理端字典管理页有数据」；
+ *       ⚠️ 该文件已于 2026-10-23 删除，字典种子现唯一来自 {@code V1__baseline.sql}）。</li>
  * </ul>
  * 前端则另有 {@code status-map.ts}（502 行 / 18 组硬编码）与小程序
  * {@code constants/enums.js}（34 组硬编码）两份，已实测到的漂移包括
