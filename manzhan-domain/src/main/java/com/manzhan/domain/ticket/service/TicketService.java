@@ -68,6 +68,18 @@ public class TicketService {
     /** TKT-01：票券分页（多条件；状态筛选含 EXPIRED/VOIDED 独立项）。 */
     public Page<Ticket> pageTickets(String ticketNo, Long userId, Long eventId, Long sessionId,
                                     String status, PageQuery query) {
+        return pageTickets(ticketNo, userId, eventId, sessionId, null, status, query);
+    }
+
+    /**
+     * 票券分页（TKT-01）。
+     *
+     * <p>★ 2026-10-27（B1-a）：新增 {@code ticketTypeId} 过滤 —— 看板「票种表现表」的
+     * 下钻入口需要它。演示 6 个参数的重载而不是改原签名，是为了不动既有调用方
+     * （核销/补发链路也在用）。
+     */
+    public Page<Ticket> pageTickets(String ticketNo, Long userId, Long eventId, Long sessionId,
+                                    Long ticketTypeId, String status, PageQuery query) {
         LambdaQueryWrapper<Ticket> wrapper = new LambdaQueryWrapper<>();
         if (ticketNo != null && !ticketNo.isBlank()) {
             wrapper.eq(Ticket::getTicketNo, ticketNo);
@@ -80,6 +92,9 @@ public class TicketService {
         }
         if (sessionId != null) {
             wrapper.eq(Ticket::getSessionId, sessionId);
+        }
+        if (ticketTypeId != null) {
+            wrapper.eq(Ticket::getTicketTypeId, ticketTypeId);
         }
         if (status != null && !status.isBlank()) {
             wrapper.eq(Ticket::getStatus, status);

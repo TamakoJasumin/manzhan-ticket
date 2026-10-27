@@ -51,10 +51,8 @@ import java.util.stream.Collectors;
 @Service
 public class DashboardStatsService {
 
-    /** 已支付订单状态（与 OrderService 保持一致） */
-    private static final List<String> PAID_ORDER_STATUSES = List.of(
-            Order.STATUS_PAID, Order.STATUS_REFUND_APPLYING,
-            Order.STATUS_REFUNDED, Order.STATUS_COMPLETED);
+    /** 已支付订单状态（与 OrderService 保持一致）。口径唯一来源：{@link ReportCaliber}。 */
+    private static final List<String> PAID_ORDER_STATUSES = ReportCaliber.PAID_ORDER_STATUSES;
 
     /** 退款待办状态：APPLIED 待初审 / FIRST_APPROVED 待复核 */
     private static final List<String> REFUND_TODO_STATUSES = List.of(
@@ -394,19 +392,24 @@ public class DashboardStatsService {
     }
 
     /**
-     * 核销率：已核销票券数（去重）/ 已出票且未作废票券数；分母为 0 返回 null。
+     * 核销率：已核销票券数（去重）/ 有效售票张数；分母为 0 返回 null。
      *
      * <p>★ 2026-10-15（P0-4）：原「全表票券 + 全表核销记录进内存去重计数」改为
      * {@code SUM(CASE WHEN ...)} + {@code COUNT(DISTINCT ticket_id)}，
      * 与 {@code ReportService#verifyReport} 同款口径与写法。
      * 核销记录是行数增长最快的表（VIP 多次入场一人多行），巡场看板每次轮询都调这里。
+     *
+     * <p>★ 2026-10-27（B0-1/B0-2）：分母改走 {@link ReportCaliber#ISSUED_TICKET_CONDITION}
+     * （排除转让受让与补发的副本票）。原 {@code status <> VOIDED} 会把转让新票算进分母，
+     * 与 {@code ReportService#overview} 的核销率对不上 —— 同一屏上「巡场核销率」与
+     * 「看板核销率」两个数不一样，是现场最没法解释的一类差异。
      */
     private BigDecimal verifyRate(Long eventId) {
         QueryWrapper<Ticket> ticketWrapper = new QueryWrapper<>();
         // IFNULL 必须包在 SUM 外层：空集时 SUM(CASE ...) 返回 NULL（不是 0），
         // 直接拆箱会 NPE —— 「查一个没有票种的活动」是最常见的调用场景。
-        ticketWrapper.select(
-                "IFNULL(SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END), 0) AS issued");
+        ticketWrapper.select("IFNULL(SUM(CASE WHEN " + ReportCaliber.ISSUED_TICKET_CONDITION
+                + " THEN 1 ELSE 0 END), 0) AS issued");
         if (eventId != null) {
             ticketWrapper.eq("event_id", eventId);
         }
@@ -414,13 +417,19 @@ public class DashboardStatsService {
         if (issued == 0) {
             return null;
         }
+        // 分子限定在分母集合内（本活动有效票），否则已作废票的历史核销记录会把核销率顶过 100%
         QueryWrapper<VerifyRecord> verifyWrapper = new QueryWrapper<>();
         verifyWrapper.select("COUNT(DISTINCT ticket_id) AS verified");
         verifyWrapper.eq("is_revoked", 0);
         if (eventId != null) {
             verifyWrapper.eq("event_id", eventId);
         }
+        verifyWrapper.inSql("ticket_id", ReportCaliber.issuedTicketIdsSql(eventId, null, null, null));
         long verified = longOf(firstRow(verifyRecordMapper.selectMaps(verifyWrapper)).get("verified"));
+        if (verified > issued) {
+            // 防御：数据异常时也不让比率突破 100%（例如历史票券缺 source 标记）
+            verified = issued;
+        }
         return BigDecimal.valueOf(verified)
                 .divide(BigDecimal.valueOf(issued), 4, RoundingMode.HALF_UP);
     }

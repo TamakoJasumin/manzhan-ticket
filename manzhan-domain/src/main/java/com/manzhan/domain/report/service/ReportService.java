@@ -18,6 +18,7 @@ import com.manzhan.domain.order.mapper.OrderMapper;
 import com.manzhan.domain.order.mapper.RefundApplyMapper;
 import com.manzhan.domain.report.model.RefundReportVo;
 import com.manzhan.domain.report.model.SessionReportVo;
+import com.manzhan.domain.report.model.TicketTypeBoardVo;
 import com.manzhan.domain.report.model.TicketTypeStatsVo;
 import com.manzhan.domain.signup.entity.SignupRecord;
 import com.manzhan.domain.signup.mapper.SignupRecordMapper;
@@ -29,19 +30,18 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -52,12 +52,14 @@ import java.util.stream.Collectors;
  * （P1 的场次与退款报表）合并而成；两者同为「跨域只读聚合」，合并后统一放在
  * {@code com.manzhan.domain.report} 域包下。方法体与合并前逐字节一致。
  *
- * <p><b>口径</b>（BR 6.5/6.6）：
+ * <p><b>口径</b>（BR 6.5/6.6，唯一落地点见 {@link ReportCaliber}）：
  * <ul>
- *   <li>销售额 GMV = SUM(paid_amount)（支付成功口径，按支付成功日归集）</li>
- *   <li>退款额 = SUM(refund_apply.actual_amount)（按退款成功日归集）</li>
- *   <li>核销率 = 已核销票券 / (已出票 − 已作废 VOIDED)</li>
- *   <li>入场人次 = verify_record（is_revoked=0）条数（VIP 多次核销计多人次）</li>
+ *   <li>销售额 GMV = {@code SUM(paid_amount)}（支付成功口径，按支付成功时间归集）</li>
+ *   <li>退款额 = {@code SUM(order.refunded_amount)}（订单级累加）；申请侧数字另表给</li>
+ *   <li>净销售额 = 销售额 − 已完成退款额；<b>不是渠道结算额</b></li>
+ *   <li>有效售票张数 = 未作废 且 非转让受让/补发副本的票券数</li>
+ *   <li>核销率 = 有效核销票券数 ÷ 有效售票张数（分子 ⊆ 分母，恒 ≤ 100%）</li>
+ *   <li>入场人次 = {@code verify_record}（is_revoked=0）条数（VIP 多次核销计多人次）</li>
  * </ul>
  * 日报预计算（report-precompute 每日 04:00）未落地，当前走实时查询，口径一致。
  *
@@ -74,9 +76,6 @@ import java.util.stream.Collectors;
 @Service
 public class ReportService {
 
-    private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
-
     /** SQL 字面量用的日期时间格式（{@code yyyy-MM-dd HH:mm:ss}，MySQL / MariaDB 可直接解析）。 */
     private static final DateTimeFormatter SQL_DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -87,10 +86,8 @@ public class ReportService {
     /** 空聚合（场次无核销记录时的兜底值）。 */
     private static final SessionVerifyAgg EMPTY_VERIFY_AGG = new SessionVerifyAgg(0L, 0L);
 
-    /** 已支付订单状态（与 OrderService 保持一致） */
-    private static final List<String> PAID_ORDER_STATUSES = List.of(
-            Order.STATUS_PAID, Order.STATUS_REFUND_APPLYING,
-            Order.STATUS_REFUNDED, Order.STATUS_COMPLETED);
+    /** 已支付订单状态（与 OrderService 保持一致）。口径唯一来源：{@link ReportCaliber}。 */
+    private static final List<String> PAID_ORDER_STATUSES = ReportCaliber.PAID_ORDER_STATUSES;
 
     private final OrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
@@ -126,59 +123,90 @@ public class ReportService {
 
     public Map<String, Object> overview(Long eventId, Long sessionId,
                                         LocalDateTime startTime, LocalDateTime endTime) {
-        // ★ 2026-10-14 改造（原实现：对 order / ticket 各做一次全量 selectList，
-        //   再在 JVM 里 stream 求和计数）。
-        //   看板每 60 秒轮询本接口，10 万级订单下等于「每分钟把整表拉进堆内存」，
-        //   是明确的容量炸点。改为 SQL 聚合后，数据库只回一行汇总值，
-        //   网络传输与堆占用从 O(行数) 降到 O(1)。
+        // ==================== ① 订单：销售额 / 退款额 / 订单数 ====================
+        //
+        // ★ 2026-10-27（B0-3）：补 refundedAmount 与 netSalesAmount。
+        //   原实现只 SUM(paid_amount)，而退款只累加 order.refunded_amount、**不会冲减**
+        //   paid_amount —— 于是「销售额」在发生退款后永远只涨不跌，主办方拿它去对账
+        //   必然对不上。净销售额 = 销售额 − 已退金额，且必须说明「这不是渠道结算额」。
         long salesAmount;
+        long refundedAmount;
         long orderCount;
         long payOrderCount;
         {
             QueryWrapper<Order> ow = new QueryWrapper<>();
             ow.select("IFNULL(SUM(paid_amount), 0) AS salesAmount",
+                    "IFNULL(SUM(refunded_amount), 0) AS refundedAmount",
                     "COUNT(*) AS orderCount",
                     "SUM(CASE WHEN pay_time IS NOT NULL THEN 1 ELSE 0 END) AS paidOrderCount");
             applyOrderScope(ow, eventId, startTime, endTime);
             Map<String, Object> agg = firstRow(orderMapper.selectMaps(ow));
             salesAmount = longOf(agg.get("salesAmount"));
+            refundedAmount = longOf(agg.get("refundedAmount"));
             orderCount = longOf(agg.get("orderCount"));
             payOrderCount = longOf(agg.get("paidOrderCount"));
         }
 
-        // 票券口径：已出票 = 全部 − 已作废（同为 SQL 侧一次算完）
+        // ==================== ② 票券：有效售票张数 / 作废数 ====================
         //
-        // ★ 2026-10-16（B1-1）：原实现只按 eventId / sessionId 过滤，**完全忽略
-        // startTime / endTime**。前端 index.vue 的 loadOverview() 会并发取本期与
-        // 上一同长周期两期做环比，于是 ticketCount 两期恒等 → 「票券销量」卡的
-        // 环比被算成恒定 0.00%。窗口在此补齐（出票时间取 ticket.created_at）。
+        // ★ 2026-10-27（B0-1）：原实现是 COUNT(status <> 'VOIDED')，把**转让受让的新票**
+        //   也算了进去 —— TransferService 领取时会为受让人新建一张票，原票置 TRANSFERRED。
+        //   一次转让 = 两条非 VOIDED 记录 = 销量虚高一张，还会出现「已售 > 总库存」。
+        //   口径收敛到 ReportCaliber.ISSUED_TICKET_CONDITION（排除 TRANSFER / COMPENSATE）。
         long issued;
         long voided;
         {
             QueryWrapper<Ticket> tw = new QueryWrapper<>();
-            tw.select("SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS voided",
-                    "SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS issued");
+            tw.select("SUM(CASE WHEN " + ReportCaliber.ISSUED_TICKET_CONDITION
+                            + " THEN 1 ELSE 0 END) AS issued",
+                    "SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS voided");
             applyTicketScope(tw, eventId, sessionId, startTime, endTime);
             Map<String, Object> agg = firstRow(ticketMapper.selectMaps(tw));
             issued = longOf(agg.get("issued"));
             voided = longOf(agg.get("voided"));
         }
 
-        // 核销口径
+        // ==================== ③ 核销：次数 / 票券数 / 手工 / 撤销 ====================
         //
-        // ★ 2026-10-16（B1-1）：同上，原实现未按时间过滤，verifyRate 的两期
-        // 恒等 → 「核销率」卡的环比恒为 0.00pp。此处按 verify_time 圈定。
-        //
-        // ⚠️ 核销率的分子与分母**故意用不同时间轴**：
-        //    分母 = 区间内**出票**的票（ticket.created_at）；
-        //    分子 = 区间内**被核销**的票（verify_record.verify_time）。
-        //    「近 7 天核销率」= 近 7 天核销掉的票 / 近 7 天发出的票，
-        //    这与 BR 6.5 的推荐口径一致，也是票务行业的通行算法。
-        //    若强行统一成同一时间轴，跨区间核销（早买的票今天核销）会被漏算。
-        QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
-        vw.eq("is_revoked", 0);
-        applyVerifyScope(vw, eventId, sessionId, startTime, endTime);
-        Long verifyCount = verifyRecordMapper.selectCount(vw);
+        // ★ 2026-10-27（B0-2）：原实现只有一个 verifyCount（记录条数），却拿它当
+        //   「核销率」的分子去除以**票券张数** —— 分子是次数、分母是张数，VIP 票
+        //   （entry_limit = N）一个持票人入场 N 次，核销率就能到 N×100%。
+        //   现按报告口径拆成四个数：次数（= 入场人次）、去重票券数、手工核销数、撤销数。
+        long verifyCount;
+        long verifiedTicketCount;
+        long manualVerifyCount;
+        long revokedCount;
+        {
+            QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
+            vw.select("COUNT(*) AS entryAll",
+                    "IFNULL(SUM(CASE WHEN is_revoked = 0 THEN 1 ELSE 0 END), 0) AS verifyCount",
+                    "IFNULL(SUM(CASE WHEN is_revoked = 0 AND verify_method = '"
+                            + VerifyRecord.METHOD_MANUAL + "' THEN 1 ELSE 0 END), 0) AS manualVerifyCount",
+                    "IFNULL(SUM(CASE WHEN is_revoked = 1 THEN 1 ELSE 0 END), 0) AS revokedCount");
+            applyVerifyScope(vw, eventId, sessionId, startTime, endTime);
+            Map<String, Object> agg = firstRow(verifyRecordMapper.selectMaps(vw));
+            verifyCount = longOf(agg.get("verifyCount"));
+            manualVerifyCount = longOf(agg.get("manualVerifyCount"));
+            revokedCount = longOf(agg.get("revokedCount"));
+        }
+        {
+            // 分母集合 = 本窗口售出的有效票；分子 = 这批票里至少核销过一次的张数。
+            // 核销时间**不再限窗**：票卖在窗口内、过几天才核销，它依然是「这批票的转化」。
+            // 限窗会让「早卖晚核销」的票两边都不算，7 天窗口下核销率会被显著低估。
+            QueryWrapper<VerifyRecord> vw = new QueryWrapper<>();
+            vw.select("COUNT(DISTINCT ticket_id) AS verifiedTicketCount");
+            vw.eq("is_revoked", 0);
+            if (eventId != null) {
+                vw.eq("event_id", eventId);
+            }
+            if (sessionId != null) {
+                vw.eq("session_id", sessionId);
+            }
+            vw.inSql("ticket_id", ReportCaliber.issuedTicketIdsSql(
+                    eventId, sessionId, startTime, endTime));
+            verifiedTicketCount = longOf(
+                    firstRow(verifyRecordMapper.selectMaps(vw)).get("verifiedTicketCount"));
+        }
 
         // 报名数 / 已签到数
         //
@@ -205,21 +233,36 @@ public class ReportService {
         }
         Long checkedInCount = signupRecordMapper.selectCount(cw);
 
+        // 核销率 = 有效核销票券数 / 有效售票张数（同集合，恒 ≤ 100%）
         BigDecimal verifyRate = issued == 0 ? null
-                : BigDecimal.valueOf(verifyCount == null ? 0 : verifyCount)
+                : BigDecimal.valueOf(verifiedTicketCount)
                 .divide(BigDecimal.valueOf(issued), 4, java.math.RoundingMode.HALF_UP);
+
+        // 数据截止时刻：传了区间就是区间末，否则就是「此刻」。
+        // ★ 2026-10-27（B0-4）：与 serverTime 分开 —— updatedAt 原先是 LocalDateTime.now()，
+        //   语义是「服务端算完的时刻」，前端却把它当「数据新鲜到几点」。两者必须分列。
+        LocalDateTime dataUpdatedAt = endTime == null ? LocalDateTime.now() : endTime;
+        LocalDateTime serverTime = LocalDateTime.now();
 
         Map<String, Object> m = new HashMap<>();
         m.put("salesAmount", salesAmount);
+        m.put("refundedAmount", refundedAmount);
+        m.put("netSalesAmount", Math.max(0L, salesAmount - refundedAmount));
         m.put("orderCount", (int) orderCount);
         m.put("paidOrderCount", (int) payOrderCount);
         m.put("ticketCount", issued);
-        m.put("verifyRate", verifyRate);
-        m.put("signupCount", signupCount == null ? 0 : signupCount);
-        m.put("verifyCount", verifyCount == null ? 0 : verifyCount);
-        m.put("checkedInCount", checkedInCount == null ? 0 : checkedInCount);
         m.put("voidedTicketCount", voided);
-        m.put("updatedAt", LocalDateTime.now());
+        m.put("verifyRate", verifyRate);
+        m.put("verifyCount", verifyCount);
+        m.put("verifiedTicketCount", verifiedTicketCount);
+        m.put("manualVerifyCount", manualVerifyCount);
+        m.put("revokedCount", revokedCount);
+        m.put("signupCount", signupCount == null ? 0 : signupCount);
+        m.put("checkedInCount", checkedInCount == null ? 0 : checkedInCount);
+        m.put("dataUpdatedAt", dataUpdatedAt);
+        m.put("serverTime", serverTime);
+        // 兼容旧前端：updatedAt 等价于 serverTime（取数时刻），不是数据截止时刻
+        m.put("updatedAt", serverTime);
         return m;
     }
 
@@ -402,9 +445,12 @@ public class ReportService {
         long entryCount = longOf(agg.get("entryCount"));
         long abnormalCount = longOf(agg.get("abnormalCount"));
 
-        // ---- 核销率 = 已核销票券 / (已出票 − 已作废)；票券只按 event 圈定（与原实现一致）----
+        // ---- 核销率 = 已核销票券 / 有效售票张数；票券只按 event 圈定（与原实现一致）----
+        // ★ 2026-10-27（B0-1）：issued 补报告口径（排除转让受让 / 补发的副本票），
+        //   否则分母含转让新票，核销率被系统性低估。
         QueryWrapper<Ticket> tw = new QueryWrapper<>();
-        tw.select("SUM(CASE WHEN status <> '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS issued");
+        tw.select("SUM(CASE WHEN " + ReportCaliber.ISSUED_TICKET_CONDITION
+                + " THEN 1 ELSE 0 END) AS issued");
         if (eventId != null) {
             tw.eq("event_id", eventId);
         }
@@ -529,55 +575,305 @@ public class ReportService {
     /**
      * RPT-08：按时间聚合退款 笔数 / 金额 / 原因分布 / 处理时效。
      *
+     * <p>★ 2026-10-27（B0-5）：整段重写，修掉两个缺陷：
+     * <ol>
+     *   <li><b>全表捞取</b>：原实现 {@code refundApplyMapper.selectList(wrapper)} 把区间内
+     *       全部退款单拉进堆内存再 stream 分组，5000 单就是 5000 行；改为 5 条聚合 SQL；</li>
+     *   <li><b>时间轴混用</b>：原实现「已完成退款金额」也按 {@code created_at}（申请日）归集，
+     *       于是「本月退款额」实际是「本月**申请**的退款里已完成的部分」，跨月的单会漏。
+     *       现在申请侧按 {@code created_at}、完成侧按 {@code refund_time} 各算各的，
+     *       两者都在响应里，口径差异在字段名与注释里写死。</li>
+     * </ol>
+     *
      * @param eventId     活动 ID（可空 = 全部活动）
-     * @param startTime   申请时间范围起（{@code refund_apply.created_at}）
-     * @param endTime     申请时间范围止
+     * @param startTime   区间起（申请侧作用于 {@code created_at}，完成侧作用于 {@code refund_time}）
+     * @param endTime     区间止
      * @param granularity {@code DAY}（默认，按日）/ {@code MONTH}（按月）
      */
     public RefundReportVo refundReport(Long eventId, LocalDateTime startTime,
                                        LocalDateTime endTime, String granularity) {
-        LambdaQueryWrapper<RefundApply> wrapper = new LambdaQueryWrapper<>();
+        boolean byMonth = "MONTH".equalsIgnoreCase(granularity);
+        String bucketFmt = byMonth ? "%Y-%m" : "%Y-%m-%d";
+
+        // ==================== ① 申请口径（created_at 归集，全部状态） ====================
+        QueryWrapper<RefundApply> applyAgg = new QueryWrapper<>();
+        applyAgg.select("COUNT(*) AS applyCount",
+                "IFNULL(SUM(apply_amount), 0) AS applyAmount",
+                // 积压：区间内申请、至今没有走到终态（REFUNDED / REJECTED）的单。
+                // FAILED（重试耗尽转人工）也算积压 —— 它恰恰最需要人盯。
+                "IFNULL(SUM(CASE WHEN status NOT IN ('" + RefundApply.STATUS_REFUNDED
+                        + "','" + RefundApply.STATUS_REJECTED + "') THEN 1 ELSE 0 END), 0) AS pendingCount",
+                // 处理时效：终审完成 − 申请。终审时间早于申请时间的脏数据不计入（原实现同）。
+                "IFNULL(SUM(CASE WHEN final_review_time IS NOT NULL AND final_review_time >= created_at"
+                        + " THEN TIMESTAMPDIFF(MINUTE, created_at, final_review_time) END), 0) AS handleMinutes",
+                "IFNULL(SUM(CASE WHEN final_review_time IS NOT NULL AND final_review_time >= created_at"
+                        + " THEN 1 ELSE 0 END), 0) AS handleCount");
+        applyRefundScope(applyAgg, eventId, "created_at", startTime, endTime);
+        Map<String, Object> applyRow = firstRow(refundApplyMapper.selectMaps(applyAgg));
+        long applyCount = longOf(applyRow.get("applyCount"));
+        long pendingCount = longOf(applyRow.get("pendingCount"));
+        BigDecimal applyAvgHours = avgHours(
+                longOf(applyRow.get("handleMinutes")), longOf(applyRow.get("handleCount")));
+
+        // ==================== ② 完成口径（refund_time 归集，仅 REFUNDED） ====================
+        QueryWrapper<RefundApply> doneAgg = new QueryWrapper<>();
+        doneAgg.select("COUNT(*) AS refundCount",
+                "IFNULL(SUM(IFNULL(actual_amount, apply_amount)), 0) AS refundAmount");
+        doneAgg.eq("status", RefundApply.STATUS_REFUNDED);
+        applyRefundScope(doneAgg, eventId, "refund_time", startTime, endTime);
+        Map<String, Object> doneRow = firstRow(refundApplyMapper.selectMaps(doneAgg));
+        long refundCount = longOf(doneRow.get("refundCount"));
+        long refundAmount = longOf(doneRow.get("refundAmount"));
+
+        // ==================== ③ 行：申请侧（按日/月分桶） ====================
+        QueryWrapper<RefundApply> applyBucket = new QueryWrapper<>();
+        applyBucket.select("DATE_FORMAT(created_at, '" + bucketFmt + "') AS bucket",
+                "COUNT(*) AS applyCount",
+                "IFNULL(SUM(CASE WHEN final_review_time IS NOT NULL AND final_review_time >= created_at"
+                        + " THEN TIMESTAMPDIFF(MINUTE, created_at, final_review_time) END), 0) AS handleMinutes",
+                "IFNULL(SUM(CASE WHEN final_review_time IS NOT NULL AND final_review_time >= created_at"
+                        + " THEN 1 ELSE 0 END), 0) AS handleCount");
+        applyRefundScope(applyBucket, eventId, "created_at", startTime, endTime);
+        applyBucket.isNotNull("created_at");
+        applyBucket.groupBy("bucket");
+
+        Map<String, long[]> applyByBucket = new TreeMap<>();
+        for (Map<String, Object> row : refundApplyMapper.selectMaps(applyBucket)) {
+            Object bucket = row.get("bucket");
+            if (bucket == null) {
+                continue;
+            }
+            applyByBucket.put(bucket.toString(), new long[]{
+                    longOf(row.get("applyCount")),
+                    longOf(row.get("handleMinutes")),
+                    longOf(row.get("handleCount"))});
+        }
+
+        // ==================== ④ 行：完成侧（按 refund_time 分桶） ====================
+        QueryWrapper<RefundApply> doneBucket = new QueryWrapper<>();
+        doneBucket.select("DATE_FORMAT(refund_time, '" + bucketFmt + "') AS bucket",
+                "COUNT(*) AS refundCount",
+                "IFNULL(SUM(IFNULL(actual_amount, apply_amount)), 0) AS refundAmount");
+        doneBucket.eq("status", RefundApply.STATUS_REFUNDED);
+        applyRefundScope(doneBucket, eventId, "refund_time", startTime, endTime);
+        doneBucket.isNotNull("refund_time");
+        doneBucket.groupBy("bucket");
+
+        Map<String, long[]> doneByBucket = new TreeMap<>();
+        for (Map<String, Object> row : refundApplyMapper.selectMaps(doneBucket)) {
+            Object bucket = row.get("bucket");
+            if (bucket == null) {
+                continue;
+            }
+            doneByBucket.put(bucket.toString(), new long[]{
+                    longOf(row.get("refundCount")),
+                    longOf(row.get("refundAmount"))});
+        }
+
+        // 行的键取两侧并集：有退款完成但当日无申请（跨月处理）的桶必须出现，
+        // 否则「完成金额之和 ≠ 汇总完成金额」，这是报表最容易被质疑的地方。
+        Set<String> buckets = new TreeSet<>(applyByBucket.keySet());
+        buckets.addAll(doneByBucket.keySet());
+
+        List<RefundReportVo.RefundRow> rows = new ArrayList<>(buckets.size());
+        for (String bucket : buckets) {
+            long[] applied = applyByBucket.getOrDefault(bucket, new long[]{0L, 0L, 0L});
+            long[] done = doneByBucket.getOrDefault(bucket, new long[]{0L, 0L});
+            rows.add(new RefundReportVo.RefundRow(bucket, applied[0], done[0],
+                    done[1], yuan(done[1]), avgHours(applied[1], applied[2])));
+        }
+
+        // ==================== ⑤ 原因分布（申请口径） ====================
+        List<RefundReportVo.ReasonItem> reasons = new ArrayList<>();
+        {
+            QueryWrapper<RefundApply> reasonAgg = new QueryWrapper<>();
+            reasonAgg.select("IFNULL(reason_type, 'UNKNOWN') AS reasonType",
+                    "COUNT(*) AS cnt",
+                    "IFNULL(SUM(apply_amount), 0) AS applyAmount");
+            applyRefundScope(reasonAgg, eventId, "created_at", startTime, endTime);
+            reasonAgg.groupBy("reasonType");
+            for (Map<String, Object> row : refundApplyMapper.selectMaps(reasonAgg)) {
+                long cnt = longOf(row.get("cnt"));
+                long amount = longOf(row.get("applyAmount"));
+                reasons.add(new RefundReportVo.ReasonItem(
+                        row.get("reasonType") == null ? "UNKNOWN" : row.get("reasonType").toString(),
+                        cnt, amount, yuan(amount), divide(cnt, applyCount)));
+            }
+            reasons.sort(Comparator.comparingLong(RefundReportVo.ReasonItem::count).reversed());
+        }
+
+        return new RefundReportVo(applyCount, pendingCount, refundCount, refundAmount,
+                yuan(refundAmount), applyAvgHours, reasons, rows);
+    }
+
+    /**
+     * 退款查询的时间窗与活动过滤。
+     *
+     * @param timeColumn {@code created_at}（申请口径）/ {@code refund_time}（完成口径）
+     */
+    private static void applyRefundScope(QueryWrapper<RefundApply> wrapper, Long eventId,
+                                         String timeColumn,
+                                         LocalDateTime start, LocalDateTime end) {
         if (eventId != null) {
-            wrapper.eq(RefundApply::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
-        if (startTime != null) {
-            wrapper.ge(RefundApply::getCreatedAt, startTime);
+        if (start != null) {
+            wrapper.ge(timeColumn, start);
         }
-        if (endTime != null) {
-            wrapper.le(RefundApply::getCreatedAt, endTime);
+        if (end != null) {
+            wrapper.le(timeColumn, end);
         }
-        List<RefundApply> applies = refundApplyMapper.selectList(wrapper);
+    }
 
-        DateTimeFormatter fmt = "MONTH".equalsIgnoreCase(granularity) ? MONTH_FMT : DAY_FMT;
-        Map<String, List<RefundApply>> byDate = new TreeMap<>();
-        for (RefundApply apply : applies) {
-            String key = apply.getCreatedAt() == null
-                    ? "unknown" : apply.getCreatedAt().format(fmt);
-            byDate.computeIfAbsent(key, k -> new ArrayList<>()).add(apply);
+    /** 平均处理时长（分钟合计 ÷ 计次）→ 小时，1 位小数；无样本返回 null。 */
+    private static BigDecimal avgHours(long minutesSum, long counted) {
+        if (counted == 0) {
+            return null;
         }
-        List<RefundReportVo.RefundRow> rows = new ArrayList<>(byDate.size());
-        byDate.forEach((date, list) -> {
-            long refundCount = list.stream()
-                    .filter(r -> RefundApply.STATUS_REFUNDED.equals(r.getStatus()))
-                    .count();
-            long amount = list.stream()
-                    .filter(r -> RefundApply.STATUS_REFUNDED.equals(r.getStatus()))
-                    .mapToLong(ReportService::refundAmountOf)
-                    .sum();
-            rows.add(new RefundReportVo.RefundRow(date, list.size(), refundCount,
-                    amount, yuan(amount), avgHandleHours(list)));
-        });
+        return BigDecimal.valueOf(minutesSum / 60.0D / counted).setScale(1, RoundingMode.HALF_UP);
+    }
 
-        long refundCount = applies.stream()
-                .filter(r -> RefundApply.STATUS_REFUNDED.equals(r.getStatus()))
-                .count();
-        long refundAmount = applies.stream()
-                .filter(r -> RefundApply.STATUS_REFUNDED.equals(r.getStatus()))
-                .mapToLong(ReportService::refundAmountOf)
-                .sum();
+    // ==================== B0：票种表现表（全表一次取齐） ====================
 
-        return new RefundReportVo(applies.size(), refundCount, refundAmount, yuan(refundAmount),
-                avgHandleHours(applies), reasonDistribution(applies), rows);
+    /**
+     * 票种表现表：库存 / 累计售出 / 作废 / 有效核销 / 核销率，一次返回全表。
+     *
+     * <h3>为什么是「累计」而不是「跟随时间区间」</h3>
+     * 表格里一半的列是库存（总库存、锁定、可售）——<b>库存没有历史</b>，它只有「此刻」。
+     * 若把「已售」按 7 天窗口算、把「总库存」按此刻算，同一行里的数字属于不同时间点，
+     * 「已售 30 / 总库存 50 / 可售 5」这种组合根本无法解释。故整表固定为**累计口径**，
+     * 与上方的时间区间筛选无关（UI 需明确标注）。窗口口径的销售与退款由
+     * {@code overview} / {@code salesTrend} / {@code refundReport} 负责。
+     *
+     * <h3>为什么不用 {@code ticketTypeStats}</h3>
+     * 那是单票种接口，内部对活动内全部已支付订单做 {@code selectList} 再取明细 ——
+     * 表格 10 行就是 10 次全量扫。这里只有 4 条固定聚合 SQL，与票种数无关。
+     *
+     * @param eventId 活动 ID（可空 = 全部活动）
+     * @param limit   返回行数上限（默认 100，上限 500），按台账已售降序
+     */
+    public TicketTypeBoardVo ticketTypeBoard(Long eventId, Integer limit) {
+        int size = limit == null || limit < 1 ? 100 : Math.min(limit, 500);
+
+        // ---- ① 票种主表：库存快照 + 展示字段（表的行集合以它为准，未售出的票种也要出现）----
+        LambdaQueryWrapper<TicketType> typeWrapper = new LambdaQueryWrapper<>();
+        if (eventId != null) {
+            typeWrapper.eq(TicketType::getEventId, eventId);
+        }
+        typeWrapper.orderByDesc(TicketType::getSoldStock).orderByAsc(TicketType::getSort);
+        List<TicketType> types = ticketTypeMapper.selectList(typeWrapper);
+
+        // ---- ② 累计销售额 / 累计售出（订单明细，已支付订单，不设时间窗）----
+        Map<Long, long[]> salesByType = new HashMap<>();
+        for (Map<String, Object> row : orderItemMapper.aggregatePaidByTicketType(
+                eventId, PAID_ORDER_STATUSES, null, null)) {
+            Long typeId = longOf(row.get("ticketTypeId"));
+            if (typeId == null) {
+                continue;
+            }
+            salesByType.put(typeId, new long[]{
+                    longOf(row.get("quantity")), longOf(row.get("totalAmount"))});
+        }
+
+        // ---- ③ 出票侧：有效出票 / 作废 / 其中退款作废（按票种累计）----
+        Map<Long, long[]> ticketByType = new HashMap<>();
+        {
+            QueryWrapper<Ticket> qw = new QueryWrapper<>();
+            qw.select("ticket_type_id AS ticketTypeId",
+                    "SUM(CASE WHEN " + ReportCaliber.ISSUED_TICKET_CONDITION
+                            + " THEN 1 ELSE 0 END) AS issued",
+                    "SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' THEN 1 ELSE 0 END) AS voided",
+                    "SUM(CASE WHEN status = '" + Ticket.STATUS_VOIDED + "' AND void_reason = '"
+                            + Ticket.VOID_REFUND + "' THEN 1 ELSE 0 END) AS refundVoided");
+            if (eventId != null) {
+                qw.eq("event_id", eventId);
+            }
+            qw.groupBy("ticket_type_id");
+            for (Map<String, Object> row : ticketMapper.selectMaps(qw)) {
+                Long typeId = longOf(row.get("ticketTypeId"));
+                if (typeId == null) {
+                    continue;
+                }
+                ticketByType.put(typeId, new long[]{
+                        longOf(row.get("issued")),
+                        longOf(row.get("voided")),
+                        longOf(row.get("refundVoided"))});
+            }
+        }
+
+        // ---- ④ 核销侧：该票种「至少核销过一次」的票数 ----
+        //
+        // 从 ticket 侧出发 + EXISTS 反查，而不是从 verify_record 出发 JOIN ticket：
+        // 前者天然保证「分子 ⊆ 分母（有效出票）」，核销率恒 ≤ 100%；
+        // 后者在票券已作废但核销记录仍在时会把分子算大。
+        Map<Long, Long> verifiedByType = new HashMap<>();
+        {
+            QueryWrapper<Ticket> qw = new QueryWrapper<>();
+            qw.select("ticket_type_id AS ticketTypeId", "COUNT(*) AS verifiedCount");
+            qw.apply(ReportCaliber.ISSUED_TICKET_CONDITION);
+            if (eventId != null) {
+                qw.eq("event_id", eventId);
+            }
+            qw.exists("SELECT 1 FROM verify_record v WHERE v.ticket_id = ticket.id AND v.is_revoked = 0");
+            qw.groupBy("ticket_type_id");
+            for (Map<String, Object> row : ticketMapper.selectMaps(qw)) {
+                Long typeId = longOf(row.get("ticketTypeId"));
+                if (typeId != null) {
+                    verifiedByType.put(typeId, longOf(row.get("verifiedCount")));
+                }
+            }
+        }
+
+        // ---- ⑤ 场次名（票种可能绑场次，批量取一次，避免逐行查库）----
+        Map<Long, String> sessionNames = new HashMap<>();
+        {
+            List<Long> sessionIds = types.stream()
+                    .map(TicketType::getSessionId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+            if (!sessionIds.isEmpty()) {
+                for (EventSession session : eventSessionMapper.selectBatchIds(sessionIds)) {
+                    sessionNames.put(session.getId(), session.getSessionName());
+                }
+            }
+        }
+
+        List<TicketTypeBoardVo.Row> rows = new ArrayList<>(Math.min(types.size(), size));
+        for (TicketType type : types) {
+            if (rows.size() >= size) {
+                break;
+            }
+            Long typeId = type.getId();
+            long[] sales = salesByType.getOrDefault(typeId, new long[]{0L, 0L});
+            long[] tickets = ticketByType.getOrDefault(typeId, new long[]{0L, 0L, 0L});
+            long issued = tickets[0];
+            long verified = verifiedByType.getOrDefault(typeId, 0L);
+
+            rows.add(new TicketTypeBoardVo.Row(
+                    typeId,
+                    type.getName(),
+                    type.getSessionId(),
+                    sessionNames.get(type.getSessionId()),
+                    type.getTicketCategory(),
+                    // 单价：Long(分) → Integer(分)。分到「分」的整数不会溢出 int（21 亿分 = 2100 万元/张）。
+                    type.getPrice() == null ? null : (int) Math.min(Integer.MAX_VALUE, type.getPrice()),
+                    type.getTotalStock(),
+                    type.getLockedStock(),
+                    type.getSoldStock(),
+                    type.getAvailableStock(),
+                    (int) sales[0],
+                    sales[1],
+                    (int) issued,
+                    (int) tickets[1],
+                    (int) tickets[2],
+                    (int) verified,
+                    divide(verified, issued)));
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        String text = now.format(ReportCaliber.SQL_DT_FMT);
+        return new TicketTypeBoardVo(rows, text, text, text);
     }
 
     // ==================== TT-11 单票种销售统计 ====================
@@ -679,7 +975,7 @@ public class ReportService {
             }
         }
 
-        // ④ 出票量 / 作废数（补发票 COMPENSATE 不计入售出）
+        // ④ 出票量 / 作废数（补发票 COMPENSATE 与转让受让票 TRANSFER 均不计入售出）
         List<Ticket> tickets = ticketMapper.selectList(
                 new LambdaQueryWrapper<Ticket>().eq(Ticket::getTicketTypeId, ticketTypeId));
         long issuedCount = 0L;
@@ -691,7 +987,9 @@ public class ReportService {
             }
             if (Ticket.STATUS_VOIDED.equals(ticket.getStatus())) {
                 voidedCount++;
-            } else if (!Ticket.SOURCE_COMPENSATE.equals(ticket.getSource())) {
+            } else if (!Ticket.SOURCE_COMPENSATE.equals(ticket.getSource())
+                    && !Ticket.SOURCE_TRANSFER.equals(ticket.getSource())) {
+                // ★ 2026-10-27（B0-1）：补排除 TRANSFER —— 与看板/场次报表同一口径
                 issuedCount++;
             }
         }
@@ -934,12 +1232,20 @@ public class ReportService {
                 ? String.valueOf(sessionId) : session.getSessionName();
     }
 
+    /**
+     * 售票张数（销售日报用）：口径 = {@link ReportCaliber#ISSUED_TICKET_CONDITION}。
+     *
+     * <p>★ 2026-10-27（B0-1）：原实现是「该活动全部 ticket 行数」——既不扣已作废，
+     * 又把转让受让的副本票算了进去，与看板/场次报表的售票数不是一个数。
+     */
     private long countSoldTickets(Long eventId) {
-        LambdaQueryWrapper<Ticket> wrapper = new LambdaQueryWrapper<>();
+        QueryWrapper<Ticket> wrapper = new QueryWrapper<>();
+        wrapper.select("COUNT(*) AS ticketCount");
         if (eventId != null) {
-            wrapper.eq(Ticket::getEventId, eventId);
+            wrapper.eq("event_id", eventId);
         }
-        return ticketMapper.selectCount(wrapper);
+        wrapper.apply(ReportCaliber.ISSUED_TICKET_CONDITION);
+        return longOf(firstRow(ticketMapper.selectMaps(wrapper)).get("ticketCount"));
     }
 
     // ==================== 内部：RPT-07 取数 ====================
@@ -962,9 +1268,12 @@ public class ReportService {
     }
 
     /**
-     * 售票量：ticket 表排除已作废（VOIDED），按场次分组；通用票（session_id 为空）不计入单场次。
+     * 售票量：按场次分组，口径 = {@link ReportCaliber#ISSUED_TICKET_CONDITION}
+     * （排除已作废、转让受让、补发的副本票）；通用票（session_id 为空）不计入单场次。
      *
      * <p>★ 2026-10-14 改造：由「全量取票券后内存分组」改为 SQL {@code GROUP BY session_id}。
+     * <p>★ 2026-10-27（B0-1）：补报告口径。原 {@code status <> VOIDED} 会把转让新票
+     * 也算进场次售票量，导致「场次售票量之和 &gt; 活动售票量」。
      */
     private Map<Long, Long> soldTicketCountBySession(Long eventId, LocalDateTime startTime, LocalDateTime endTime) {
         QueryWrapper<Ticket> wrapper = new QueryWrapper<>();
@@ -978,7 +1287,7 @@ public class ReportService {
         if (endTime != null) {
             wrapper.le("created_at", endTime);
         }
-        wrapper.ne("status", Ticket.STATUS_VOIDED);
+        wrapper.apply(ReportCaliber.ISSUED_TICKET_CONDITION);
         wrapper.isNotNull("session_id");
         wrapper.groupBy("session_id");
 
@@ -1075,63 +1384,6 @@ public class ReportService {
             }
         }
         return result;
-    }
-
-    // ==================== 内部：RPT-08 取数 ====================
-
-    /** 退款金额：{@code actual_amount}，为空时退化为 {@code apply_amount}（与销售日报口径一致）。 */
-    private static long refundAmountOf(RefundApply apply) {
-        if (apply.getActualAmount() != null) {
-            return apply.getActualAmount();
-        }
-        return apply.getApplyAmount() == null ? 0L : apply.getApplyAmount();
-    }
-
-    /** 平均处理时效（小时，1 位小数）：final_review_time − created_at；无终审时间的记录不计入。 */
-    private BigDecimal avgHandleHours(List<RefundApply> applies) {
-        double sumHours = 0D;
-        long counted = 0L;
-        for (RefundApply apply : applies) {
-            LocalDateTime start = apply.getCreatedAt();
-            LocalDateTime end = apply.getFinalReviewTime();
-            if (start == null || end == null) {
-                continue;
-            }
-            long minutes = Duration.between(start, end).toMinutes();
-            if (minutes < 0) {
-                continue;
-            }
-            sumHours += minutes / 60.0D;
-            counted++;
-        }
-        if (counted == 0) {
-            return null;
-        }
-        return BigDecimal.valueOf(sumHours / counted).setScale(1, RoundingMode.HALF_UP);
-    }
-
-    /**
-     * 原因分布：按 {@code reason_type} 分组，笔数与金额均为<b>申请口径</b>
-     * （笔数 = 申请笔数，金额 = {@code apply_amount}），{@code ratio} 占全部申请的比例（4 位小数）。
-     */
-    private List<RefundReportVo.ReasonItem> reasonDistribution(List<RefundApply> applies) {
-        Map<String, List<RefundApply>> byReason = new LinkedHashMap<>();
-        for (RefundApply apply : applies) {
-            String reasonType = apply.getReasonType() == null || apply.getReasonType().isBlank()
-                    ? "UNKNOWN" : apply.getReasonType();
-            byReason.computeIfAbsent(reasonType, k -> new ArrayList<>()).add(apply);
-        }
-        long total = applies.size();
-        List<RefundReportVo.ReasonItem> items = new ArrayList<>(byReason.size());
-        byReason.forEach((reasonType, list) -> {
-            long amount = list.stream()
-                    .mapToLong(r -> r.getApplyAmount() == null ? 0L : r.getApplyAmount())
-                    .sum();
-            items.add(new RefundReportVo.ReasonItem(reasonType, list.size(), amount, yuan(amount),
-                    total == 0 ? null : divide(list.size(), total)));
-        });
-        items.sort(Comparator.comparingLong(RefundReportVo.ReasonItem::count).reversed());
-        return items;
     }
 
     // ==================== 内部：通用工具（比率与金额） ====================

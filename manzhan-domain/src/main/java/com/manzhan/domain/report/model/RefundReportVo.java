@@ -8,12 +8,16 @@ import java.util.List;
  *
  * <p><b>两套口径并存，字段名已区分，勿混用</b>：
  * <ul>
- *   <li><b>申请口径</b>{@code applyCount}：时间范围内 {@code refund_apply} 的
- *       <b>全部</b>申请笔数（按 {@code created_at} 归集），覆盖所有状态</li>
- *   <li><b>成功口径</b>{@code refundCount} / {@code refundAmount}：仅
- *       {@code status = REFUNDED} 的记录；金额取 {@code actual_amount}，为空时
- *       退化为 {@code apply_amount}（与 {@code ReportService#salesDaily} 一致）</li>
+ *   <li><b>申请口径</b>{@code applyCount} / {@code pendingCount} / {@code reasonDistribution}：
+ *       按 {@code created_at}（申请时间）归集，覆盖所有状态</li>
+ *   <li><b>成功口径</b>{@code refundCount} / {@code refundAmount}：按 {@code refund_time}
+ *       （退款完成时间）归集，仅 {@code status = REFUNDED}；金额取 {@code actual_amount}，
+ *       为空时退化为 {@code apply_amount}（与 {@code ReportService#salesDaily} 一致）</li>
  * </ul>
+ *
+ * <p>⚠️ 两条时间轴不同是<b>刻意的</b>：「本月退款额」指本月**退出去**的钱（按完成日），
+ * 不是「本月申请的退款里已完成的部分」。所以一条行的 {@code applyCount} 与
+ * {@code refundCount} 不构成同一批单，不能相互求比率。
  *
  * <p><b>处理时效</b>{@code avgHandleHours}：从「申请」到「终审完成」的平均耗时，
  * 即 {@code final_review_time - created_at}，单位<b>小时</b>，保留 1 位小数；
@@ -24,6 +28,7 @@ import java.util.List;
  * 与 {@code refundAmount} 的成功口径不同，已在字段名上区分（{@code applyAmount}）。
  *
  * @param applyCount         申请笔数（全部状态）
+ * @param pendingCount       积压量：区间内申请、至今未到终态（REFUNDED / REJECTED）的笔数
  * @param refundCount        成功退款笔数
  * @param refundAmount       成功退款金额（分）
  * @param refundAmountYuan   成功退款金额（元，2 位小数）
@@ -32,6 +37,7 @@ import java.util.List;
  * @param list               按时间聚合的明细
  */
 public record RefundReportVo(long applyCount,
+                             long pendingCount,
                              long refundCount,
                              Long refundAmount,
                              BigDecimal refundAmountYuan,

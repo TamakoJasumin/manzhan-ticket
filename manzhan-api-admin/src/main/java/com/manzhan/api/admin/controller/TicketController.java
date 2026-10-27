@@ -43,15 +43,18 @@ public class TicketController {
     /** TKT-01 票券列表。 */
     @GetMapping("/list")
     @PreAuthorize("@admAuth.has('adm:ticket:view')")
-    @Operation(summary = "票券列表", description = "票券码/用户/活动/场次/状态（含 EXPIRED、VOIDED 独立筛选）")
+    @Operation(summary = "票券列表",
+            description = "票券码/用户/活动/场次/票种/状态（含 EXPIRED、VOIDED 独立筛选）；票种用于看板下钻")
     public R<PageResult<Ticket>> list(
             @RequestParam(required = false) String ticketNo,
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) Long eventId,
             @RequestParam(required = false) Long sessionId,
+            @RequestParam(required = false) Long ticketTypeId,
             @RequestParam(required = false) String status,
             PageQuery query) {
-        var page = ticketService.pageTickets(ticketNo, userId, eventId, sessionId, status, query);
+        var page = ticketService.pageTickets(ticketNo, userId, eventId, sessionId,
+                ticketTypeId, status, query);
         return R.ok(PageResult.of(page.getRecords(), page.getTotal(),
                 page.getCurrent(), page.getSize()));
     }

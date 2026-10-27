@@ -73,6 +73,10 @@ public class Ticket extends BaseEntity {
     public static final String VOID_REFUND = "REFUND";
     public static final String VOID_ADMIN_VOID = "ADMIN_VOID";
 
+    /** 购票（下单支付后首次出票）。 */
     public static final String SOURCE_PURCHASE = "PURCHASE";
+    /** 受让（转让领取时新建的票，原票留在转账人账下并置 TRANSFERRED）。 */
+    public static final String SOURCE_TRANSFER = "TRANSFER";
+    /** 客服补发（原票丢失/损坏后管理端重出的一张）。 */
     public static final String SOURCE_COMPENSATE = "COMPENSATE";
 }

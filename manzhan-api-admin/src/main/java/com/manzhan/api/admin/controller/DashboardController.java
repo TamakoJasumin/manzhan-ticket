@@ -8,6 +8,7 @@ import com.manzhan.common.core.R;
 import com.manzhan.domain.report.model.PatrolBoardVo;
 import com.manzhan.domain.report.model.SessionDistributionVo;
 import com.manzhan.domain.report.model.SignupVerifyStatsVo;
+import com.manzhan.domain.report.model.TicketTypeBoardVo;
 import com.manzhan.domain.report.model.TopTicketTypeItem;
 import com.manzhan.domain.report.service.DashboardStatsService;
 import com.manzhan.domain.report.service.ReportService;
@@ -126,6 +127,27 @@ public class DashboardController {
             description = "扁平结构：今日销售额/核销率/按小时入场趋势/待办数（移动端首屏直取）")
     public R<PatrolBoardVo> patrol(@RequestParam(required = false) Long eventId) {
         return R.ok(dashboardStatsService.patrol(eventId));
+    }
+
+    // ==================== DASH-08 票种表现表（B0） ====================
+
+    /**
+     * DASH-08 票种表现表：库存 / 累计售出 / 作废 / 有效核销 / 核销率，一次返回全表。
+     *
+     * <p><b>为什么不复用 {@code /ticket-type/{id}/stats}</b>：那是单票种接口，内部对
+     * 活动内全部已支付订单做一次 {@code selectList} 再取明细 —— 表格 10 行就是 10 次
+     * 全量扫，看板 60 秒轮询会直接打满数据库（见 {@code B0} 评审 §2.4）。
+     *
+     * <p><b>口径固定为「累计」</b>：表格一半是库存列，库存只有「此刻」没有历史，
+     * 与时间窗口混在一行里无法解释。故本接口<b>刻意不接受</b> startTime/endTime。
+     */
+    @GetMapping("/ticket-type-board")
+    @PreAuthorize("@admAuth.has('adm:dashboard:view')")
+    @Operation(summary = "票种表现表",
+            description = "累计口径：库存快照 + 累计售出/销售额 + 作废(含退款作废) + 有效核销票数/核销率；不含时间区间参数")
+    public R<TicketTypeBoardVo> ticketTypeBoard(@RequestParam(required = false) Long eventId,
+                                                @RequestParam(required = false) Integer limit) {
+        return R.ok(reportService.ticketTypeBoard(eventId, limit));
     }
 
     // ==================== DASH-07 移动端聚合首屏（安卓值班台 P0） ====================

@@ -514,7 +514,13 @@ public class TransferService {
         created.setEntryLimit(origin.getEntryLimit() == null ? 1 : origin.getEntryLimit());
         created.setStatus(Ticket.STATUS_UNUSED);
         created.setTransferCount(0);
-        created.setSource(Ticket.SOURCE_PURCHASE);
+        // 受让所得，不是「购票」。
+        // ★ 2026-10-27（B0-1）：原先写成 SOURCE_PURCHASE，与 schema 注释
+        //   （source: PURCHASE 购票 / TRANSFER 受让）相悖，也让报表无法区分
+        //   「这张票是买来的还是收来的」—— 一次转让会被数成两张销量（原票 TRANSFERRED
+        //   + 本票），活动销量凭空 +1、甚至出现「已售 > 总库存」。
+        //   看板口径见 ReportCaliber.ISSUED_TICKET_CONDITION（排除 TRANSFER 副本票）。
+        created.setSource(Ticket.SOURCE_TRANSFER);
         created.setExpireTime(origin.getExpireTime());
         created.setCreatedBy(userId);
         created.setUpdatedBy(userId);
