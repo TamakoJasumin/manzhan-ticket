@@ -12,6 +12,7 @@ import java.util.List;
  * @param refundFinalReviewCount 退款待复核数（status = FIRST_APPROVED）
  * @param signupPendingCount     报名待审数（signup_record.status = PENDING）
  * @param messagePendingCount    留言待审数（message.status = PENDING）
+ * @param fieldEventPendingCount 现场事件未完结数（PENDING/CLAIMED/HANDLING/PENDING_CONFIRM）
  * @param totalCount             总计（给顶部栏红点用）
  * @param notices                最近若干条站内公告提示
  */
@@ -20,6 +21,7 @@ public record AdminTodoBadge(
         long refundFinalReviewCount,
         long signupPendingCount,
         long messagePendingCount,
+        long fieldEventPendingCount,
         long totalCount,
         List<AdminNoticeItem> notices) {
 }

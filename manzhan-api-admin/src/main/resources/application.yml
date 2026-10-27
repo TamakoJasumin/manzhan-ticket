@@ -124,6 +124,17 @@ jwt:
     refresh-ttl-seconds: 604800
 
 manzhan:
+  # ==================== 现场事件（V2 · B1）====================
+  # 响应时限（分钟）：只用于「是否超时」判断与 PC 列表置顶标红。
+  #
+  # ⚠️ 设为 0 或负数 = **未配置**：前端只显示「已创建多久」而不显示「超时」，
+  #    也不承诺 SLA（FEASIBILITY §6 第 6 条：未配置却承诺 SLA 是最常见的信任崩塌点）。
+  #    默认只配 P1 —— P2/P3 在主办方给出真实响应要求前保持未配置。
+  field:
+    p1-timeout-minutes: 5
+    p2-timeout-minutes: 0
+    p3-timeout-minutes: 0
+
   storage:
     # ★ 与 C 端（manzhan-api-c）**同一个键、同一个环境变量**：2026-10-10 起
     #   管理端的 {@code CommonController} 也改用 {@code manzhan.storage.dir}，

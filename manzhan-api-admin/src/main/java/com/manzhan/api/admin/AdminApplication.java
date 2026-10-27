@@ -36,6 +36,11 @@ import org.springframework.context.annotation.ComponentScan;
         "com.manzhan.domain.cms.mapper",
         // 2026-10-13 V2 志愿者档案：两端共享域（档案 / 出勤流水，BR-VOL-001~006）
         "com.manzhan.domain.volunteer.mapper",
+        // 2026-10-27 V2 现场事件工单：**仅管理端**的域。
+        // 与之配对的是 MiniAppApplication 里 @ComponentScan 排除
+        // com.manzhan.domain.field..* —— 只加 Mapper 不够，C 端会因
+        // FieldEventService 注入不到 Mapper 而启动失败。
+        "com.manzhan.domain.field.mapper",
         // 2026-10-12 文件对象台账：两端共享域。C 端与管理端各有上传入口，两边都要登记，
         // 否则会漏掉一半文件；GC 任务（本应用的 FileObjectGcJob）也靠它捞候选。
         "com.manzhan.domain.storage.mapper",

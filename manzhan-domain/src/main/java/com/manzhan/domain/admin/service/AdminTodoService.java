@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.domain.admin.model.AdminNoticeItem;
 import com.manzhan.domain.admin.model.AdminTodoBadge;
+import com.manzhan.domain.field.entity.FieldEvent;
+import com.manzhan.domain.field.mapper.FieldEventMapper;
 import com.manzhan.domain.message.entity.Message;
 import com.manzhan.domain.message.entity.Notice;
 import com.manzhan.domain.message.mapper.MessageMapper;
@@ -46,19 +48,22 @@ public class AdminTodoService {
     private final NoticeMapper noticeMapper;
     private final PassApplyMapper passApplyMapper;
     private final VerifyRevokeApplyMapper verifyRevokeApplyMapper;
+    private final FieldEventMapper fieldEventMapper;
 
     public AdminTodoService(RefundApplyMapper refundApplyMapper,
                             SignupRecordMapper signupRecordMapper,
                             MessageMapper messageMapper,
                             NoticeMapper noticeMapper,
                             PassApplyMapper passApplyMapper,
-                            VerifyRevokeApplyMapper verifyRevokeApplyMapper) {
+                            VerifyRevokeApplyMapper verifyRevokeApplyMapper,
+                            FieldEventMapper fieldEventMapper) {
         this.refundApplyMapper = refundApplyMapper;
         this.signupRecordMapper = signupRecordMapper;
         this.messageMapper = messageMapper;
         this.noticeMapper = noticeMapper;
         this.passApplyMapper = passApplyMapper;
         this.verifyRevokeApplyMapper = verifyRevokeApplyMapper;
+        this.fieldEventMapper = fieldEventMapper;
     }
 
     /**
@@ -77,9 +82,11 @@ public class AdminTodoService {
         long refundFinalReview = countRefundFinalReview();
         long signupPending = countSignupPending();
         long messagePending = countMessagePending();
+        long fieldEventPending = countFieldEventPending();
         return new AdminTodoBadge(refundFirstReview, refundFinalReview, signupPending,
-                messagePending,
-                refundFirstReview + refundFinalReview + signupPending + messagePending,
+                messagePending, fieldEventPending,
+                refundFirstReview + refundFinalReview + signupPending + messagePending
+                        + fieldEventPending,
                 recentNotices());
     }
 
@@ -127,6 +134,23 @@ public class AdminTodoService {
         Long count = verifyRevokeApplyMapper.selectCount(
                 new LambdaQueryWrapper<VerifyRevokeApply>()
                         .eq(VerifyRevokeApply::getAuditStatus, VerifyRevokeApply.AUDIT_PENDING));
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 现场事件未完结数（V2 · B1，{@code field_event.status} 非终态）。
+     *
+     * <p>口径 = PENDING + CLAIMED + HANDLING + PENDING_CONFIRM。
+     * {@code RESOLVED / CLOSED} 不算 —— 「已解决但没确认」仍算未完结，
+     * 因为它还挂在发起人手上（这正是「待确认」存在的意义）。
+     *
+     * <p>顶部栏红点**不按权限裁剪**（与既有四项同一条纪律：红点多了没有副作用），
+     * 移动端主内容区的裁剪在 {@code MobileDashboardService} 做。
+     */
+    public long countFieldEventPending() {
+        Long count = fieldEventMapper.selectCount(
+                new LambdaQueryWrapper<FieldEvent>()
+                        .notIn(FieldEvent::getStatus, FieldEvent.TERMINAL_STATUSES));
         return count == null ? 0L : count;
     }
 

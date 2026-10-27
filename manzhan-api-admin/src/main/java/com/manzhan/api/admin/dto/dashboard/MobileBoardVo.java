@@ -132,6 +132,8 @@ public record MobileBoardVo(
                        Integer signupPendingCount,
                        Integer messagePendingCount,
                        Integer passApplyPendingCount,
-                       Integer revokeApplyPendingCount) {
+                       Integer revokeApplyPendingCount,
+                       /** 现场事件未完结数（V2·B1；无 adm:field:event:list 时为 null） */
+                       Integer fieldEventPendingCount) {
     }
 }

@@ -74,6 +74,7 @@ public class MobileDashboardService {
     private static final String PERM_MESSAGE_AUDIT = "adm:message:audit";
     private static final String PERM_PASS_AUDIT = "adm:pass:audit";
     private static final String PERM_VERIFY_REVOKE = "adm:verify:revoke";
+    private static final String PERM_FIELD_EVENT_LIST = "adm:field:event:list";
 
     /** 场次进度最多返回几条（MOBILE-APP-MVP §8.1：≤5，按核销率降序） */
     private static final int SESSION_LIST_LIMIT = 5;
@@ -311,9 +312,10 @@ public class MobileDashboardService {
         boolean messageAudit = admAuth.has(PERM_MESSAGE_AUDIT);
         boolean passAudit = admAuth.has(PERM_PASS_AUDIT);
         boolean revokeAudit = admAuth.has(PERM_VERIFY_REVOKE);
+        boolean fieldEvent = admAuth.has(PERM_FIELD_EVENT_LIST);
 
         if (!firstReview && !finalReview && !signupAudit && !messageAudit
-                && !passAudit && !revokeAudit) {
+                && !passAudit && !revokeAudit && !fieldEvent) {
             // 核销员：六项全部无权 —— 整块 null，客户端连标题都不渲染
             return Block.denied();
         }
@@ -325,7 +327,8 @@ public class MobileDashboardService {
                 countOrNull(signupAudit, adminTodoService::countSignupPending, failed),
                 countOrNull(messageAudit, adminTodoService::countMessagePending, failed),
                 countOrNull(passAudit, adminTodoService::countPassApplyPending, failed),
-                countOrNull(revokeAudit, adminTodoService::countRevokeApplyPending, failed));
+                countOrNull(revokeAudit, adminTodoService::countRevokeApplyPending, failed),
+                countOrNull(fieldEvent, adminTodoService::countFieldEventPending, failed));
 
         // 有权限但某一项查询挂了 → FAILED，同时仍把六项（含成功的那些）返回：
         // 部分失败的价值就在于此，别因为一项让整块消失

@@ -53,7 +53,14 @@ import org.springframework.context.annotation.FilterType;
                         pattern = "com\\.manzhan\\.domain\\.user\\.service\\.UserAdminService"),
                 @ComponentScan.Filter(
                         type = FilterType.REGEX,
-                        pattern = "com\\.manzhan\\.domain\\.message\\.service\\.MessageReportService")
+                        pattern = "com\\.manzhan\\.domain\\.message\\.service\\.MessageReportService"),
+                // 2026-10-27 V2 现场事件工单：纯管理端域（C 端没有现场工单场景）。
+                // 与 AdminApplication 的 @MapperScan 白名单互为双保险：这里排除组件扫描，
+                // 那边独占 Mapper —— 只做一边会让 FieldEventService 在 C 端启动时
+                // 因注入不到 Mapper 而失败（这也正是 domain.admin 的既有教训）。
+                @ComponentScan.Filter(
+                        type = FilterType.REGEX,
+                        pattern = "com\\.manzhan\\.domain\\.field\\..*")
         })
 @MapperScan(basePackages = {
         "com.manzhan.domain.user.mapper",
