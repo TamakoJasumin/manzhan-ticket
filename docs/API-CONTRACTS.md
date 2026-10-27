@@ -759,6 +759,7 @@
 | API-DASH-05 | GET | `/dashboard/signup-verify` | 报名与核销统计 | ADM-B05 | `adm:dashboard:view` | P1 |
 | API-DASH-06 | GET | `/dashboard/patrol` | 移动端巡场看板 | ADM-B06 | `adm:dashboard:patrol` | P1 |
 | API-DASH-07 | GET | `/dashboard/mobile` | **移动端聚合首屏**（overview + 上期 / patrol / sessions / todo 四块，**逐块按权限裁剪**） | ADM-B07 / 安卓值班台 | 仅登录（块内逐块判权） | P0 |
+| API-DASH-08 | GET | `/dashboard/ticket-type-board` | **票种表现表**（库存快照 + 累计售出/作废/有效核销/核销率，**累计口径、不接受时间区间**） | V2 §4.3-2 | `adm:dashboard:view` | P0（B0） |
 
 ### 4.15 `/common/**` 支撑接口（补充分组）
 
@@ -4033,46 +4034,56 @@
 | `sessionId` | bigint | 否 | 场次（仅本接口支持；DASH-02~06 与 RPT-01/07/08 均只有 `eventId`） |
 | `startTime` / `endTime` | string | 否 | 时间范围（**所有指标均受此约束**，见下方「时间窗口径」） |
 
-**时间窗口径（2026-10-16 修正）**
-
-> 修正前 `startTime` / `endTime` 只作用于 `order` 表，`ticket` / `verify_record` /
-> `signup_record` 三张表完全不过滤。管理端首页并发请求本期与上期两期做环比，
-> 导致 `verifyRate` 与 `ticketCount` 两期恒等，环比角标恒为 0。现已补齐：
+**时间窗口径（2026-10-27 口径修复后）**
 
 | 指标 | 时间字段 | 说明 |
 |---|---|---|
-| `salesAmount` / `orderCount` / `paidOrderCount` | `order.created_at` | 下单时间 |
-| `ticketCount` | `ticket.created_at` | 出票时间（票券表无独立出票列，出票即 insert） |
-| `verifyCount` / `verifyRate` 分子 | `verify_record.verify_time` | 核销时间 |
+| `salesAmount` / `refundedAmount` / `orderCount` / `paidOrderCount` | `order.created_at` | 下单时间 |
+| `ticketCount` / `voidedTicketCount` | `ticket.created_at` | 出票时间（票券表无独立出票列，出票即 insert） |
+| `verifyCount` / `manualVerifyCount` / `revokedCount` | `verify_record.verify_time` | 核销时间 |
+| `verifiedTicketCount` | **`ticket.created_at`**（分母同集合） | 这批票里至少核销过一次的张数，**核销时间不限窗** |
 | `signupCount` | `signup_record.created_at` | 报名时间 |
 | `checkedInCount` | `signup_record.checkin_time` | **签到**时间，非报名时间 |
 
-> ⚠️ **核销率的分子与分母故意使用不同时间轴**：
-> 分母 = 区间内**出票**的票，分子 = 区间内**被核销**的票。
-> 即「近 7 天核销率」= 近 7 天核销掉的票 ÷ 近 7 天发出的票。这与 BR 6.5 推荐口径
-> 及票务行业通行算法一致；若强行统一为同一时间轴，跨区间核销（早买的票今天核销）
-> 会被漏算。
+> ⚠️ **`verifiedTicketCount` 为什么不按核销时间限窗**：核销率的分子必须是分母的**子集**。
+> 若分子按 `verify_time`、分母按 `ticket.created_at` 各圈一次，「早卖晚核销」的票在两边
+> 都不算，7 天窗口下核销率会被显著低估；而「早卖、本窗口核销」的票又只进分子不进分母，
+> 使核销率突破 100%。现在的定义是 **「本窗口售出的票里，有多少张已经进过人」**，
+> 分子 ⊆ 分母恒成立。
 
 **响应参数**
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `salesAmount` | bigint | 销售额（分） |
-| `orderCount` | int | 订单量（支付口径） |
+| `salesAmount` | bigint | 支付销售额（分）：已支付订单的 `paid_amount` 之和，**不扣退款** |
+| `refundedAmount` | bigint | 已完成退款额（分）：`SUM(order.refunded_amount)` |
+| `netSalesAmount` | bigint | 净销售额 = `salesAmount − refundedAmount`；**不是渠道结算额** |
+| `orderCount` | int | 订单量 |
 | `paidOrderCount` | int | 支付订单量 |
-| `ticketCount` | int | 区间内出票数（已出票 − 已作废 `VOIDED`） |
-| `verifyRate` | decimal | 核销率 = 已核销 / (已出票 − 已作废（`VOIDED`）票券)（BR 6.5 推荐口径；分母为 0 时返回 `null`） |
+| `ticketCount` | bigint | **有效**售票张数：排除已作废、**转让受让**（`source=TRANSFER`）与客服补发（`COMPENSATE`）的副本票 |
+| `voidedTicketCount` | bigint | 已作废票数（退款 / 管理端作废） |
+| `verifyRate` | decimal | **核销率 = `verifiedTicketCount ÷ ticketCount`**（4 位小数，分母为 0 时 `null`），恒 ≤ 1 |
+| `verifyCount` | long | 核销**次数**（= 入场人次；VIP 多次入场会累加） |
+| `verifiedTicketCount` | long | 有效核销**票券数**（去重） |
+| `manualVerifyCount` | long | 手工核销次数 |
+| `revokedCount` | long | 撤销核销次数 |
 | `signupCount` | int | 区间内报名数 |
-| `verifyCount` | int | 区间内核销票券数 |
 | `checkedInCount` | int | 区间内已签到人数 |
-| `updatedAt` | string | 数据刷新时间 |
+| `dataUpdatedAt` | string | **数据截止时刻**（传了 `endTime` 即区间末，否则为服务端此刻） |
+| `serverTime` | string | 服务端算完该响应的时刻 |
+| `updatedAt` | string | 兼容字段，等价于 `serverTime` |
+
+> 🔴 **四个核销指标不可混用**：`verifyCount`（次数）、`verifiedTicketCount`（去重票数）、
+> `entryCount`（本项目 = 次数）、`revokedCount`（撤销数）。
+> 修复前的缺陷正是拿「次数」去除「张数」，VIP 票（`entry_limit = N`）一人入场 N 次就能把
+> 核销率顶到 N×100%。
 
 **响应示例**
 
 ```json
 {
   "code": 0, "message": "success",
-  "data": { "salesAmount": 12800000, "orderCount": 500, "paidOrderCount": 500, "ticketCount": 520, "verifyRate": 0.5793, "signupCount": 155, "verifyCount": 4820, "checkedInCount": 96, "updatedAt": "2026-10-01 12:00:00" },
+  "data": { "salesAmount": 203933200, "refundedAmount": 12951500, "netSalesAmount": 190981700, "orderCount": 5262, "paidOrderCount": 5262, "ticketCount": 9033, "voidedTicketCount": 808, "verifyRate": 0.2883, "verifyCount": 5997, "verifiedTicketCount": 2604, "manualVerifyCount": 480, "revokedCount": 9, "signupCount": 155, "checkedInCount": 96, "dataUpdatedAt": "2026-10-27 08:00:00", "serverTime": "2026-10-27 08:41:12", "updatedAt": "2026-10-27 08:41:12" },
   "traceId": "1b2c3d4e5f607182"
 }
 ```
@@ -4215,6 +4226,282 @@
 | 4 | **场次进度取 `workbench.sessions`，不走 `/report/sessions`** | 运营没有 `adm:report:session`，后者必 403 |
 
 **错误码**：`40001`（未登录）。**单块失败不返回业务错误码**，看 `modules` 即可。
+
+
+#### API-DASH-08 票种表现表（**2026-10-27 B0 新增**）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | `GET /dashboard/ticket-type-board` |
+| 需求 | ADM-B01 扩展（V2 §4.3-2 票种表现表） |
+| 权限 | `adm:dashboard:view` |
+| 业务规则 | 口径唯一来源 `ReportCaliber`；库存列取 `ticket_type` 快照 |
+| 幂等 | 只读 |
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `eventId` | bigint | 否 | 活动；不传时为全部活动 |
+| `limit` | int | 否 | 返回行数上限（默认 100，上限 500），按「台账已售」降序 |
+
+> 🔴 **本接口刻意不接受 `startTime` / `endTime`**。表格一半是库存列，库存只有「此刻」
+> 没有历史；若「已售」按 7 天窗口、「总库存」按此刻，同一行的数字属于不同时间点，
+> 「已售 30 / 总库存 50 / 可售 5」这种组合根本无法解释。故整表固定为**累计口径**。
+
+**为什么不用 `GET /ticket-type/{id}/stats`（TT-11）**：那是单票种接口，内部对本活动
+**全部已支付订单**做 `selectList` 再取明细 —— 表格 10 行就是 10 次全量扫，
+看板 60 秒轮询会打满数据库。本接口固定 4 条聚合 SQL，与票种数无关。
+
+**响应参数**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `list[].ticketTypeId` | string | 票种 ID（雪花，字符串） |
+| `list[].ticketTypeName` | string | 票种名 |
+| `list[].sessionId` / `sessionName` | string \| null | 绑定的场次（通用票为 `null`） |
+| `list[].ticketCategory` | string | `NORMAL` / `VIP` |
+| `list[].price` | int | 单价（分） |
+| `list[].totalStock` / `lockedStock` / `soldStock` / `availableStock` | int \| null | 库存快照（未配置为 `null`，**不是 0**） |
+| `list[].soldQuantity` | int | 累计售出（已支付订单明细数量） |
+| `list[].salesAmount` | long | 累计销售额（分） |
+| `list[].issuedCount` | int | 有效出票张数（口径同 DASH-01 `ticketCount`） |
+| `list[].voidedCount` | int | 已作废张数 |
+| `list[].refundVoidedCount` | int | 其中因退款作废的张数 |
+| `list[].verifiedTicketCount` | int | 该票种至少核销过一次的票数 |
+| `list[].verifyRate` | decimal \| null | `verifiedTicketCount ÷ issuedCount`，分母为 0 时 `null` |
+| `dataUpdatedAt` / `stockUpdatedAt` / `serverTime` | string | 数据截止 / 库存快照读取 / 服务端时刻 |
+
+> ⚠️ `soldStock`（票种台账已售，退款不回滚）与 `issuedCount`（票券流水，已扣作废）
+> 由**不同链路**维护。正常情况下 `issuedCount = soldStock − voidedCount`；
+> 两者不等是**数据质量信号**（出票失败待重试 / 台账未同步），表格两列都展示正是为了让差异可见。
+
+**响应示例**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "list": [
+      { "ticketTypeId": "3005000000000000001", "ticketTypeName": "单日普通票", "sessionId": null, "sessionName": null, "ticketCategory": "NORMAL", "price": 12800, "totalStock": 836, "lockedStock": 41, "soldStock": 652, "availableStock": 143, "soldQuantity": 652, "salesAmount": 8345600, "issuedCount": 629, "voidedCount": 27, "refundVoidedCount": 27, "verifiedTicketCount": 402, "verifyRate": 0.6391 }
+    ],
+    "dataUpdatedAt": "2026-10-27 08:41:12",
+    "stockUpdatedAt": "2026-10-27 08:41:12",
+    "serverTime": "2026-10-27 08:41:12"
+  },
+  "traceId": "7f8e9d0c1b2a3456"
+}
+```
+
+**错误码**：`40021`
+
+---
+
+#### API-FIELD 现场事件工单（**2026-10-27 V2·B1 新增**）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | 见下表，统一前缀 `GET/POST /field/events` |
+| 需求 | V2 §5.2（现场求助 / 事件工单） |
+| 业务规则 | 6 态状态机；幂等键 `client_request_id`；核销员自见 |
+| 幂等 | 创建按 `(reporter_admin_id, client_request_id)` 去重；轨迹同理 |
+
+**端点一览**
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/field/events` | `adm:field:event:list` | 列表（无 `assign` 时强制只看自己相关） |
+| GET | `/field/events/{id}` | `adm:field:event:list` | 详情（含轨迹） |
+| GET | `/field/events/summary` | `adm:field:event:list` | 计数（首屏 / 待办条） |
+| GET | `/field/events/assignees` | `adm:field:event:assign` | 可指派人员（id / username / displayName） |
+| POST | `/field/events` | `adm:field:event:create` | 发起求助 |
+| POST | `/field/events/{id}/claim` | `adm:field:event:assign` | 认领 |
+| POST | `/field/events/{id}/assign` | `adm:field:event:assign` | 指派 / 转派 |
+| POST | `/field/events/{id}/handle` | `adm:field:event:handle` | 追加处理记录 |
+| POST | `/field/events/{id}/escalate` | `adm:field:event:handle` | 升级（只打标记） |
+| POST | `/field/events/{id}/resolve` | `adm:field:event:handle` | 标记解决 |
+| POST | `/field/events/{id}/confirm` | `adm:field:event:handle` | 发起人确认 |
+| POST | `/field/events/{id}/close` | `adm:field:event:close` | 关闭（原因必填） |
+
+**状态机（6 态，没有「已升级」）**
+
+```
+PENDING ──claim/assign──▶ CLAIMED ──handle──▶ HANDLING ──resolve──▶ PENDING_CONFIRM ──confirm──▶ RESOLVED
+   │                          │                   │                        │
+   └──────────────────────────┴───────────────────┴────── close ──────────┴──▶ CLOSED
+```
+
+> `escalated` 是**标记不是状态**：升级后工单仍在原状态继续流转。
+> 需求 §5.2 把「已升级」列为状态之一，实现时改掉的理由见
+> `docs/MANAGEMENT-BOARD-V2-FEASIBILITY.md` §5.1。
+
+**列表参数**
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `eventId` | bigint | 活动 |
+| `status` | string | 单值或**逗号分隔多值**（「处理中」页签 = `CLAIMED,HANDLING`） |
+| `severity` / `type` | string | 精确匹配 |
+| `mineOnly` | bool | 只看与我相关（仅对持 `assign` 者有意义） |
+| `overdueOnly` | bool | 只看 P1 已超时；**P1 时限未配置时返回空页**（不返回全量） |
+
+**响应字段（`FieldEventItem`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `id` / `eventNo` | string | 主键（雪花）/ 人可读单号 `FE+yyyyMMdd+6HEX` |
+| `type` | string | `VERIFY / DEVICE / QUEUE / DISPUTE / OTHER`（**`SAFETY` 刻意不开放**） |
+| `severity` | string | `P1 / P2 / P3` |
+| `status` | string | 六态之一 |
+| `photoUrls` | string \| null | **JSON 数组文本**（与 `refund_apply.evidence_urls` 同款），客户端自行解析 |
+| `escalated` | bool | 是否升级（标记） |
+| `ageMinutes` | long | 已发生时长（分钟）；终态为「创建 → 终结」 |
+| `slaMinutes` | int \| null | 已配置的响应时限；**null = 未配置** |
+| `overdue` | bool | 仅在配置了时限且超时时为 `true`（未配置恒 `false`） |
+| `logs` | array \| null | 仅详情返回；时间正序 |
+
+**幂等与并发**
+
+- 创建：同一 `(发起人, clientRequestId)` 重复提交 → **返回已存在的那条（HTTP 200）**，
+  不抛 409 —— 客户端要的是「我的单在哪」，不是「你刚才重试了」。
+- 状态流转：`version` 乐观锁；两人同时认领时后者拿 0 行更新 → `41402`。
+- 轨迹：`(operator_admin_id, client_request_id)` 唯一，重复回放不产生第二条。
+
+**错误码**
+
+| 码 | 含义 |
+|---|---|
+| 41401 | 事件不存在 |
+| 41402 | 当前状态不允许该操作（含并发抢先） |
+| 41403 | 事件类型不支持 |
+| 41404 | 严重级别不正确 |
+| 41405 | 该事件已由你负责 |
+| 41406 | 无权查看该事件（核销员看了别人的单） |
+| 41407 | 关闭必须填原因 |
+| 41408 | 请先填写处理记录再解决/关闭 |
+| 41409 | 不能指派给自己（应走认领） |
+
+**响应示例（详情）**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "id": "1825000000000000123", "eventNo": "FE20261027A1B2C3",
+    "eventId": "3001000000000000001", "areaName": "A1 入口",
+    "type": "DEVICE", "severity": "P2",
+    "title": "A1 口扫码枪连不上", "status": "HANDLING",
+    "reporterAdminId": "1", "reporterName": "admin",
+    "assigneeAdminId": "12", "assigneeName": "张现场",
+    "escalated": false, "ageMinutes": 17, "slaMinutes": null, "overdue": false,
+    "logs": [ { "id": "…", "action": "CREATE", "toStatus": "PENDING", "operatorName": "admin", "createdAt": "2026-10-27 09:58:01" } ]
+  },
+  "traceId": "a1b2c3d4e5f60718"
+}
+```
+
+---
+
+#### API-FIELD-C 现场限流协同（**2026-10-27 V2·B2 新增**）
+
+| 项 | 内容 |
+|---|---|
+| 方法 + 路径 | 见下表，前缀 `GET/POST/PUT /field` |
+| 需求 | V2 §5.4（限流与入口协同） |
+| 业务规则 | 双人确认（全场 + L2/L3）；到期自动置位；**不控设备** |
+| 幂等 | 发起按 `(发起人, clientRequestId)`；回执按 `(指令, 人, 类型)` |
+
+**🔴 本组接口不控制任何设备。** 没有「一键关闸」端点，状态里也没有「已生效」。
+首期只协同人：发起 → （双人确认）→ 现场回报。设备接入是独立专项。
+
+**端点一览**
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/field/controls` | `adm:field:control:list` | 列表（`openOnly` 只看未结束） |
+| GET | `/field/controls/active` | `adm:field:control:list` | 进行中（首屏状态卡） |
+| GET | `/field/controls/summary` | `adm:field:control:list` | 计数 |
+| GET | `/field/controls/{id}` | `adm:field:control:list` | 详情（含回执） |
+| POST | `/field/controls` | `adm:field:control:create` | 发起 |
+| POST | `/field/controls/{id}/confirm` | `adm:field:control:confirm` | 二次确认 |
+| POST | `/field/controls/{id}/ack` | `adm:field:control:report` | 现场回报 |
+| POST | `/field/controls/{id}/release` | `adm:field:control:close` | 解除 |
+| GET | `/field/areas` | `adm:field:area:list` | 入口/区域列表 |
+| POST | `/field/areas` | `adm:field:area:edit` | 新增 |
+| PUT | `/field/areas/{id}` | `adm:field:area:edit` | 编辑 |
+| POST | `/field/areas/{id}/disable` | `adm:field:area:edit` | 停用（不删除） |
+
+**状态机（7 态，其中只有 4 个是「现场事实」）**
+
+```
+ISSUED ──confirm(仅 requireConfirmer)──▶ CONFIRMED
+   │                                        │
+   └────────── ack(已执行) ─────────────────┴──▶ EXECUTED / PARTIAL / FAILED
+                                                          │
+任意非终态 ── release ─────────────────────────────────▶ RELEASED
+plan_end_time 到点未解除（定时任务）──────────────────▶ EXPIRED
+```
+
+> **`stateText` 是唯一可渲染的状态文案**，由服务端 `FieldControlItem.stateText` 给出：
+> `ISSUED` → 「已发起 · 待第二人确认」/「已发起 · 待现场回报」；
+> `CONFIRMED` → 「已确认 · 待现场回报」；`EXECUTED` → 「现场已回报执行」；
+> `EXPIRED` → 「已到期（未解除，需复核）」。
+> **任何一端都不得自行拼装，更不得出现「已生效」** —— 没有设备 ACK 就没有生效。
+
+**双人确认判据**
+
+`scope = ALL` 且 `level ∈ {L2, L3}` 时，发起时把 `requireConfirmer = 1` **快照落库**。
+之后：
+
+- 没确认前，`ack` 带结果（EXECUTED/PARTIAL/FAILED）→ `41506`；
+- 确认人不能是发起人 → `41507`；
+- 已确认再确认 → `41508`；
+- 低风险指令不需要确认，`confirm` 直接 `41502`。
+
+> 快照而非实时计算：规则以后调整时，历史指令「当时是否需要确认」不应被改写。
+
+**到期**
+
+`plan_end_time` 到点且有未结束状态 → 定时任务 `field-control-expire`（每分钟）
+条件更新为 `EXPIRED`。**不静默延长，也不当作已解除** —— 文案是「已到期（未解除，需复核）」，
+把人推进「需要看一眼」的队列，而不是替人判断。
+
+**错误码**
+
+| 码 | 含义 |
+|---|---|
+| 41501 | 指令不存在 |
+| 41502 | 当前状态不允许该操作 |
+| 41503 | 范围不正确 |
+| 41504 | 级别不正确 |
+| 41505 | 指定入口但未选择入口 |
+| 41506 | 需要第二人确认后才能执行 |
+| 41507 | 不能由发起人自己确认 |
+| 41508 | 该指令已确认 |
+| 41509 | 请说明无法执行的原因 |
+| 41510 | 回执类型不正确 |
+| 41511 | 该指令已结束，不能再回报 |
+
+**响应示例（详情）**
+
+```json
+{
+  "code": 0, "message": "success",
+  "data": {
+    "id": "1826000000000000456", "controlNo": "FC20261027D4E5F6",
+    "scope": "ALL", "areaNames": null, "level": "L2",
+    "reasonCode": "CAPACITY", "reason": "A 馆接近容量上限",
+    "instruction": "每 30 秒放 10 人",
+    "planStartTime": "2026-10-27 14:00:00", "planEndTime": "2026-10-27 15:00:00",
+    "status": "CONFIRMED", "stateText": "已确认 · 待现场回报",
+    "requireConfirmer": true,
+    "initiatorName": "admin", "confirmerName": "张现场", "confirmTime": "2026-10-27 14:02:11",
+    "receivedCount": 3,
+    "acks": [ { "id": "…", "targetName": "李核销", "ackType": "RECEIVED", "ackTime": "2026-10-27 14:03:02" } ]
+  },
+  "traceId": "c3d4e5f607182a1b"
+}
+```
 
 ---
 
