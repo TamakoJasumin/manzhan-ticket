@@ -848,6 +848,40 @@
 
 > 顺带裁决：志愿者报名项识别走 `signup_item.category = VOLUNTEER`（V2 新增列），出勤累计与建档挂点按此判定。
 
+### 4.21 `/map/**` 地图服务代理（ADM-MAP，**2026-10-28 新增**）
+
+> 管理端 `/event/edit` 的「地图选点」专用。**查询收敛在服务端**：腾讯 LBS 的 WebServiceAPI
+> 按次计费、只认 IP 白名单，浏览器直连等于把配额交给任何人；收敛后前端只拿「地址字符串」。
+> 渲染瓦片走前端构建变量 `VITE_TENCENT_MAP_KEY`。
+>
+> ⚠️ **2026-10-29 起与 syhzufang 共用同一把 key**，且该 key 同时开通了 JS API 与 WebServiceAPI，
+> 因此前端 `VITE_TENCENT_MAP_KEY` 与后端 `manzhan.map.key` 是**同一个值**，两处均已入库
+> （与 syhzufang 的做法一致）。安全边界只能靠腾讯控制台的**域名白名单 + 配额监控**，不靠保密。
+>
+> **不占用新错误码段**：配置缺失 / 无结果由响应体的 `configured` / `found` 表达 ——
+> 管理端全局拦截器对 `code != 0` 一律弹 Message 并中断，若用错误码表达
+> 「没配 key」这种常态，运营每次点地图都会弹一次「系统繁忙」。
+> 只有经纬度缺失或越界才抛 `40002`。
+
+| 编号 | 方法 | 路径 | 用途 | 权限 | 优先级 |
+|---|---|---|---|---|---|
+| API-MAP-01 | GET | `/map/geocode?longitude&latitude` | 逆地理编码：坐标 → 城市 / 区县 / 地址 | `adm:event:update` \| `adm:event:create` | P1 |
+| API-MAP-02 | GET | `/map/poi?keyword&city&pageSize` | POI 搜索：关键字 → 候选地点（场馆 / 地标） | `adm:event:update` \| `adm:event:create` | P1 |
+
+响应示例（API-MAP-01）：
+
+```json
+{ "code": 0, "data": { "configured": true, "found": true, "city": "上海市",
+  "district": "青浦区", "address": "上海市青浦区崧泽大道333号",
+  "recommend": "崧泽大道333号", "longitude": 121.28897, "latitude": 31.1874 } }
+```
+
+- `configured=false`：服务端未配 `manzhan.map.key`。前端隐藏「地址回填 / 地点搜索」，
+  **点地图取坐标仍可用**（不阻断保存）。
+- `found=false`：key 已配但腾讯无结果 / 超时（日志只打业务码，不打带 key 的 URL）。
+- `recommend` 优先回填：腾讯的 `address` 常带「中国上海市」前缀，`recommend` 更像人话。
+- 坐标系 **GCJ-02**，与微信 `wx.openLocation` 同源，落库后 C 端可直接导航，不做转换。
+
 ### 4.17 分组接口数汇总
 
 | 分组 | 接口总数 | 其中 P0（第 5 章展开） | P1 | P2 |
@@ -871,7 +905,8 @@
 | `/pass/**`（补充，见 §4.16） | 1 | 0 | 1 | 0 |
 | `/pass-applies/**`（V2 补充，见 §4.18） | 3 | 0 | 3 | 0 |
 | `/volunteers/**`（V2 补充，见 §4.19） | 5 | 0 | 5 | 0 |
-| **合计** | **157** | **86** | **64** | **7** |
+| `/map/**`（ADM-MAP 补充，见 §4.21） | 2 | 0 | 2 | 0 |
+| **合计** | **159** | **86** | **66** | **7** |
 
 > **2026-10-12 口径修订（本轮）**：补登记 5 条**代码已实现**但契约漏登记的接口 ——
 > `API-AUTH-09`（`PUT /auth/profile`）、`API-SYS-23`（`GET /system/admins/{id}`）、
@@ -1923,6 +1958,14 @@
 **Path 参数**：`id`（bigint）
 
 **请求体**：同 API-EVT-03 字段，另加 `version`（bigint，必填）
+
+> **★ 整表单全量提交语义（2026-10-28 补充）**：本接口不是局部更新，
+> `longitude` / `latitude` 传 `null`（或省略这两个键）即**清除坐标** ——
+> MyBatis-Plus 的 `NOT_NULL` 策略会静默跳过 null 字段，故 `EventService#updateEvent`
+> 在 `updateById` 成功后另补一条显式 `SET longitude = NULL, latitude = NULL`
+> （顺序不可颠倒：先补 UPDATE 会因 version 已被 +1 而必冲突 `50001`）。
+> 管理端因此可以在表单里「清除坐标」；**将来若新增局部更新端点，必须绕开该方法**，
+> 否则一个「只改标题」的请求会把坐标一起抹掉。
 
 **响应示例**
 
@@ -5199,6 +5242,7 @@ sequenceDiagram
 | GET | `/api/events/{id}/sessions` | 场次列表（游客可见） |
 | GET | `/api/events/{id}/ticket-types` | 票种列表（游客可见） |
 | GET | `/api/events/{id}/signup-items` | 报名项目列表（游客可见） |
+| GET | `/api/events/{id}/venue-map` | 场馆地图/导航坐标（游客可见，**2026-10-28 补齐**，见 §7.3 说明） |
 | GET | `/api/events/{id}/messages` | 留言列表（游客可见） |
 | GET | `/api/banners` | Banner（P1） |
 | GET | `/api/cms/**` | 协议/客服/公告配置（P1） |
@@ -9120,7 +9164,7 @@ SIGNUP
 | API-C-117 | POST | `/api/user/phone` | 绑定手机号（微信手机号快捷验证，密文存储） | SYS-002 | P2 |
 | API-C-118 | POST | `/api/user/cancel` | 账号注销（合规预留，`user.status = CANCELLED`） | SYS-002 | P2 |
 | API-C-119 | POST | `/api/subscribe/template` | 订阅消息模板 ID 下发与授权记录 | SIG-003 / SIG-007 | P2 |
-| API-C-120 | GET | `/api/events/{id}/venue-map` | 场馆地图 / 导航（经纬度，**待确认是否启用**） | TIC-005 | P2 |
+| API-C-120 | GET | `/api/events/{id}/venue-map` | 场馆地图 / 导航（经纬度）；**2026-10-28 启用**（活动详情页「导航」按钮，仅 `wx.openLocation`，不内嵌 map 组件） | TIC-005 | P1 |
 | API-C-121 | GET | `/api/volunteer/profile` | 我的志愿者档案（`exists=false` 为未建档空态，不自动建档；`level` 派生 NEW/SENIOR；`exclusiveQualified` 专属资格标识） | ME-VOL-01 | P1 |
 | API-C-122 | GET | `/api/volunteer/pass-events` | 可申证活动列表（`signup_item.category=VOLUNTEER` ⊕ 活动与本人申证状态；`canApply` 服务端判定） | ME-VOL-01 | P1 |
 | API-C-123 | POST | `/api/volunteer/pass-apply` | 提交志愿者通行证申证（`passType` 固定 `VOLUNTEER`；须有 ACTIVE 档案 `41303` / 未拉黑 `41302`；审核与到岗确认在管理端，BR-VOL-007） | ME-VOL-01 | P1 |
@@ -9204,7 +9248,14 @@ SIGNUP
 
 ### 7.3 免登录白名单
 
-见 2.2 节。原则：**浏览类只读接口免登录**（活动列表/详情/场次/票种/报名项目/留言列表/Banner/协议文案）；**交易类、资产类、写操作全部需登录**；**购票、支付、申请退票、发起/领取转让、通行证申请需已实名**。
+见 2.2 节。原则：**浏览类只读接口免登录**（活动列表/详情/场次/票种/报名项目/留言列表/**场馆地图 `GET /api/events/{id}/venue-map`**/Banner/协议文案/字典）；**交易类、资产类、写操作全部需登录**；**购票、支付、申请退票、发起/领取转让、通行证申请需已实名**。
+
+> **2026-10-28 补登**：`API-C-120` 此前漏放行（`SecurityConfig#PUBLIC_GET_PATHS` 无此项），
+> 而小程序 `services/event.js#venueMap` 早已 `skipAuth` —— 表现为详情页「导航」按钮恒 401
+> 并触发全局鉴权出口弹登录页。已补白名单：详情页（C-006）本身免登录，
+> 它能到达的唯一入口就是详情页，却要登录才能看坐标，属同一屏内的自相矛盾。
+> 安全前提：只读、只吐 `venue/address/longitude/latitude/located`（与 C-006 同源的公开展示列），
+> 不含用户数据，且该路径下无任何写端点。
 
 ### 7.4 实名门槛矩阵（`BUSINESS-RULES.md` 8.1）
 
@@ -9480,16 +9531,16 @@ qrToken     = Base64Url( signContent ) + "." + signature
 | Q11 | ~~消息/文件上传规格 `upload.max_size_mb` / `max_count`~~ **已裁决** | `API-C-043` | **10MB / 5 个（均可配置）**；格式白名单 `jpg` / `jpeg` / `png` / `pdf`。权威来源：`BUSINESS-RULES.md` §10.1 第 **34** 项「已裁决（2026-09-29）」、`BR-SIG-005` |
 | Q12 | ~~单笔订单上限 `order.max_items` / 每证限购 `limit_per_idcard`~~ **已裁决** | `API-C-013` | 已定：单笔订单上限 **6 张**、每证限购 **1 张**（一证一票）；另 `limit_per_order` 默认 **6 张**（可配置）。限购按「票种类别 × 场次」维度累计（依 `ticket.ticket_category`，非 `ticket_type_id`），数据库唯一约束 `uk_ticket_identity` 兜底；`limit_scope` 默认 `PER_TICKET_TYPE`。权威来源：`BUSINESS-RULES.md` §10.1 第 **1**（`pay_timeout_minutes`）/ **2**（`order.max_items`）/ **3**（`limit_per_idcard`）/ **4**（`limit_per_order`）/ **5**（`limit_scope`）项、`BR-BUY-002`、`BR-RN-008`、**D-01** / **D-02** |
 | Q13 | 支付超时 `order.pay_timeout_minutes` | `API-C-013` / `API-C-018` | **15 分钟（可配置）**。双重语义：①订单支付超时关闭；②**下单锁库存时长**（`sold_stock += n` 且 Redis `available -= n` 的锁定窗口，`BR-STK-003`）。权威来源：`BUSINESS-RULES.md` §10.1 第 **1** 项（取值源自 PRD 非功能需求，状态列标注为「建议默认」；其与 `BR-STK-003`「默认 15 分钟」一致，**取值已冻结，实现按 15 分钟落地**）、`BR-STK-003` |
-| Q14 | 场馆地图导航是否启用（经纬度） | `API-C-120`（P2） | **仍未决**：建议本期关闭。`BUSINESS-RULES.md §10.1/§10.2` 无对应冻结条目（全库检索 `经纬度` / `场馆地图` 仅命中本契约），**无权威来源可引**；`API-C-120` 为 P2，不影响 T02/T03 的 P0 43 条 |
+| Q14 | 场馆地图导航是否启用（经纬度） | `API-C-120`（P1） | **已裁决 2026-10-28：启用**。落地口径：C 端「只做文字入口 + `wx.openLocation`」，**不内嵌 `<map>` 组件**（避开原生组件层级与深色页配色问题）；`located=false`（运营只填了文字地址）时静默隐藏导航按钮，不降级、不报错。后端已实现（`EventBrowseController#venueMap`），并已加入 `SecurityConfig#PUBLIC_GET_PATHS` 免登录白名单（此前漏放行 → 前端 `skipAuth` 恒 401） |
 | Q15 | ~~领取转让是否占用领取人限购额度~~ **已裁决** | `API-C-042` | **占用**（防借道突破限购）。与 `ticket.dedup_key` 生成列口径天然一致 —— `TRANSFERRED` 计入占用态，仅 `EXPIRED` / `VOIDED` 置 `NULL` 释放额度。权威来源：`BUSINESS-RULES.md` §10.1 第 **23** 项「已裁决（2026-09-29）」、**D-11**、`BR-MSG-011` 条件⑤；额度释放总规则见 `BR-RN-007`（`PENDING_PAY` / `CLOSED` 不占用，`PAID` / `COMPLETED` 占用，退款成功释放，`EXPIRED` 不释放） |
 
-> **2026-10-01 回填说明（Q4~Q15）**：Q4~Q13、Q15 原均标「建议 …」，但取值早已在 `BUSINESS-RULES.md §10.1` 冻结并在代码/规则中落地，现统一改为「已裁决」并标注权威来源条目号，**闭环 C 端增量建设的 H-3**。**Q14 是本批唯一仍为「未决」的条目**（P2，无权威来源，不阻塞本期）。复核依据：2026-10-12 实测审计（`ROADMAP-AND-STATUS.md §四`）。
+> **2026-10-01 回填说明（Q4~Q15）**：Q4~Q13、Q15 原均标「建议 …」，但取值早已在 `BUSINESS-RULES.md §10.1` 冻结并在代码/规则中落地，现统一改为「已裁决」并标注权威来源条目号，**闭环 C 端增量建设的 H-3**。**Q14 已于 2026-10-28 裁决启用**（口径见上表），第 9 章至此全部闭环。复核依据：2026-10-12 实测审计（`ROADMAP-AND-STATUS.md §四`）。
 
 ---
 
 > **文档结束**。本契约为 C 端前后端并行开发的接口基线；字段命名以 `ARCHITECTURE.md（数据模型篇）` 为准，规则编号以 `BUSINESS-RULES.md` 为准。任何字段级偏离需评审后修订本文件。
 >
-> **2026-10-01 收口状态**：第 9 章 Q1~Q13、Q15 **已全部裁决并回填取值与权威来源**，**仅 Q14（场馆地图导航，P2）仍为未决** —— 无权威来源可引，不阻塞本期 P0 交付。8.1 节 `pass.type` 已按硬约束 #4 补齐为**七值**。本次收口共闭环 8 项文档一致性冲突（`pass.type` 三值、token TTL 未回填、Q6~Q15 未回填、枚举与上游不一致等），详见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1 / §5.3 / §5.4。
+> **2026-10-01 收口状态**：第 9 章 Q1~Q13、Q15 **已全部裁决并回填取值与权威来源**；**Q14（场馆地图导航）已于 2026-10-28 裁决启用**（P1，`API-C-120` 免登录放行），第 9 章全部闭环。8.1 节 `pass.type` 已按硬约束 #4 补齐为**七值**。本次收口共闭环 8 项文档一致性冲突（`pass.type` 三值、token TTL 未回填、Q6~Q15 未回填、枚举与上游不一致等），详见 `IMPLEMENTATION-GAP-AUDIT.md` §5.1 / §5.3 / §5.4。
 
 
 

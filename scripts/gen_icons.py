@@ -100,6 +100,7 @@ LUCIDE = {
     'service': 'headset',
     'blackCard': 'crown',
     'user': 'user',
+    'navigation': 'navigation',
 }
 
 # ============================================================
@@ -243,6 +244,10 @@ BODIES_OWN = {
     'user': (
         '<circle cx="12" cy="8" r="3.2"/>'
         '<path d="M5 20.2c0-3.6 3.1-6 7-6s7 2.4 7 6"/>'
+    ),
+    # 导航：纸飞机指北针（Lucide navigation 的几何，回退手绘源用）
+    'navigation': (
+        '<polygon points="3 11 22 2 13 21 11 13 3 11"/>'
     ),
 }
 

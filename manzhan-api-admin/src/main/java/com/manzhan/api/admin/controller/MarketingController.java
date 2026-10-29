@@ -7,6 +7,8 @@ import com.manzhan.api.admin.dto.marketing.RedeemCodeExportRequest;
 import com.manzhan.api.admin.dto.marketing.RedeemCodeGenerateRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
+import com.manzhan.api.admin.util.ExportSupport;
+import com.manzhan.api.admin.util.ParamTime;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
@@ -32,8 +34,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -55,8 +55,6 @@ import java.util.Map;
 @RequestMapping("/api/admin/marketing")
 @Tag(name = "营销管理", description = "优惠券模板、发放记录、兑换码批次管理")
 public class MarketingController {
-
-    private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /** 兑换码导出的任务类型（与 ExportTask.export_type 枚举一致） */
     private static final String EXPORT_TYPE_REDEEM_CODE = "REDEEM_CODE";
@@ -98,7 +96,7 @@ public class MarketingController {
                 request.discountAmount(), request.discountRate(), request.minAmount(),
                 request.maxDiscount(), request.totalCount(), request.perLimit(),
                 request.scopeType(), request.scopeIds(),
-                parseOpt(request.validStartTime()), parseOpt(request.validEndTime()),
+                ParamTime.parseOpt(request.validStartTime()), ParamTime.parseOpt(request.validEndTime()),
                 request.remark(), request.version());
         return R.ok(Map.of("id", id));
     }
@@ -170,7 +168,7 @@ public class MarketingController {
         RedeemCodeGenerateResult result = marketingService.generateRedeemCodes(
                 SecurityUtils.currentPrincipal().adminId(),
                 request.batchName(), request.couponId(), request.count(),
-                parseOpt(request.validStartTime()), parseOpt(request.validEndTime()),
+                ParamTime.parseOpt(request.validStartTime()), ParamTime.parseOpt(request.validEndTime()),
                 request.remark());
         return R.ok(Map.of("batchNo", result.batchNo(), "count", result.count()));
     }
@@ -189,10 +187,9 @@ public class MarketingController {
         AdminPrincipal principal = SecurityUtils.currentPrincipal();
         String batchNo = request.batchNo();
         String status = request.status();
-        ExportTask task = exportTaskService.createTask(
-                principal.adminId(), principal.username(), EXPORT_TYPE_REDEEM_CODE,
-                paramsJson(batchNo, status), request.fileName(),
-                params -> redeemCodeRows(batchNo, status));
+        ExportTask task = ExportSupport.createTask(exportTaskService, principal, EXPORT_TYPE_REDEEM_CODE,
+                ExportSupport.paramsJson("batchNo", batchNo, "status", status),
+                request.fileName(), params -> redeemCodeRows(batchNo, status));
         return R.ok(Map.of("taskId", task.getTaskId(), "status", task.getStatus()));
     }
 
@@ -207,6 +204,10 @@ public class MarketingController {
     }
 
     // ==================== 内部工具 ====================
+
+    private String nvl(String value) {
+        return value == null ? "" : value;
+    }
 
     /** 导出数据源：首行为表头，其后每行一个码。 */
     private List<List<String>> redeemCodeRows(String batchNo, String status) {
@@ -223,49 +224,10 @@ public class MarketingController {
                     nvl(code.getCouponName()),
                     nvl(code.getStatus()),
                     code.getUsedUserId() == null ? "" : String.valueOf(code.getUsedUserId()),
-                    code.getUsedTime() == null ? "" : code.getUsedTime().format(DATETIME),
-                    code.getValidStartTime() == null ? "" : code.getValidStartTime().format(DATETIME),
-                    code.getValidEndTime() == null ? "" : code.getValidEndTime().format(DATETIME)));
+                    code.getUsedTime() == null ? "" : code.getUsedTime().format(ParamTime.DATETIME),
+                    code.getValidStartTime() == null ? "" : code.getValidStartTime().format(ParamTime.DATETIME),
+                    code.getValidEndTime() == null ? "" : code.getValidEndTime().format(ParamTime.DATETIME)));
         }
         return rows;
-    }
-
-    /**
-     * 导出任务的筛选参数快照（同时作为 5 分钟幂等键的一部分）。
-     *
-     * <p>字段固定为常量名，取值来自已校验的入参；这里只做 JSON 转义，
-     * 不做 SQL 拼接，无注入面。
-     */
-    private String paramsJson(String batchNo, String status) {
-        return "{\"batchNo\":" + quote(batchNo) + ",\"status\":" + quote(status) + "}";
-    }
-
-    private String quote(String value) {
-        if (value == null) {
-            return "null";
-        }
-        StringBuilder sb = new StringBuilder(value.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> sb.append(c);
-            }
-        }
-        return sb.append('"').toString();
-    }
-
-    private String nvl(String value) {
-        return value == null ? "" : value;
-    }
-
-    /** 可选时间解析：空串 / null 视为不传。 */
-    private LocalDateTime parseOpt(String value) {
-        return value == null || value.isBlank() ? null : LocalDateTime.parse(value, DATETIME);
     }
 }

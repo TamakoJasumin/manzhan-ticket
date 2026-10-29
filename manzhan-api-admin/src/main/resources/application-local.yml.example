@@ -79,6 +79,15 @@ manzhan:
     # 二维码签名密钥（核销端校验用；独立于 JWT 密钥）
     qr-sign-secret: manzhan-local-qr-sign-secret-change-me-please
 
+  # ===== 地图服务（ADM-MAP：逆地理编码 / POI 搜索）=====
+  # application.yml 里已带默认 key（与 syhzufang 同一把），**本地一般不用配**。
+  # 只有这两种情况才在这里覆盖：
+  #   · 填自己的腾讯位置服务 key → 走自己的配额，不和 syhzufang 抢；
+  #   · 填 bogus                 → 验「腾讯返回非 0」分支（接口仍 200，found=false）。
+  # 注意：前端渲染瓦片用的是**同一个值**（前端仓库 .env.development 的 VITE_TENCENT_MAP_KEY）。
+  # map:
+  #   key: 你的腾讯位置服务 key
+
 logging:
   level:
     com.manzhan: debug

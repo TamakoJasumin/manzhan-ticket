@@ -6,10 +6,11 @@ import com.manzhan.api.admin.dto.order.OrderExportRequest;
 import com.manzhan.api.admin.dto.order.OrderRemarkRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
+import com.manzhan.api.admin.util.ExportSupport;
+import com.manzhan.api.admin.util.ParamTime;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
-import com.manzhan.common.error.BizException;
 import com.manzhan.domain.admin.entity.AdminUser;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.mapper.AdminUserMapper;
@@ -32,13 +33,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -59,8 +58,6 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/admin/order")
 @Tag(name = "订单管理", description = "订单列表、详情（明细/支付/票券/退款/时间轴）、关闭未支付订单、订单明细导出")
 public class OrderController {
-
-    private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /**
      * 订单明细导出的任务类型。
@@ -294,16 +291,25 @@ public class OrderController {
     @Operation(summary = "导出订单明细", description = "异步任务，同步返回 taskId；CSV 带操作人水印")
     public R<Map<String, Object>> export(@Valid @RequestBody OrderExportRequest request) {
         AdminPrincipal principal = SecurityUtils.currentPrincipal();
-        LocalDateTime startTime = parseOpt(request.startTime());
-        LocalDateTime endTime = parseOpt(request.endTime());
+        LocalDateTime startTime = ParamTime.parseOpt(request.startTime());
+        LocalDateTime endTime = ParamTime.parseOpt(request.endTime());
 
         // 先取数再建任务：行数越界时直接拒绝，不留一条注定失败的 QUEUED 任务
         List<Order> orders = orderService.listForExport(
                 request.orderNo(), request.userId(), request.eventId(), request.status(),
                 request.payType(), startTime, endTime, request.minAmount(), request.maxAmount());
 
-        ExportTask task = createExportTask(principal, EXPORT_TYPE_ORDER,
-                paramsJson(request), request.fileName(), params -> orderRows(orders));
+        ExportTask task = ExportSupport.createTask(exportTaskService, principal, EXPORT_TYPE_ORDER,
+                ExportSupport.paramsJson("orderNo", request.orderNo(),
+                        "userId", request.userId(),
+                        "eventId", request.eventId(),
+                        "status", request.status(),
+                        "payType", request.payType(),
+                        "startTime", request.startTime(),
+                        "endTime", request.endTime(),
+                        "minAmount", request.minAmount(),
+                        "maxAmount", request.maxAmount()),
+                request.fileName(), params -> orderRows(orders));
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("taskId", task.getTaskId());
@@ -343,13 +349,13 @@ public class OrderController {
                     String.valueOf(order.getItemCount() == null ? 0 : order.getItemCount()),
                     nvl(order.getStatus()),
                     nvl(order.getPayType()),
-                    order.getPayTime() == null ? "" : order.getPayTime().format(DATETIME),
-                    order.getCloseTime() == null ? "" : order.getCloseTime().format(DATETIME),
+                    order.getPayTime() == null ? "" : order.getPayTime().format(ParamTime.DATETIME),
+                    order.getCloseTime() == null ? "" : order.getCloseTime().format(ParamTime.DATETIME),
                     nvl(order.getContactName()),
                     nvl(order.getContactPhoneMask()),
                     nvl(order.getUserRemark()),
                     nvl(order.getAdminRemark()),
-                    order.getCreatedAt() == null ? "" : order.getCreatedAt().format(DATETIME),
+                    order.getCreatedAt() == null ? "" : order.getCreatedAt().format(ParamTime.DATETIME),
                     itemSummary(items.get(order.getId()))));
         }
         return rows;
@@ -367,60 +373,6 @@ public class OrderController {
     }
 
     // ==================== 内部工具 ====================
-
-    /**
-     * 创建导出任务，并把通道的并发限流错误码纠正为契约码。
-     *
-     * <p>{@code ExportTaskService#createTask} 当前对「同账号并发导出 > 1」抛出
-     * {@code 40002}；契约 §3.1 规定该场景应返回 {@code 40040}（HTTP 429）。
-     * 由于 {@link ExportTaskService} 保持 P0 实现不变，此处在调用侧做一次码值映射。
-     */
-    private ExportTask createExportTask(AdminPrincipal principal, String exportType,
-                                        String paramsJson, String fileName,
-                                        Function<String, List<List<String>>> rowsProvider) {
-        try {
-            return exportTaskService.createTask(principal.adminId(), principal.username(),
-                    exportType, paramsJson, fileName, rowsProvider);
-        } catch (BizException e) {
-            if (e.getCode() == 40002) {
-                throw new BizException(CODE_EXPORT_CONCURRENT_LIMIT, 429, e.getMessage());
-            }
-            throw e;
-        }
-    }
-
-    /** 导出任务的筛选参数快照（同时作为 5 分钟幂等键的一部分）：只做 JSON 转义，不拼 SQL。 */
-    private String paramsJson(OrderExportRequest request) {
-        return "{\"orderNo\":" + quote(request.orderNo())
-                + ",\"userId\":" + request.userId()
-                + ",\"eventId\":" + request.eventId()
-                + ",\"status\":" + quote(request.status())
-                + ",\"payType\":" + quote(request.payType())
-                + ",\"startTime\":" + quote(request.startTime())
-                + ",\"endTime\":" + quote(request.endTime())
-                + ",\"minAmount\":" + request.minAmount()
-                + ",\"maxAmount\":" + request.maxAmount() + "}";
-    }
-
-    private String quote(String value) {
-        if (value == null) {
-            return "null";
-        }
-        StringBuilder sb = new StringBuilder(value.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> sb.append(c);
-            }
-        }
-        return sb.append('"').toString();
-    }
 
     private String nvl(String value) {
         return value == null ? "" : value;
@@ -440,10 +392,5 @@ public class OrderController {
 
     private String cents(Long amount) {
         return amount == null ? "0" : String.valueOf(amount);
-    }
-
-    /** 可选时间解析：空串 / null 视为不传。 */
-    private LocalDateTime parseOpt(String value) {
-        return value == null || value.isBlank() ? null : LocalDateTime.parse(value, DATETIME);
     }
 }

@@ -270,7 +270,13 @@ def fetch_schema():
         if not line.strip():
             continue
         tbl, col, nullable, default, extra = line.split("\t")
-        generated = "GENERATED" in extra.upper() or "VIRTUAL" in extra.upper()
+        # ⚠️ MySQL 8 对 `DEFAULT CURRENT_TIMESTAMP` 的列会在 EXTRA 里返回
+        #    `DEFAULT_GENERATED`，它不是生成列；只认 VIRTUAL/STORED/PERSISTENT，
+        #    否则会把 created_at/updated_at 误判为不可写列（本机 MariaDB 不返回该标记，
+        #    所以这个坑只在真 MySQL 8 上暴露）。
+        _extra = extra.upper()
+        generated = ("VIRTUAL" in _extra or "PERSISTENT" in _extra
+                     or "STORED GENERATED" in _extra)
         e = schema.setdefault(tbl, {"cols": [], "required": [], "generated": set()})
         if generated:
             e["generated"].add(col)
@@ -401,7 +407,8 @@ NICK_B = ["不吃香菜", "想睡觉", "在赶稿", "爱看展", "不加糖", "�
           "的痛包", "在等车", "的超人", "蹲谷子", "在画稿", "想退圈", "在拆盒", "的痛车"]
 NICK_TAIL = ["", "", "", "", "", "酱", "君", "7", "233", "00", "°", "·"]
 
-REGIONS = ["110101", "310115", "330106", "440305", "510107", "320106", "420106", "610113"]
+# 身份证行政区划码：广西为主（南宁各区 + 区内主要城市），符合本地票务画像
+REGIONS = ["450100", "450103", "450105", "450107", "450108", "450109", "450110", "450300"]
 PHONE_PREFIX = ["138", "139", "150", "151", "186", "187", "199", "135", "136", "159"]
 
 _ID_W = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
@@ -490,31 +497,147 @@ def d(anchor, month, day, hour=9, minute=0):
     return datetime(year, month, day, hour, minute)
 
 
-def build_catalog(anchor):
-    """返回 (events, sessions, ticket_types) 三个 list（未落库的纯剧本）。"""
-    # 活动定义：key / 状态 / 类型 / 起止日 / 售票窗口 / 热度权重
+def at(anchor, offset_days, hour=9, minute=0):
+    """锚点 + N 天，返回该日的指定时刻（活动/场次/报名统一走这里）。
+
+    为什么不用固定月日：脚本的契约是「锚点 = 运行当天」。日期一旦写死，
+    换个日子重建就会让「今天必须有启用场次」必然失败（值班台/看板当天无数据）。
+    """
+    return (anchor + timedelta(days=offset_days)).replace(
+        hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def season_word(month):
+    """按月份给季节词（用于活动标题，始终与真实档期一致）。"""
+    return {1: "冬日", 2: "冬日", 3: "春日", 4: "春日", 5: "夏日", 6: "夏日",
+            7: "夏夜", 8: "夏夜", 9: "秋日", 10: "秋日", 11: "冬日", 12: "冬日"}[month]
+
+
+def cn_month(month):
+    """月份 → 中文（活动标题里出现「十月」这类词时用）。"""
+    return "%d月" % month
+
+
+def cn_xun(day):
+    """日期 → 上旬/中旬/下旬。"""
+    if day <= 10:
+        return "上旬"
+    if day <= 20:
+        return "中旬"
+    return "下旬"
+
+
+def festival_window(anchor, month, day, length):
+    """真实节日档期：取离锚点最近的该节日当天，向后 length 天。
+
+    为什么节庆要锁真实日期：标题里写着「万圣夜」「双十一」「国庆」，
+    活动就必须真办在 10/31、11/11、10/01 —— 否则会出现「双十一办在 11 月 3 日」。
+    非节庆活动则随锚点滚动（见 spec 的相对偏移）。
+    """
+    cands = []
+    for y in (anchor.year - 1, anchor.year, anchor.year + 1):
+        try:
+            cands.append(date(y, month, day))
+        except ValueError:
+            continue
+    best = min(cands, key=lambda c: abs((c - anchor.date()).days))
+    return best, best + timedelta(days=length - 1)
+
+
+def prev_weekend(anchor, weeks=2):
+    """锚点之前第 N 个周末的（周六, 周日）——「周末快闪」必须真的落在周末。"""
+    # weekday(): 周一=0 … 周日=6；到最近周六的天数
+    to_sat = (anchor.weekday() - 5) % 7
+    sat = (anchor - timedelta(days=to_sat + 7 * (weeks - 1))).date()
+    return sat, sat + timedelta(days=1)
+
+
+def build_catalog(anchor, now=None):
+    """返回 (events, sessions, ticket_types) 三个 list（未落库的纯剧本）。
+
+    anchor = 赛季锚点（通常就是运行当天）；now = 生成时刻，用于把
+    「开售窗口」收敛到当下之前（否则在售活动会算出未来的开售日，订单无处可下）。
+    """
+    if now is None:
+        now = anchor
+    # 场馆档案：南宁本地真实 POI（坐标取自腾讯位置服务，非编造）。
+    # 每条含 address（真实街道地址）与 transit（就近地铁接驳文案），
+    # 详情页「交通」段落直接引用，避免每个活动各写一句假交通。
+    VENUES = {
+        "EXPO_B": {
+            "name": "南宁国际会展中心 B 区", "lng": 108.379797, "lat": 22.808795,
+            "address": "南宁市青秀区民族大道 106 号",
+            "transit": "地铁 1 号线「会展中心」站 B 出口步行约 5 分钟",
+        },
+        "ANIME_CITY": {
+            "name": "南宁会展动漫城", "lng": 108.382629, "lat": 22.812426,
+            "address": "南宁市青秀区民族大道 106 号南宁国际会展中心 A 区负一层",
+            "transit": "地铁 1 号线「会展中心」站 B 出口下负一层即达",
+        },
+        "BAIYI": {
+            "name": "百益上河城", "lng": 108.305896, "lat": 22.78737,
+            "address": "南宁市江南区亭洪路 45 号",
+            "transit": "地铁 2 号线「亭洪路」站 C 出口步行约 3 分钟",
+        },
+        "FENGLING": {
+            "name": "凤岭万达广场", "lng": 108.427044, "lat": 22.817906,
+            "address": "南宁市青秀区高坡岭路 3 号",
+            "transit": "地铁 1 号线「百花岭」站 B 出口步行约 2 分钟",
+        },
+        "SHUIMINGYANG": {
+            "name": "水明漾宴会中心（邕武地铁店）", "lng": 108.338338, "lat": 22.87719,
+            "address": "南宁市西乡塘区安武大道 2 号",
+            "transit": "地铁 3 号线「邕武路」站 A 出口步行约 3 分钟",
+        },
+        "SPORTS": {
+            "name": "广西体育中心", "lng": 108.393611, "lat": 22.759818,
+            "address": "南宁市良庆区五象大道 669 号",
+            "transit": "地铁 4 号线「良庆大桥南」站转接驳车约 10 分钟",
+        },
+        "CULTURE": {
+            "name": "广西文化艺术中心", "lng": 108.369381, "lat": 22.776993,
+            "address": "南宁市良庆区龙堤路 12 号",
+            "transit": "地铁 3 号线「总部基地」站转接驳车约 8 分钟",
+        },
+        "TIANXI": {
+            "name": "南宁天禧万瑾酒店", "lng": 108.367421, "lat": 22.855514,
+            "address": "南宁市兴宁区厢竹大道 65 号",
+            "transit": "地铁 3 号线「长堽路」站转公交约 10 分钟",
+        },
+    }
+
+    # 活动定义：key / 状态 / 类型 / 档期 / 售票窗口 / 热度权重 / 场馆键
+    #
+    # 档期有三种来源（见下方 schedule_of）：
+    #   ① 节庆锁定：E2 万圣夜(10/31)、E3 双十一(11/11)、E6 国庆(10/01) —— 标题带节庆词，
+    #      就必须真办在那天，故锁真实节日日期（离锚点最近的一次）。
+    #   ② 相对锚点：其余活动按「锚点 + N 天」滚动，保证任何一天重建都有
+    #      「今天正在进行的活动」（值班台/看板当天数据的前提）。
+    #   ③ 周末反推：E7「周末市集」必须真的落在周六/周日。
+    #
+    # 标题一律由算出来的日期生成（title_of），避免「双十一办在 11 月 3 日」这类自相矛盾。
     spec = [
-        # key, 标题, 副标题, status, type, 起始日, 结束日, 开售日, 权重, 城市, 场馆, 面积
-        ("E1", "秋日漫游 · ACG 嘉年华 2026", "三天两夜，与 300 位同好一起巡场",
-         "ON_SALE", "MIXED", (10, 23), (10, 25), (10, 8), 0.22, "上海", "国家会展中心 6.1H", "26000㎡"),
-        ("E2", "万圣夜 · Cosplay 狂欢夜", "coser 夜场限定，22 点熄灯",
-         "ON_SALE", "TICKET", (10, 31), (11, 1), (10, 12), 0.12, "上海", "静安体育中心", "8000㎡"),
-        ("E3", "双十一 · 国风动漫节", "国风国创双主题，签绘阵容 40+",
-         "ON_SALE", "TICKET", (11, 11), (11, 12), (10, 20), 0.15, "杭州", "杭州国际博览中心", "32000㎡"),
-        ("E4", "冬日星轨 · 同人志展", "同人志 / 谷子 / 痛包专区",
-         "ON_SALE", "TICKET", (11, 21), (11, 22), (10, 16), 0.10, "南京", "南京国际展览中心", "18000㎡"),
-        ("E5", "秋日漫游 · 前夜祭", "主展前的暖场小场",
-         "FINISHED", "TICKET", (10, 4), (10, 5), (9, 28), 0.10, "上海", "上海展览中心", "6000㎡"),
-        ("E6", "国庆动漫游戏展", "国庆档七天乐首站",
-         "FINISHED", "TICKET", (10, 1), (10, 3), (9, 28), 0.20, "上海", "国家会展中心 4.1H", "40000㎡"),
-        ("E7", "十月周末 · 快闪市集", "纯报名制，摊位 60 家",
-         "FINISHED", "SIGNUP", (10, 17), (10, 18), (10, 5), 0.06, "苏州", "苏州文化艺术中心", "5000㎡"),
-        ("E8", "十一月新番 · 预热场", "新番联动，阵容待公布",
-         "PENDING_REVIEW", "TICKET", (11, 28), (11, 29), (11, 10), 0.00, "广州", "广州保利世贸博览馆", "12000㎡"),
-        ("E9", "十一月动漫周 · 预热场", "草稿：待定档期与阵容",
-         "DRAFT", "MIXED", (11, 7), (11, 8), (10, 28), 0.00, "成都", "成都世纪城新会展", "15000㎡"),
-        ("E10", "十月上旬 · 校园联动展", "因场地档期冲突已下架",
-         "OFF_SHELF", "TICKET", (10, 10), (10, 11), (10, 1), 0.05, "武汉", "武汉国际博览中心", "9000㎡"),
+        # key, status, type, 档期规则, 开售(开始前N天), 权重, 场馆键, 面积, 标题模板, 副标题
+        ("E1", "ON_SALE", "MIXED", ("rel", -2, 0), 30, 0.22, "EXPO_B", "26000㎡",
+         "南宁{s}漫游 · ACG 嘉年华 {y}", "三天两夜，与 300 位同好一起巡场"),
+        ("E2", "ON_SALE", "TICKET", ("fest", 10, 31, 2), 9, 0.12, "ANIME_CITY", "8000㎡",
+         "万圣夜 · 南宁 Cosplay 狂欢夜", "coser 夜场限定，22 点熄灯"),
+        ("E3", "ON_SALE", "TICKET", ("fest", 11, 11, 2), 30, 0.15, "BAIYI", "32000㎡",
+         "双十一 · 壮乡国风动漫节", "国风国创双主题，签绘阵容 40+"),
+        ("E4", "ON_SALE", "TICKET", ("rel", 23, 24), 30, 0.10, "FENGLING", "18000㎡",
+         "{s}星轨 · 南宁同人志展", "同人志 / 谷子 / 痛包专区"),
+        ("E5", "FINISHED", "TICKET", ("rel", -18, -17), 7, 0.10, "SHUIMINGYANG", "6000㎡",
+         "南宁{s}漫游 · 前夜祭", "主展前的暖场小场"),
+        ("E6", "FINISHED", "TICKET", ("fest", 10, 1, 3), 25, 0.20, "SPORTS", "40000㎡",
+         "国庆 · 南宁动漫游戏展", "国庆档七天乐首站"),
+        ("E7", "FINISHED", "SIGNUP", ("weekend",), 12, 0.06, "CULTURE", "5000㎡",
+         "南宁周末 · 快闪市集", "纯报名制，摊位 60 家"),
+        ("E8", "PENDING_REVIEW", "TICKET", ("rel", 30, 31), 18, 0.00, "TIANXI", "12000㎡",
+         "{m}新番 · 南宁预热场", "新番联动，阵容待公布"),
+        ("E9", "DRAFT", "MIXED", ("rel", 9, 10), 10, 0.00, "CULTURE", "15000㎡",
+         "{m}南宁动漫周 · 预热场", "草稿：待定档期与阵容"),
+        ("E10", "OFF_SHELF", "TICKET", ("rel", -13, -12), 9, 0.05, "FENGLING", "9000㎡",
+         "{m}{x} · 南宁校园联动展", "因场地档期冲突已下架"),
     ]
 
     events, sessions, ttypes = [], [], []
@@ -556,19 +679,52 @@ def build_catalog(anchor):
     stock_scale = {"E1": 4200, "E2": 1800, "E3": 3600, "E4": 2400,
                    "E5": 1600, "E6": 5200, "E7": 0, "E8": 2000, "E9": 1500, "E10": 1200}
 
+    # 档期解析：按 spec 里的规则算出活动的起止日
+    def schedule_of(rule):
+        """返回 (start_date, end_date)；三种档期规则见 spec 注释。"""
+        kind = rule[0]
+        if kind == "rel":
+            return (anchor + timedelta(days=rule[1])).date(), \
+                   (anchor + timedelta(days=rule[2])).date()
+        if kind == "fest":
+            return festival_window(anchor, rule[1], rule[2], rule[3])
+        if kind == "weekend":
+            return prev_weekend(anchor, weeks=2)
+        raise ValueError("未知档期规则: %r" % (rule,))
+
+    # 标题按算出来的日期生成：{s}=季节词 {m}=月份 {x}=上旬/中旬/下旬 {y}=年份
+    def title_of(tpl, start):
+        return tpl.format(s=season_word(start.month), m=cn_month(start.month),
+                          x=cn_xun(start.day), y=start.year)
+
     # 场次容量口径
-    for idx, (key, title, subtitle, status, etype, s, e, sale_from, weight,
-              city, venue, area) in enumerate(spec):
+    for idx, (key, status, etype, sched, sale_off, weight,
+              venue_key, area, tpl, subtitle) in enumerate(spec):
         ev_id = ev_seq()
-        start = d(anchor, s[0], s[1], 9)
-        end = d(anchor, e[0], e[1], 18)
-        publish = d(anchor, sale_from[0], sale_from[1], 10) if status in ("ON_SALE", "FINISHED", "OFF_SHELF") else None
-        off_shelf = d(anchor, 10, 9, 20) if status == "OFF_SHELF" else None
+        venue = VENUES[venue_key]
+        sd, ed = schedule_of(sched)
+        start = datetime(sd.year, sd.month, sd.day, 9, 0)
+        end = datetime(ed.year, ed.month, ed.day, 18, 0)
+        # 售票窗口：一律按「活动开始前 N 天开售」。
+        # 为什么不用锚点偏移：节庆活动的档期锁真实日期、不随锚点线性移动，
+        # 用锚点偏移会算出「开售日晚于开始日」或在售活动根本没得卖。
+        sale_start = start - timedelta(days=abs(sale_off))
+        # 开售日必须早于开始日（否则没得卖）；对在售活动还必须不晚于「现在」
+        # （否则订单无处可下，该活动的权重就白给了）。
+        if sale_start >= start:
+            sale_start = start - timedelta(days=3)
+        if status == "ON_SALE" and sale_start > now:
+            sale_start = now - timedelta(days=1)
+        publish = sale_start if status in ("ON_SALE", "FINISHED", "OFF_SHELF") else None
+        off_shelf = start - timedelta(days=1, hours=13) if status == "OFF_SHELF" else None
+        title = title_of(tpl, sd)
         events.append({
             "id": ev_id, "key": key, "title": title, "subtitle": subtitle,
             "status": status, "event_type": etype, "start": start, "end": end,
-            "sale_from": d(anchor, sale_from[0], sale_from[1], 10),
-            "weight": weight, "city": city, "venue": venue, "area": area,
+            "sale_from": sale_start,
+            "weight": weight, "city": "南宁", "venue": venue["name"], "area": area,
+            "lng": venue["lng"], "lat": venue["lat"], "address": venue["address"],
+            "transit": venue["transit"],
             "cover_url": COVERS[idx % len(COVERS)],
             "publish_time": publish, "off_shelf_time": off_shelf,
             "sort": 100 - idx * 5,
@@ -635,7 +791,7 @@ def build_catalog(anchor):
                 "price_desc": "含限定周边礼包" if cat == "VIP" else None,
                 "total_stock": total,
                 "entry_limit": entry,
-                "sale_start_time": d(anchor, sale_from[0], sale_from[1], 10),
+                "sale_start_time": sale_start,
                 "sale_end_time": end,
                 "limit_per_order": 6 if cat == "NORMAL" else 2,
                 "limit_per_idcard": 1 if cat == "NORMAL" else 2,
@@ -660,28 +816,38 @@ def build_catalog(anchor):
 
 
 def reg_day_weights(anchor):
-    """注册日的相对热度：国庆峰值 → 衰减 → 主展前抬升 → 双十一二次抬升。"""
-    peaks = {
-        (10, 1): 9.0, (10, 2): 8.0, (10, 3): 7.0, (10, 4): 5.0, (10, 5): 4.0,
-        (10, 6): 3.0, (10, 7): 3.0, (10, 8): 3.2, (10, 9): 2.4, (10, 10): 2.2,
-        (10, 11): 2.0, (10, 12): 1.9, (10, 13): 1.8, (10, 14): 1.9, (10, 15): 2.0,
-        (10, 16): 2.2, (10, 17): 2.5, (10, 18): 2.6, (10, 19): 2.4, (10, 20): 3.4,
-        (10, 21): 4.2, (10, 22): 5.0, (10, 23): 3.6, (10, 24): 2.4, (10, 25): 2.0,
-        (10, 26): 1.8, (10, 27): 1.9, (10, 28): 2.0, (10, 29): 2.2, (10, 30): 2.6,
-        (10, 31): 2.8, (11, 1): 2.4, (11, 2): 1.8, (11, 3): 1.7, (11, 4): 1.7,
-        (11, 5): 1.9, (11, 6): 2.1, (11, 7): 2.3, (11, 8): 2.5, (11, 9): 2.8,
-        (11, 10): 3.4, (11, 11): 4.0, (11, 12): 2.6, (11, 13): 1.9, (11, 14): 1.8,
-        (11, 15): 1.7, (11, 16): 1.7, (11, 17): 1.8, (11, 18): 1.9, (11, 19): 2.0,
-        (11, 20): 1.8,
-    }
+    """注册日的相对热度（相对锚点的天数偏移）。
+
+    形状保持原剧本的三段式：主展开幕前有一波冲高（现场排队买票），
+    开幕当天是峰值，之后回落 —— 权重峰值与主展 E1 的档期对齐。
+    窗口覆盖锚点前 45 天：最早一场活动（节庆档）开售在锚点前约 50 天，
+    注册窗口太窄会把那一批订单整体丢弃。
+    """
+    # 基准曲线：越临近主展注册越密集（预售期 + 现场排队买票）
+    curve = {}
+    for off in range(-45, 25):
+        if off < -25:
+            # 远端：淡季，自然增长
+            curve[off] = 0.4 + (off + 45) * 0.015
+        elif off <= -6:
+            curve[off] = 0.8 + (off + 25) * 0.08          # -25…-6 缓升（预热）
+        elif off <= -3:
+            curve[off] = { -5: 3.4, -4: 4.2, -3: 5.0 }[off]   # 开幕前冲高
+        elif off <= 0:
+            curve[off] = { -2: 3.6, -1: 3.0, 0: 4.6 }[off]    # 开幕当天峰值
+        elif off <= 2:
+            curve[off] = 3.2 - (off - 1) * 0.6            # 开幕后回落
+        elif off <= 14:
+            curve[off] = 1.8 + (off - 3) * 0.11           # 后续预售缓慢爬升
+        elif off <= 16:
+            curve[off] = { 15: 4.0, 16: 2.6 }[off]        # 二次冲高（节庆档）
+        else:
+            curve[off] = 2.0 - (off - 17) * 0.02          # 长尾
     days = []
-    cur = date(anchor.year, 9, 28)
-    stop = date(anchor.year, 11, 20)
-    while cur <= stop:
-        w = peaks.get((cur.month, cur.day), 0.4)
-        if cur <= anchor.date():
-            days.append((cur, w))
-        cur += timedelta(days=1)
+    # 注册窗口：锚点前 45 天 ~ 锚点当天（未来的注册不产生订单）
+    for off in range(-45, 1):
+        cur = (anchor + timedelta(days=off)).date()
+        days.append((cur, max(0.2, curve.get(off, 0.4))))
     return days
 
 
@@ -1366,7 +1532,7 @@ DETAIL_HTML = """<h2>{title}</h2>
 <p>一人一票一证，入场须核验本人身份证件；儿童需由成人陪同并单独购票。</p>
 <p>场馆内禁止携带大件行李、专业摄录设备（已备案媒体除外）。</p>
 <h3>交通</h3>
-<p>{city} · {venue}，地铁 2 号线「会展中心」站 3 号口步行 8 分钟。</p>"""
+<p>{city} · {venue}（{address}），{transit}。</p>"""
 
 RULE_TIPS = ("本活动按天购票，请选择对应日期；跨天入场需分别购买当日票。"
              "门票一经售出，支持在活动开始前申请退款，需运营初审 + 财务复核。")
@@ -1386,12 +1552,13 @@ def build_event_assets(ds, fk, events, sessions, ttypes, anchor, now):
             "cover_url": e["cover_url"], "event_type": e["event_type"],
             "start_time": e["start"], "end_time": e["end"],
             "city": e["city"], "venue": e["venue"],
-            "address": "%s 会展路 %d 号" % (e["city"], fk.rng.randint(1, 999)),
-            "longitude": 121.0 + fk.rng.random() * 0.5,
-            "latitude": 31.0 + fk.rng.random() * 0.4,
+            "address": e["address"],
+            "longitude": e["lng"],
+            "latitude": e["lat"],
             "area": e["area"],
             "detail_rich": DETAIL_HTML.format(title=e["title"], subtitle=e["subtitle"],
-                                              booths=booths, city=e["city"], venue=e["venue"]),
+                                              booths=booths, city=e["city"], venue=e["venue"],
+                                              address=e["address"], transit=e["transit"]),
             "rule_tips": RULE_TIPS,
             "announcement": ANNOUNCEMENT if i < 4 else None,
             "status": e["status"],
@@ -1467,10 +1634,12 @@ def build_banner_notice_cms(ds, fk, events, anchor, now):
     seq_b, seq_n, seq_c = Seq(3006), Seq(3032), Seq(3037)
     on_sale = [e for e in events if e["status"] == "ON_SALE"]
 
+    # 标题引用活动的真实 title（随档期滚动而变），不写死 ——
+    # 否则「秋日漫游」会出现在冬天的活动轮播里。
     banners = [
-        ("秋日漫游 · ACG 嘉年华 开票", COVERS[0], "EVENT", str(on_sale[0]["id"]), on_sale[0]["id"], "ONLINE", 1),
-        ("万圣夜 Cosplay 狂欢夜", COVERS[1], "EVENT", str(on_sale[1]["id"]), on_sale[1]["id"], "ONLINE", 2),
-        ("双十一国风动漫节 · 预售", COVERS[2], "EVENT", str(on_sale[2]["id"]), on_sale[2]["id"], "ONLINE", 3),
+        ("%s 开票" % on_sale[0]["title"], COVERS[0], "EVENT", str(on_sale[0]["id"]), on_sale[0]["id"], "ONLINE", 1),
+        ("%s" % on_sale[1]["title"], COVERS[1], "EVENT", str(on_sale[1]["id"]), on_sale[1]["id"], "ONLINE", 2),
+        ("%s · 预售" % on_sale[2]["title"], COVERS[2], "EVENT", str(on_sale[2]["id"]), on_sale[2]["id"], "ONLINE", 3),
         ("现场实名核验入场须知", COVERS[5], "PAGE", "/pages/event/message?eventId=%d" % on_sale[0]["id"], None, "ONLINE", 4),
         ("Coser 自由行报名通道", COVERS[3], "PAGE", "/pages/signup/index", None, "ONLINE", 5),
         ("往届回顾（已下线）", COVERS[4], "NONE", None, None, "OFFLINE", 6),
@@ -1490,12 +1659,12 @@ def build_banner_notice_cms(ds, fk, events, anchor, now):
     ds.extend("banner", rows)
 
     notices = [
-        ("关于 10 月展会实名入场规则的说明", "SITE", "PUBLISHED", 1, 1),
-        ("秋日漫游 · ACG 嘉年华 开票公告", "EVENT", "PUBLISHED", 1, 2),
-        ("双十一国风动漫节 摊位招募启动", "EVENT", "PUBLISHED", 0, 3),
+        ("关于 %s南宁展会实名入场规则的说明" % cn_month(now.month), "SITE", "PUBLISHED", 1, 1),
+        ("%s 开票公告" % on_sale[0]["title"], "EVENT", "PUBLISHED", 1, 2),
+        ("%s 摊位招募启动" % on_sale[2]["title"], "EVENT", "PUBLISHED", 0, 3),
         ("退款审核时效调整通知", "SITE", "PUBLISHED", 0, 4),
-        ("首页弹窗：万圣夜特别场次预告", "HOME", "PUBLISHED", 1, 5),
-        ("十一假期客服值班安排", "SITE", "OFFLINE", 0, 6),
+        ("首页弹窗：%s特别场次预告" % on_sale[1]["title"], "HOME", "PUBLISHED", 1, 5),
+        ("假期客服值班安排", "SITE", "OFFLINE", 0, 6),
         ("新番预热场 阵容待公布（草稿）", "EVENT", "DRAFT", 0, 7),
         ("会员权益升级预告（草稿）", "HOME", "DRAFT", 0, 8),
     ]
@@ -1532,9 +1701,9 @@ def build_banner_notice_cms(ds, fk, events, anchor, now):
         ("service.servicePhone", "客服电话", "CUSTOMER_SERVICE", "TEXT", None, "400-820-2026"),
         ("service.serviceHours", "客服服务时间", "CUSTOMER_SERVICE", "TEXT", None, "每日 09:00–21:00"),
         ("page.homeNotice", "首页公告条", "PAGE", "JSON", None,
-         '{"items":["本届展会全实名核验，请提前完成实名认证","双十一预售已开启，早鸟票限量"]}'),
+         '{"items":["本届南宁展会全实名核验，请提前完成实名认证","%s预售已开启，早鸟票限量"]}' % on_sale[2]["title"]),
         ("page.aboutUs", "关于我们", "PAGE", "RICH_TEXT", None,
-         "<p>漫展票务由本地主办方联合运营，提供电子票、通行证与现场核验一体化服务。</p>"),
+         "<p>漫展票务由南宁本地主办方联合运营，提供电子票、通行证与现场核验一体化服务。</p>"),
         ("page.faq", "常见问题", "PAGE", "JSON", None,
          '{"items":[{"q":"门票可以转让吗？","a":"支持官方转让，入口在票券详情页。"},{"q":"可以退票吗？","a":"活动开始前可申请，需两级审核。"}]}'),
         ("announcement.global", "全站公告", "ANNOUNCEMENT", "TEXT", None,
@@ -1608,17 +1777,20 @@ def build_signup_volunteer_pass(ds, fk, users, rels_by_user, all_rel, events, an
     rel_by_user = rels_by_user
 
     # ---------- 报名项目 ----------
+    # 报名窗口同样用「相对锚点的天数偏移」。
+    # 安全区约束（见 DEMO-DATASET.md §7）：SIGNING 项目的截止时间必须 ≥ 今天+3 天，
+    # 否则 signup-item-close 定时任务会把它们关掉，示例数据当场变形。
     plan = [
-        ("E1", "现场志愿者招募", "VOLUNTEER", "STAFF", "SIGNING", 80, 1, 1, 1, (10, 8), (10, 27)),
-        ("E1", "COSER 自由行招募", "NORMAL", "COSER_FREE", "SIGNING", 200, 1, 0, 1, (10, 8), (10, 27)),
-        ("E1", "官方摄影师招募", "NORMAL", "OFFICIAL_PHOTOGRAPHER", "SIGNING", 40, 1, 1, 1, (10, 8), (10, 26)),
-        ("E1", "同人摊主展位报名", "NORMAL", None, "CLOSED", 120, 1, 1, 0, (9, 28), (10, 15)),
-        ("E2", "夜场 COSER 报名", "NORMAL", "COSER_FREE", "SIGNING", 150, 1, 0, 1, (10, 12), (10, 30)),
-        ("E3", "国风志愿者招募", "VOLUNTEER", "STAFF", "SIGNING", 60, 1, 1, 1, (10, 20), (11, 8)),
-        ("E3", "国风社团展位报名", "NORMAL", None, "NOT_STARTED", 80, 1, 1, 0, (11, 1), (11, 9)),
-        ("E5", "往届志愿者（存档）", "VOLUNTEER", None, "FINISHED", 50, 1, 1, 1, (9, 15), (10, 3)),
-        ("E7", "快闪市集摊主报名", "NORMAL", None, "FINISHED", 60, 0, 1, 0, (10, 1), (10, 16)),
-        ("E8", "新番志愿者预招募（草稿）", "VOLUNTEER", "STAFF", "DRAFT", 40, 1, 1, 1, (11, 20), (11, 26)),
+        ("E1", "现场志愿者招募", "VOLUNTEER", "STAFF", "SIGNING", 80, 1, 1, 1, -20, 4),
+        ("E1", "COSER 自由行招募", "NORMAL", "COSER_FREE", "SIGNING", 200, 1, 0, 1, -20, 4),
+        ("E1", "官方摄影师招募", "NORMAL", "OFFICIAL_PHOTOGRAPHER", "SIGNING", 40, 1, 1, 1, -20, 3),
+        ("E1", "同人摊主展位报名", "NORMAL", None, "CLOSED", 120, 1, 1, 0, -22, -12),
+        ("E2", "夜场 COSER 报名", "NORMAL", "COSER_FREE", "SIGNING", 150, 1, 0, 1, -8, 6),
+        ("E3", "国风志愿者招募", "VOLUNTEER", "STAFF", "SIGNING", 60, 1, 1, 1, -2, 16),
+        ("E3", "国风社团展位报名", "NORMAL", None, "NOT_STARTED", 80, 1, 1, 0, 4, 18),
+        ("E5", "往届志愿者（存档）", "VOLUNTEER", None, "FINISHED", 50, 1, 1, 1, -30, -19),
+        ("E7", "南宁快闪市集摊主报名", "NORMAL", None, "FINISHED", 60, 0, 1, 0, -22, -11),
+        ("E8", "新番志愿者预招募（草稿）", "VOLUNTEER", "STAFF", "DRAFT", 40, 1, 1, 1, 24, 28),
     ]
     items = []
     for idx, (ek, name, cat, grant, st, quota, req_rn, req_mat, chk, s, e) in enumerate(plan):
@@ -1638,10 +1810,10 @@ def build_signup_volunteer_pass(ds, fk, users, rels_by_user, all_rel, events, an
             "require_realname": req_rn, "require_material": req_mat,
             "material_desc": "请上传近半年作品或任职证明" if req_mat else None,
             "quota": quota, "approved_count": 0,
-            "signup_start_time": d(anchor, s[0], s[1], 10),
-            "signup_end_time": d(anchor, e[0], e[1], 22),
+            "signup_start_time": at(anchor, s, 10),
+            "signup_end_time": at(anchor, e, 22),
             "checkin_enabled": chk, "status": st, "sort": idx + 1,
-            "created_at": d(anchor, s[0], s[1], 9),
+            "created_at": at(anchor, s, 9),
             "updated_at": now - timedelta(hours=fk.rng.randint(1, 48)),
             "created_by": 2, "updated_by": 2, "version": 0, "deleted": 0,
             "_ev": ev,
@@ -2000,6 +2172,8 @@ MSG_BODY = [
     "餐饮区价格偏高，建议自带水。",
     "整体体验不错，希望明年场地再大一点。",
     "志愿者很热情，问路都耐心指路，点赞。",
+    "从邕江那边过来确实方便，地铁口出来走几步就到。",
+    "南宁的秋天还是有点热，建议穿薄一点。",
 ]
 
 MSG_RISK = [
@@ -2130,8 +2304,8 @@ def build_marketing(ds, fk, users, coupon_orders, events, anchor, now):
         ("满 500 减 80", "FULL_REDUCTION", 8000, None, 50000, None, 2000, "EVENT", str(on_sale[0]["id"])),
         ("全站 9 折券", "DISCOUNT", None, 90, 0, 5000, 3000, "ALL", None),
         ("无门槛 15 元现金券", "CASH", 1500, None, 0, None, 8000, "ALL", None),
-        ("双十一专享 85 折", "DISCOUNT", None, 85, 10000, 8000, 1500, "EVENT", str(on_sale[2]["id"])),
-        ("已过期 · 国庆早鸟券", "CASH", 1000, None, 0, None, 1000, "ALL", None),
+        ("%s专享 85 折" % on_sale[2]["title"], "DISCOUNT", None, 85, 10000, 8000, 1500, "EVENT", str(on_sale[2]["id"])),
+        ("已过期 · 假期档早鸟券", "CASH", 1000, None, 0, None, 1000, "ALL", None),
     ]
     c_rows = []
     for name, ctype, amount, rate, min_amt, max_disc, total, scope, scope_ids in coupons:
@@ -2201,8 +2375,8 @@ def build_marketing(ds, fk, users, coupon_orders, events, anchor, now):
 
     # ---------- 兑换码：3 批次 ----------
     batches = [
-        ("RC20261001AISLE", "十月展会现场集章兑换", c_rows[3]["id"]),
-        ("RC20261111GUOFENG", "双十一国风节兑换码", c_rows[4]["id"]),
+        ("RC20261001AISLE", "十月南宁展会现场集章兑换", c_rows[3]["id"]),
+        ("RC20261111GUOFENG", "%s兑换码" % on_sale[2]["title"], c_rows[4]["id"]),
         ("RC20261015PRESS", "媒体合作渠道兑换码", c_rows[0]["id"]),
     ]
     rc_rows = []
@@ -2371,7 +2545,7 @@ def build_admin_and_logs(ds, fk, orders, tickets, refunds, verify_rows, anchor, 
             "fail_reason": None if ok else fk.rng.choice(
                 ["密码错误", "验证码错误", "账号已锁定", "账号已停用"]),
             "ip": "192.168.1.%d" % fk.rng.randint(2, 250),
-            "location": fk.rng.choice(["上海市", "杭州市", "南京市", "本地局域网"]),
+            "location": fk.rng.choice(["广西壮族自治区", "南宁市", "柳州市", "本地局域网"]),
             "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0.0.0",
             "login_time": t, "created_at": t,
         })
@@ -3447,7 +3621,7 @@ def main():
     ds = Dataset(schema)
 
     t0 = time.time()
-    events, sessions, ttypes = build_catalog(anchor)
+    events, sessions, ttypes = build_catalog(anchor, now)
     print("[1/7] 活动剧本：%d 个活动 / %d 个场次 / %d 个票种" % (len(events), len(sessions), len(ttypes)))
 
     users, rels_by_user, all_rel = build_users(fk, ds, args.scale, anchor, now)

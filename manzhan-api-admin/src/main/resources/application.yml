@@ -135,6 +135,33 @@ manzhan:
     p2-timeout-minutes: 0
     p3-timeout-minutes: 0
 
+  # ===== 地图服务（ADM-MAP：逆地理编码 / POI 搜索，2026-10-28）=====
+  # 管理端 /event/edit 的「地图选点」依赖它（docs/API-CONTRACTS.md §4.21）。
+  #
+  # ★ 这里只是**两把 key 中的服务端那把**（腾讯 LBS「WebServiceAPI」类型）：
+  #   浏览器渲染瓦片用的是另一把「Web 端(JS API)」key，走前端构建变量
+  #   VITE_TENCENT_MAP_KEY（它必然打进前端产物，只能靠腾讯控制台的域名白名单收敛）。
+  #   把 WebService key 下发到浏览器，等于让任何人拷走它绕过 IP 白名单刷计费额度。
+  #
+  # 【2026-10-29 起带默认值】与 syhzufang **同一把** key（其 application-shared.yml 里
+  #   本就是明文，此处照抄同一做法）：带默认值 = clone 即用，生产可用 TENCENT_MAP_KEY 覆盖。
+  #   ⚠️ 与前端 VITE_TENCENT_MAP_KEY 是**同一个值**（这把 key 同时开了 JS API 与 WebServiceAPI）。
+  #     它在前端可见、可被拷走，所以安全边界只能靠腾讯控制台的域名白名单 + 配额监控。
+  #   ⚠️ 按次计费，**日配额与 syhzufang 共用** —— 撞上限时接口仍 200，只是 found=false。
+  #   ⚠️ 有默认值之后，「未配 key => configured=false」这条降级路径验不出来；
+  #      要验就把 key 临时改成 bogus（走「腾讯返回非 0」分支，仍是 200）。
+  #   想隔离配额：在 application-local.yml（已 gitignore）里覆盖 manzhan.map.key。
+  # ⚠️ 首期不启用腾讯「签名校验 SK」：开了之后每个请求要额外算 MD5 sig，
+  #    与「最少依赖」冲突；先用 IP 白名单兜住。
+  map:
+    key: ${TENCENT_MAP_KEY:ELHBZ-EMWCQ-RTM5W-2XM26-XMMQJ-YAFZZ}
+    base-url: https://apis.map.qq.com
+    connect-timeout-ms: 1500
+    read-timeout-ms: 3000
+    # 默认搜索地域：不锁定的话搜「会展中心」会先出天津/广州的同名场馆
+    default-region: 南宁
+    poi-page-size: 10
+
   storage:
     # ★ 与 C 端（manzhan-api-c）**同一个键、同一个环境变量**：2026-10-10 起
     #   管理端的 {@code CommonController} 也改用 {@code manzhan.storage.dir}，

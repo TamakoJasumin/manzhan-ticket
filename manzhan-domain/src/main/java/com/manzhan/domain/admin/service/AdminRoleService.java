@@ -18,8 +18,12 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -164,21 +168,62 @@ public class AdminRoleService {
 
     // ==================== 菜单 / 权限点（SYS-13 ~ SYS-16） ====================
 
-    /** SYS-13：全量菜单扁平列表（过滤条件可选），由应用层组树。 */
+    /**
+     * SYS-13：全量菜单扁平列表（过滤条件可选），由应用层组树。
+     *
+     * <p><b>过滤时必须补齐祖先链</b>（2026-10-28 修）：控制器 `SystemMenuController#tree`
+     * 的契约是「过滤后保留命中节点及祖先链」，而组树逻辑把「父节点不在结果集里」的
+     * 节点**当成根节点**。若这里只返回命中的行，按 `menuType=BUTTON` 筛就会得到
+     * 117 个平铺的权限点、`keyword` 搜索也会把层级压平 —— 与接口文档不符，
+     * 「菜单权限」页的筛选框会直接踩到。
+     *
+     * <p>做法：先按条件查命中行，再把每个命中节点的祖先逐级补进来（菜单表只有 167 行，
+     * 一次全量读取代价可忽略），最后按 (sort, id) 排序交给组树。
+     */
     public List<AdminMenu> listMenus(String keyword, String menuType, String status) {
         LambdaQueryWrapper<AdminMenu> wrapper = new LambdaQueryWrapper<>();
+        boolean filtering = false;
         if (keyword != null && !keyword.isBlank()) {
             wrapper.and(w -> w.like(AdminMenu::getMenuName, keyword)
                     .or().like(AdminMenu::getPermCode, keyword));
+            filtering = true;
         }
         if (menuType != null && !menuType.isBlank()) {
             wrapper.eq(AdminMenu::getMenuType, menuType);
+            filtering = true;
         }
         if (status != null && !status.isBlank()) {
             wrapper.eq(AdminMenu::getStatus, status);
+            filtering = true;
         }
         wrapper.orderByAsc(AdminMenu::getSort).orderByAsc(AdminMenu::getId);
-        return adminMenuMapper.selectList(wrapper);
+        List<AdminMenu> matched = adminMenuMapper.selectList(wrapper);
+        if (!filtering) {
+            return matched;
+        }
+
+        // 补祖先链：命中节点可能是 BUTTON（父 = DIR）或 MENU（父 = DIR），逐级上溯
+        List<AdminMenu> all = adminMenuMapper.selectList(
+                new LambdaQueryWrapper<AdminMenu>()
+                        .orderByAsc(AdminMenu::getSort)
+                        .orderByAsc(AdminMenu::getId));
+        Map<Long, AdminMenu> byId = new HashMap<>(all.size() * 2);
+        for (AdminMenu menu : all) {
+            byId.put(menu.getId(), menu);
+        }
+        Set<Long> keep = new HashSet<>();
+        for (AdminMenu menu : matched) {
+            keep.add(menu.getId());
+            Long parentId = menu.getParentId();
+            // 防御环引用（历史脏数据）：最多上溯 16 层
+            int guard = 0;
+            while (parentId != null && parentId != AdminMenu.ROOT_PARENT_ID
+                    && keep.add(parentId) && guard++ < 16) {
+                AdminMenu parent = byId.get(parentId);
+                parentId = parent == null ? null : parent.getParentId();
+            }
+        }
+        return all.stream().filter(m -> keep.contains(m.getId())).toList();
     }
 
     /** SYS-14：新增菜单/权限点。permCode 全局唯一；MENU 必填 routePath、BUTTON 必填 permCode。 */

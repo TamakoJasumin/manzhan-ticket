@@ -1,6 +1,7 @@
 package com.manzhan.domain.event.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
@@ -130,7 +131,23 @@ public class EventService {
         return event.getId();
     }
 
-    /** EVT-04：编辑活动。FINISHED 不可编辑（终态）；乐观锁。 */
+    /**
+     * EVT-04：编辑活动。FINISHED 不可编辑（终态）；乐观锁。
+     *
+     * <p><b>★ 整表单全量提交，坐标为 {@code null} 即「清除」</b>：本接口的入参是
+     * {@code EventSaveRequest}（title/coverUrl/时间都是必填的整表单），不存在
+     * 「只改一个字段」的局部 PUT，故 {@code longitude}/{@code latitude} 为 null
+     * 只可能来自「运营点了清除」或「从没选过点」两种意图一致的情况 ——
+     * 把两者都当清除是安全的。<b>将来若新增局部更新端点，必须绕开本方法</b>，
+     * 否则一个「只改标题」的请求会把坐标一起抹掉。
+     *
+     * <p><b>为什么要额外补一刀 UPDATE</b>：MyBatis-Plus 对实体字段默认
+     * {@code NOT_NULL} 策略，{@code updateById(patch)} 会<b>静默跳过</b>值为 null
+     * 的属性 —— 「清除坐标」因此永远不生效（与 {@code AdminAuthService#updateOwnProfile}
+     * 清空头像同一类坑，那里也是改用 {@code LambdaUpdateWrapper} 显式 set）。
+     * <b>顺序不能反</b>：必须 {@code updateById} 先成功（乐观锁已校验、行锁已持有），
+     * 再补这条无版本条件的 UPDATE；反过来会因 version 已被 +1 而必冲突 50001。
+     */
     @Transactional
     public void updateEvent(Long operatorId, Long id, Event patch, Long version) {
         Event event = requireEvent(id);
@@ -146,6 +163,17 @@ public class EventService {
         patch.setUpdatedBy(operatorId);
         if (eventMapper.updateById(patch) == 0) {
             throw new BizException(CommonErrorCode.CONCURRENT_CONFLICT);
+        }
+        // 清除坐标：updateById 跳过了 null，这里显式 SET NULL。
+        // 仅当「本次传了 null 且库里原本有值」才多花一条 UPDATE，避免无谓写放大。
+        if (patch.getLongitude() == null && patch.getLatitude() == null
+                && (event.getLongitude() != null || event.getLatitude() != null)) {
+            eventMapper.update(null, Wrappers.<Event>lambdaUpdate()
+                    .eq(Event::getId, id)
+                    .set(Event::getLongitude, null)
+                    .set(Event::getLatitude, null)
+                    // wrapper 更新绕过 MetaObjectHandler，updatedAt 必须手工补
+                    .set(Event::getUpdatedAt, LocalDateTime.now()));
         }
         // 标题/封面/时间/地址等都可能变了，C 端详情与列表需要立刻看到
         evictBrowseCache(id);

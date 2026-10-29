@@ -2159,7 +2159,7 @@ D(CMS) ──→ ✅ 已解除（2026-10-12）
 > |---|---|---|
 > | H-1 token TTL | 🟢 **已闭环** | 采纳原建议值：`jwt.c.access-ttl-seconds = 7200`（2h）/ `jwt.c.refresh-ttl-seconds = 2592000`（30 天），均**可配置**。三处已同步：`BUSINESS-RULES.md §10.1` 第 **40/41** 项「已裁决（2026-10-01）」；契约 §9 **Q4/Q5** 回填「已裁决」；契约 §7.2 删除「待业务确认」标注。代码 `application.yml:50-51` 已冻结 |
 > | H-2 `40002` HTTP | 🟢 **已闭环** | 采纳原建议方案（沿用共享 `GlobalExceptionHandler`）：契约 `:202` `40002` → HTTP **400**（变更说明 `:205-208`）；仅业务层 `throw new BizException(40002, ...)` 走 HTTP 200。**未**新增 `CMiniExceptionAdvice`，无双实现漂移风险 |
-> | H-3 文档同步 | 🟢 **已闭环** | 契约 §9 **Q6~Q13、Q15 已逐条回填「已裁决 + 取值 + 权威来源条目号」**；`ARCHITECTURE.md（数据模型篇）` 亦已补齐。**Q14（场馆地图导航，P2）无权威来源可引，仍为未决，但不阻塞本期 P0 交付** |
+> | H-3 文档同步 | 🟢 **已闭环** | 契约 §9 **Q6~Q13、Q15 已逐条回填「已裁决 + 取值 + 权威来源条目号」**；`ARCHITECTURE.md（数据模型篇）` 亦已补齐。**Q14（场馆地图导航）已于 2026-10-28 裁决启用**（P1，`API-C-120` 免登录放行），第 9 章全部闭环 |
 
 ### H-1 C 端 token 有效期未冻结（契约 §9 Q4/Q5）
 
@@ -2791,7 +2791,7 @@ sed -n '45,49p' manzhan-api-admin/src/main/java/com/manzhan/api/admin/security/A
 | # | 项 | 性质 | 归属 |
 |---|---|---|---|
 | 1 | **T02 4 表实体 / Mapper / `StockService`** | 🟡 **仍成立**（KICKOFF §1.1 第 9 条） | **T02（下一批）** |
-| 2 | 契约 §9 **Q14**（场馆地图导航是否启用） | **无权威来源可引**，P2 不阻塞 | 待产品拍板 |
+| 2 | 契约 §9 **Q14**（场馆地图导航是否启用） | ✅ **2026-10-28 已裁决启用**（P1）：C 端只做文字「导航」+ `wx.openLocation`，不内嵌 map；`located=false` 静默隐藏；api-c 白名单已补 `/api/events/{id}/venue-map` | 已闭环 |
 | 3 | `ARCHITECTURE.md:229` 优惠券/兑换码「不建表」表述 | 文档回填 | 下一批文档收口 |
 | 4 | `BUSINESS-RULES.md C-5`：`ARCHITECTURE.md` / `PRD.md` 积分模块待清理 | 文档债（积分本期不落地） | 下一批文档收口 |
 | 5 | `ARCHITECTURE.md（数据模型篇）` §3 ER 图未含 7 张新表 | 图纸范围（§5.8.2 为权威） | 下一批文档收口 |
@@ -4707,7 +4707,7 @@ storage key 集中定义 · 敏感数据仅渲染 `*_mask` · Long 前端按 str
 | C-116 | GET /dict/{code} | cms.js | ✅ |
 | C-117 | POST /user/phone（P2） | user.js | ✅ |
 | C-118 | POST /user/cancel（P2） | user.js | ✅ |
-| C-120 | GET /events/{id}/venue-map（P2，待确认启用） | event.js | ✅ |
+| C-120 | GET /events/{id}/venue-map（**2026-10-28 启用**，P1；详情页「导航」仅 `wx.openLocation`） | event.js | ✅ |
 | **C-119** | **POST /api/subscribe/template（P2）** | **无** | 🟡-1 缺失 |
 
 > 🟡-1：C-119（订阅消息模板 ID 下发）未实现，§6 覆盖 19/20。该条 P2 且消费方是 T05+ 的订阅消息功能，**不阻塞本批**；建议在订阅消息功能排期批补齐。（注：任务简报所传「§6 消费点 17 条」与实际 19 条不符，以本表实测为准。）

@@ -8,11 +8,12 @@ import com.manzhan.api.admin.dto.signup.SignupCheckinRequest;
 import com.manzhan.api.admin.dto.signup.SignupExportRequest;
 import com.manzhan.api.admin.security.AdminPrincipal;
 import com.manzhan.api.admin.security.SecurityUtils;
+import com.manzhan.api.admin.util.ExportSupport;
+import com.manzhan.api.admin.util.ParamTime;
 import com.manzhan.api.admin.util.RequestUtils;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
-import com.manzhan.common.error.BizException;
 import com.manzhan.domain.admin.entity.ExportTask;
 import com.manzhan.domain.admin.service.ExportTaskService;
 import com.manzhan.domain.event.error.EventErrorCode;
@@ -47,14 +48,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -75,8 +74,6 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/admin/signup")
 @Tag(name = "报名管理", description = "报名项目 CRUD、报名记录审核与批量审核、导出、资质材料、现场签到")
 public class SignupController {
-
-    private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /**
      * 报名记录导出的任务类型。
@@ -338,11 +335,15 @@ public class SignupController {
         Long itemId = request.itemId();
         Long eventId = request.eventId();
         String status = request.status();
-        LocalDateTime startTime = parseOpt(request.startTime());
-        LocalDateTime endTime = parseOpt(request.endTime());
+        LocalDateTime startTime = ParamTime.parseOpt(request.startTime());
+        LocalDateTime endTime = ParamTime.parseOpt(request.endTime());
 
-        ExportTask task = createExportTask(principal, EXPORT_TYPE_SIGNUP,
-                paramsJson(itemId, eventId, status, request.startTime(), request.endTime()),
+        ExportTask task = ExportSupport.createTask(exportTaskService, principal, EXPORT_TYPE_SIGNUP,
+                ExportSupport.paramsJson("itemId", itemId,
+                        "eventId", eventId,
+                        "status", status,
+                        "startTime", request.startTime(),
+                        "endTime", request.endTime()),
                 request.fileName(),
                 params -> signupRows(itemId, eventId, status, startTime, endTime));
 
@@ -494,12 +495,12 @@ public class SignupController {
                     nvl(record.getRealnameMask()),
                     nvl(record.getStatus()),
                     nvl(record.getAuditorName()),
-                    record.getAuditTime() == null ? "" : record.getAuditTime().format(DATETIME),
+                    record.getAuditTime() == null ? "" : record.getAuditTime().format(ParamTime.DATETIME),
                     nvl(record.getAuditOpinion()),
                     String.valueOf(record.getReturnCount() == null ? 0 : record.getReturnCount()),
                     Boolean.TRUE.equals(record.getCheckedIn()) ? "是" : "否",
-                    record.getCheckinTime() == null ? "" : record.getCheckinTime().format(DATETIME),
-                    record.getCreatedAt() == null ? "" : record.getCreatedAt().format(DATETIME)));
+                    record.getCheckinTime() == null ? "" : record.getCheckinTime().format(ParamTime.DATETIME),
+                    record.getCreatedAt() == null ? "" : record.getCreatedAt().format(ParamTime.DATETIME)));
         }
         return rows;
     }
@@ -515,64 +516,8 @@ public class SignupController {
 
     // ==================== 内部：通用工具 ====================
 
-    /**
-     * 创建导出任务，并把通道的并发限流错误码纠正为契约码。
-     *
-     * <p>{@code ExportTaskService#createTask} 当前对「同账号并发导出 > 1」抛出
-     * {@code 40002}；契约 §3.1 规定该场景应返回 {@code 40040}（HTTP 429）。
-     * 此处在调用侧做一次码值映射，使对外契约保持一致。
-     */
-    private ExportTask createExportTask(AdminPrincipal principal, String exportType,
-                                        String paramsJson, String fileName,
-                                        Function<String, List<List<String>>> rowsProvider) {
-        try {
-            return exportTaskService.createTask(principal.adminId(), principal.username(),
-                    exportType, paramsJson, fileName, rowsProvider);
-        } catch (BizException e) {
-            if (e.getCode() == 40002) {
-                throw new BizException(CODE_EXPORT_CONCURRENT_LIMIT, 429, e.getMessage());
-            }
-            throw e;
-        }
-    }
-
-    /** 导出任务的筛选参数快照（同时作为 5 分钟幂等键的一部分）：只做 JSON 转义，不拼 SQL。 */
-    private String paramsJson(Long itemId, Long eventId, String status,
-                              String startTime, String endTime) {
-        return "{\"itemId\":" + itemId
-                + ",\"eventId\":" + eventId
-                + ",\"status\":" + quote(status)
-                + ",\"startTime\":" + quote(startTime)
-                + ",\"endTime\":" + quote(endTime) + "}";
-    }
-
-    private String quote(String value) {
-        if (value == null) {
-            return "null";
-        }
-        StringBuilder sb = new StringBuilder(value.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> sb.append(c);
-            }
-        }
-        return sb.append('"').toString();
-    }
-
     private String nvl(String value) {
         return value == null ? "" : value;
-    }
-
-    /** 可选时间解析：空串 / null 视为不传。 */
-    private LocalDateTime parseOpt(String value) {
-        return value == null || value.isBlank() ? null : LocalDateTime.parse(value, DATETIME);
     }
 
     private void copyItem(SignupItem item, ItemSaveRequest request) {
@@ -593,15 +538,10 @@ public class SignupController {
         item.setRequireMaterial(request.requireMaterial());
         item.setMaterialDesc(request.materialDesc());
         item.setQuota(request.quota());
-        item.setSignupStartTime(parse(request.signupStartTime()));
-        item.setSignupEndTime(parse(request.signupEndTime()));
+        item.setSignupStartTime(ParamTime.parseOpt(request.signupStartTime()));
+        item.setSignupEndTime(ParamTime.parseOpt(request.signupEndTime()));
         item.setCheckinEnabled(request.checkinEnabled());
         item.setStatus(request.status());
         item.setSort(request.sort());
-    }
-
-    private java.time.LocalDateTime parse(String value) {
-        return value == null || value.isBlank() ? null
-                : java.time.LocalDateTime.parse(value, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
     }
 }

@@ -64,6 +64,8 @@ public class SecurityConfig {
      *       {@code GET /api/events/{id}/sessions}（007）、
      *       {@code GET /api/events/{id}/ticket-types}（008）；</li>
      *   <li>{@code GET /api/events/{id}/signup-items}（023）；</li>
+     *   <li>{@code GET /api/events/{id}/venue-map}（120）—— <b>2026-10-28 新增</b>，
+     *       活动详情页「导航」按钮的坐标来源；详情页本身免登录，它也必须免登录；</li>
      *   <li>{@code GET /api/events/{id}/messages}（031）——
      *       <b>只有 GET</b>；同路径的 POST（032）仍需登录；</li>
      *   <li>{@code GET /api/cms/config}（114）、{@code GET /api/cms/agreement}（115）——
@@ -93,6 +95,17 @@ public class SecurityConfig {
             "/api/events/{id}/sessions",
             "/api/events/{id}/ticket-types",
             "/api/events/{id}/signup-items",
+            // API-C-120 场馆地图 / 导航（2026-10-28 启用，原 §6 P2「待确认」事项 Q14 已裁决）。
+            // ★ 为什么必须免登录：它能到达的唯一入口是活动详情页，而详情页（C-006）
+            //   本身就是免登录的 —— 游客看得见「国家会展中心 · 崧泽大道 333 号」，
+            //   却因为没登录点不动「导航」，这是同一屏内的自相矛盾。
+            //   前端 services/event.js#venueMap 亦显式 skipAuth（纵深防御）。
+            // ★ 安全前提：只读、只吐 venue / address / longitude / latitude / located
+            //   五个字段（全部来自 event 表的公开展示列，与 C-006 同源），不含任何
+            //   用户数据；且该路径下不存在任何写端点（唯一写入方是管理端 PUT /event/{id}）。
+            // ★ 坐标只对「已上架」活动有意义，但本端点不做状态过滤 —— 与 C-006 同口径
+            //   （详情本身就对 DRAFT 可见性由服务层判定），避免出现「详情能看、地图 404」。
+            "/api/events/{id}/venue-map",
             // API-C-031 留言列表（免登录）。★ 仅 GET；同路径的 POST（032）仍需登录
             "/api/events/{id}/messages",
             // API-C-114 / C-115 内容配置（客服配置 / 协议文案，B2 解除）。
