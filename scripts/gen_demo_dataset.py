@@ -66,10 +66,10 @@ DB_HOST, DB_PORT, DB_USER, DB_PWD = "127.0.0.1", "3306", "root", "root"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # local profile 密钥（与 manzhan-api-*/application-local.yml 同值）
-AES_KEY_B64 = "bWFuemhhbi10MDMtbG9jYWwtMzJieXRlLWFlc2tleSE="
+AES_KEY_B64 = os.environ.get("DEMO_AES_KEY_B64") or "bWFuemhhbi10MDMtbG9jYWwtMzJieXRlLWFlc2tleSE="
 AES_KEY = base64.b64decode(AES_KEY_B64)
-HMAC_KEY = b"manzhan-local-crypto-hmac-key-change-me-please"
-QR_SIGN_SECRET = b"manzhan-local-qr-sign-secret-change-me-please"
+HMAC_KEY = (os.environ.get("DEMO_HMAC_KEY") or "manzhan-local-crypto-hmac-key-change-me-please").encode()
+QR_SIGN_SECRET = (os.environ.get("DEMO_QR_SIGN_SECRET") or "manzhan-local-qr-sign-secret-change-me-please").encode()
 
 # 真实微信账号（必须保留，否则本机重新登录后变成空账号）
 REAL_USER_IDS = (2110995294366539777, 2110996857801744386)
