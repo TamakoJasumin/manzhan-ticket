@@ -84,6 +84,21 @@ public class WxProperties {
     /** 小程序 AppSecret（登录 jscode2session 必需；经环境变量注入，严禁入库） */
     private String appSecret;
 
+    /**
+     * 是否<b>关闭</b>微信 API 调用的 TLS 证书校验（默认 {@code false}）。
+     *
+     * <p><b>为什么需要这个开关</b>：部分托管环境的出网链路会做 TLS 中间代理，
+     * 容器内拿到的 {@code api.weixin.qq.com} 证书链并非公网链，系统 CA（含
+     * {@code ca-certificates} + JVM {@code cacerts}）无法校验，表现为
+     * {@code PKIX path building failed}，登录恒定失败且无法通过补 CA 解决。
+     *
+     * <p><b>风险</b>：开启后失去对中间人攻击的防护，攻击者可伪造 {@code openid}。
+     * 因此只允许在演示环境临时开启，正式环境必须保持 {@code false}，
+     * 正确做法是让出口直连公网或把代理根证书装进容器信任库。
+     * 注入方式：{@code MANZHAN_WX_TLS_INSECURE=true}。
+     */
+    private boolean tlsInsecure;
+
     /** 商户号 mchId（真实实现启用后使用；<b>非敏感</b>，是公开标识） */
     private String mchId;
 

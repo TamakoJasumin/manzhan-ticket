@@ -135,6 +135,10 @@ manzhan:
     # 微信小程序凭据：登录（jscode2session）必需，任何 profile 缺一即启动失败（fail-fast）。
     # 前端必须发真实 wx.login() code（绑定该 appId 的小程序），否则微信返回 invalid code。
     app-id: ${WX_APP_ID}
+    # 关闭微信 API 调用的 TLS 证书校验（默认 false）。
+    # 仅用于「出网链路被 TLS 中间代理、系统 CA 无法校验 api.weixin.qq.com」的演示环境，
+    # 开启后无法防御中间人伪造 openid，正式环境必须保持 false。
+    tls-insecure: ${MANZHAN_WX_TLS_INSECURE:false}
     app-secret: ${WX_APP_SECRET}
   storage:
     # 文件存储类型：local 本地磁盘（默认）/ oss 后续批次

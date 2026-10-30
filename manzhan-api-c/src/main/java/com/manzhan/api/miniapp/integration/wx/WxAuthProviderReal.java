@@ -10,8 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -77,9 +82,46 @@ public class WxAuthProviderReal implements WxAuthProvider {
 
     public WxAuthProviderReal(WxProperties properties) {
         this.properties = properties;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .build();
+        HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT);
+        if (properties.isTlsInsecure()) {
+            log.warn("⛔ 微信 API 的 TLS 证书校验已关闭（manzhan.wx.tls-insecure=true）："
+                    + "说明本容器的出网链路存在 TLS 中间代理，系统 CA 无法校验 api.weixin.qq.com。"
+                    + "该开关仅限演示环境，正式环境必须关闭 —— 开启期间无法防御中间人伪造 openid。");
+            builder.sslContext(insecureSslContext());
+        }
+        this.httpClient = builder.build();
+    }
+
+    /**
+     * 「不校验任何证书」的 SSLContext，仅供 {@code manzhan.wx.tls-insecure=true} 时使用。
+     *
+     * <p>集中在这一个私有方法里，是为了让「放弃校验」的能力<b>不外溢</b>到其它 HTTP 调用：
+     * 整个工程只有微信登录这条链路可能在受控条件下使用它。
+     */
+    private static SSLContext insecureSslContext() {
+        TrustManager[] trustAll = new TrustManager[]{new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {
+                // 演示环境专用：不校验客户端证书
+            }
+
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {
+                // 演示环境专用：不校验服务端证书链
+            }
+
+            @Override
+            public X509Certificate[] getAcceptedIssuers() {
+                return new X509Certificate[0];
+            }
+        }};
+        try {
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, trustAll, new SecureRandom());
+            return context;
+        } catch (Exception ex) {
+            throw new IllegalStateException("初始化微信调用 TLS 上下文失败", ex);
+        }
     }
 
     /** 启动期校验凭据齐全，缺项直接拒绝启动（见类注释「启动自检」）。 */
