@@ -109,41 +109,38 @@ public class CommonController {
     /** COM-01 通用文件上传。 */
     @PostMapping("/upload")
     @Operation(summary = "通用文件上传",
-            description = "白名单 jpg/jpeg/png/pdf/gif/webp（含魔数校验）；≤10MB；返回 /api/public/file/{yyyyMM}/{name}"
+            description = "按内容魔数判定类型（jpg/jpeg/png/pdf/gif/webp），不看文件名后缀；≤10MB；"
+                    + "返回 /api/public/file/{yyyyMM}/{name}"
                     + "（该前缀在 C 端与管理端都可用，故小程序也能直接显示管理端上传的图片）")
     public R<Map<String, Object>> upload(@RequestParam("file") MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
             return R.fail(40002, "请选择文件");
         }
         String original = file.getOriginalFilename() == null ? "" : file.getOriginalFilename();
-        String ext = FileGuard.extensionOf(original);
-        if (!ALLOWED_EXT.contains(ext)) {
-            return R.fail(40002, "不支持的文件格式，仅允许 jpg/jpeg/png/pdf/gif/webp");
-        }
         if (file.getSize() > 10L * 1024 * 1024) {
             return R.fail(40002, "文件大小不能超过 10MB");
         }
 
         String month = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
-        String stored = UUID.randomUUID().toString().replace("-", "") + "." + ext;
-        Path root = storageRoot();
-        Path dir = root.resolve(month);
-        Files.createDirectories(dir);
-        Path target = dir.resolve(stored);
+        String stored;
 
-        // === 读头 → 判魔数 → 回推 → 边落盘边算指纹（全流程流式）===
-        // 【2026-10-12 补上魔数校验】此前本方法只校验扩展名，等于「把 exe 改名成 .png
-        //   即可上传」，而产物经 /api/public/file/** 是**匿名可读**的 ——
-        //   绕过成本几乎为零。现与 C 端共用 FileGuard#magicMatches，
-        //   gif / webp 的魔数也一并补齐（此前连 C 端都没有 gif/webp）。
+        // === 读头 → 按内容定类型 → 回推 → 边落盘边算指纹（全流程流式）===
+        // 【2026-10-30 与 C 端统一口径】原先「文件名后缀必须在白名单内 + 魔数要与后缀一致」，
+        //   但文件名是客户端可任意伪造、且常常不规范的输入（Windows 另存的 JPEG 叫 .jfif、
+        //   浏览器/系统临时文件名可能根本没有后缀）。用户选的确实是 jpg，却在第一道关卡被拒，
+        //   而且怎么重试都没用 —— 因为问题不在他的文件上。
+        //   安全性并不依赖后缀：把 exe 改名成 .png 依旧过不了 #detectExtension。
+        //   故准入判定改为「内容为准」，后缀只用于决定落盘后的文件名。
         byte[] head = new byte[FileGuard.HEAD_BYTES];
         String sha256;
         try (InputStream raw = file.getInputStream();
              PushbackInputStream in = FileGuard.pushback(raw)) {
             int read = FileGuard.readHead(in, head);
-            if (!FileGuard.magicMatches(ext, head, read)) {
-                return R.fail(40002, "文件内容与扩展名不符，仅允许 jpg/jpeg/png/pdf/gif/webp");
+            String detected = FileGuard.detectExtension(head, read);
+            if (!ALLOWED_EXT.contains(detected)) {
+                return R.fail(40002, "不支持的文件格式，仅允许 jpg/jpeg/png/pdf/gif/webp");
             }
+            stored = UUID.randomUUID().toString().replace("-", "") + "." + detected;
             FileGuard.unreadHead(in, head, read);
             // ★ 落盘形状刻意保持 {yyyyMM}/{name} **两段**：管理端产物不走 FileStorage，
             //   因为 FileStorage 会加 bizType 段产出三段键，而 ImagePolicy 的
@@ -151,7 +148,10 @@ public class CommonController {
             DigestInputStream digesting = FileGuard.digesting(in);
             // 落盘交给存储实现：local 写磁盘，cos 写对象存储。
             // 不变量：实现方会读到 -1 才返回，返回时摘要已覆盖全部字节。
-            fileStorage.storeAt(month + "/" + stored, digesting, file.getSize(), file.getContentType());
+            // Content-Type 用「落盘后的真实类型」而不是客户端声明的：.jfif 的真 PNG 若按
+            // 客户端给的 image/jpeg 写进对象存储元数据，后续直连 COS 的消费方会拿到错类型。
+            fileStorage.storeAt(month + "/" + stored, digesting, file.getSize(),
+                    ImagePolicy.mediaTypeOf(stored).toString());
             sha256 = FileGuard.hexDigest(digesting.getMessageDigest());
         }
         // 返回值用 /api/public/file/**（两个应用都有）而不是本类的
