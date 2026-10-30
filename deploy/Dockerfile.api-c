@@ -20,6 +20,12 @@ COPY . .
 RUN mvn -B -pl manzhan-api-c -am clean package -DskipTests
 
 FROM eclipse-temurin:21-jre
+# 补齐系统 CA 并同步到 JVM cacerts：云托管运行环境调微信 API 会报 PKIX path building failed
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates ca-certificates-java \
+ && update-ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && keytool -importkeystore -srckeystore /etc/ssl/certs/java/cacerts -destkeystore "$JAVA_HOME/lib/security/cacerts" -srcstorepass changeit -deststorepass changeit -noprompt
 WORKDIR /app
 # ⚠️ jar 名带父 pom 版本号（当前 1.0.0-SNAPSHOT）；将来 parent 升号记得同步这里
 COPY --from=build /build/manzhan-api-c/target/manzhan-api-c-1.0.0-SNAPSHOT.jar /app/app.jar
