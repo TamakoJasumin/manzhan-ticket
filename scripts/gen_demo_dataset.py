@@ -1800,13 +1800,18 @@ def build_signup_volunteer_pass(ds, fk, users, rels_by_user, all_rel, events, an
             "grant_pass_type": grant,
             "cover_url": COVERS[(idx + 2) % len(COVERS)],
             "description": "%s · %s" % (ev["title"], name),
-            "form_schema": json.dumps({
-                "fields": [
-                    {"key": "nickname", "label": "常用昵称", "type": "text", "required": True},
-                    {"key": "experience", "label": "相关经历", "type": "textarea", "required": False},
-                    {"key": "size", "label": "服装尺码", "type": "select",
-                     "options": ["S", "M", "L", "XL"], "required": chk == 1},
-                ]}, ensure_ascii=False),
+            # ⚠️ 与管理端 FormSchemaEditor.serialize() 同一约定：
+            # 数组 + field/type + options:[{label,value}]。
+            # 不要再写 {"fields":[...]} 包裹 + key 键名 + 字符串 options——
+            # C 端 parseFormSchema 只认数组，包裹形状会被按空表单下发，
+            # 小程序报名弹窗就渲染不出任何输入框。
+            "form_schema": json.dumps([
+                {"field": "nickname", "label": "常用昵称", "type": "text", "required": True},
+                {"field": "experience", "label": "相关经历", "type": "textarea", "required": False},
+                {"field": "size", "label": "服装尺码", "type": "select",
+                 "options": [{"label": v, "value": v} for v in ("S", "M", "L", "XL")],
+                 "required": chk == 1},
+            ], ensure_ascii=False),
             "require_realname": req_rn, "require_material": req_mat,
             "material_desc": "请上传近半年作品或任职证明" if req_mat else None,
             "quota": quota, "approved_count": 0,
