@@ -20,7 +20,8 @@ package com.manzhan.api.miniapp.dto.file;
  * 可据此识别，避免「材料数量上限 5」被同一份文件刷满。
  *
  * @param fileUrl     文件访问地址（落库用；形态由 {@code ImageUrlResolver} 决定）
- * @param fileName    原始文件名
+ * @param fileName    文件名（保名、**后缀按内容真实类型归一**：{@code scan.jfif} → {@code scan.jpg}）；
+ *                    报名提交侧 {@code validateMaterials} 会校验该后缀，故不能透传客户端原后缀
  * @param fileSize    文件大小（字节）
  * @param fileType    IMAGE / PDF / DOC / OTHER
  * @param contentType MIME 类型

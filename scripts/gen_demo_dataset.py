@@ -1805,13 +1805,27 @@ def build_signup_volunteer_pass(ds, fk, users, rels_by_user, all_rel, events, an
             # 不要再写 {"fields":[...]} 包裹 + key 键名 + 字符串 options——
             # C 端 parseFormSchema 只认数组，包裹形状会被按空表单下发，
             # 小程序报名弹窗就渲染不出任何输入框。
-            "form_schema": json.dumps([
-                {"field": "nickname", "label": "常用昵称", "type": "text", "required": True},
-                {"field": "experience", "label": "相关经历", "type": "textarea", "required": False},
-                {"field": "size", "label": "服装尺码", "type": "select",
-                 "options": [{"label": v, "value": v} for v in ("S", "M", "L", "XL")],
-                 "required": chk == 1},
-            ], ensure_ascii=False),
+            # ⚠️ require_realname / require_material 是「领域层强制 + 表单控件」两件事：
+            # 后端 SignupSubmitService 在 requireRealname 时强制要 realnameId、
+            # requireMaterial 时强制要 materials ≥1（否则一律 40711「请完整填写报名信息」），
+            # 而 C 端只按 formSchema 渲染控件 —— schema 里没有 realnameId / image 字段，
+            # 用户就**无处可填**，弹窗看着填满了照样提交失败。
+            # 故这两个保留字段必须与开关同步下发（契约 API-C-023 示例即如此）。
+            "form_schema": json.dumps(
+                ([{"field": "realnameId", "label": "实名信息", "type": "select",
+                   "required": True}] if req_rn else [])
+                + [
+                    {"field": "nickname", "label": "常用昵称", "type": "text",
+                     "required": True},
+                    {"field": "experience", "label": "相关经历", "type": "textarea",
+                     "required": False},
+                    {"field": "size", "label": "服装尺码", "type": "select",
+                     "options": [{"label": v, "value": v} for v in ("S", "M", "L", "XL")],
+                     "required": chk == 1},
+                ]
+                + ([{"field": "materials", "label": "资质材料", "type": "image",
+                     "required": True, "maxCount": 5}] if req_mat else []),
+                ensure_ascii=False),
             "require_realname": req_rn, "require_material": req_mat,
             "material_desc": "请上传近半年作品或任职证明" if req_mat else None,
             "quota": quota, "approved_count": 0,

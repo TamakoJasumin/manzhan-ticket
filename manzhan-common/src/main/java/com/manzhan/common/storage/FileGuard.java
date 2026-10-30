@@ -160,6 +160,47 @@ public final class FileGuard {
     }
 
     /**
+     * 按魔数识别<b>真实</b>扩展名（{@code jpg} / {@code png} / {@code pdf} / {@code gif} / {@code webp}）。
+     *
+     * <h3>★ 为什么需要它（2026-10-30）</h3>
+     * 上传入口原先把「文件名后缀是否在白名单内」当作准入口径，但那是个
+     * <b>客户端可任意伪造、且常常根本没有</b>的输入：
+     * 小程序 {@code wx.uploadFile} 的 multipart 文件名取自本地临时路径的 basename，
+     * 实测会出现「无后缀」与 {@code .jfif}（Windows 另存的 JPEG）这类形态 ——
+     * 用户选的确实是 jpg，却被告知「仅支持 jpg/jpeg/png/pdf」，
+     * 且他把文件改来改去也走不通，因为问题不在他的文件上。
+     *
+     * <p>准入判定必须建立在<b>内容</b>上：改名成 .jpg 的 exe 依然过不了这里，
+     * 而真 jpg 不论被叫作什么都不会被误拒。判定权转移后，扩展名只用于
+     * 「落盘时叫什么名字」（{@link #extensionOf} 仍保留给需要的地方）。
+     *
+     * @param head 文件头字节（由 {@link #readHead} 读出）
+     * @param len  {@code head} 中有效字节数
+     * @return 识别出的扩展名（小写、不含点）；无法识别返回空串
+     */
+    public static String detectExtension(byte[] head, int len) {
+        if (head == null || len <= 0) {
+            return "";
+        }
+        if (startsWith(head, len, PNG_MAGIC)) {
+            return "png";
+        }
+        if (startsWith(head, len, PDF_MAGIC)) {
+            return "pdf";
+        }
+        if (startsWith(head, len, JPEG_MAGIC)) {
+            return "jpg";
+        }
+        if (startsWith(head, len, GIF_MAGIC)) {
+            return "gif";
+        }
+        if (isWebp(head, len)) {
+            return "webp";
+        }
+        return "";
+    }
+
+    /**
      * 包一层 {@link PushbackInputStream}，读满 {@link #HEAD_BYTES} 字节（不足则读满能读的）。
      *
      * <p>调用方拿到流后<b>必须</b>用 {@link #unreadHead} 把读走的字节推回去，
