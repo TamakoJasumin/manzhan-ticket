@@ -2,7 +2,6 @@ package com.manzhan.common.storage;
 
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
@@ -27,23 +26,29 @@ import org.springframework.core.env.Environment;
 @EnableConfigurationProperties(StorageProperties.class)
 public class StorageAutoConfiguration {
 
-    @Bean
-    @ConditionalOnMissingBean(FileStorage.class)
-    @ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "local", matchIfMissing = true)
-    public FileStorage localFileStorage(StorageProperties properties) {
-        return new LocalFileStorage(properties);
-    }
-
     /**
-     * COS 实现：云托管等无持久盘环境使用。
+     * 按 {@code manzhan.storage.type} 装配唯一实现。
      *
-     * <p>公开图片仍走 /api/public/file/**（后端从 COS 读流），敏感材料走 COS 预签名 URL。
+     * <p><b>为什么用单方法 if/else 而不是两个 {@code @ConditionalOnProperty} 方法</b>：
+     * 条件装配对取值大小写、空串、前后空格是严格字面匹配，一旦环境变量写成 {@code COS}
+     * 或 {@code " cos "}，两个分支会**同时不匹配**，结果是容器里根本没有 {@link FileStorage}
+     * bean，应用在 {@code FileController} 注入处直接启动失败（云托管上表现为探针拒绝，
+     * 看不到真正的异常）。这里改为「归一化后判定 + 未知取值直接报错」，把
+     * 配置错误暴露成一条可读的启动异常，而不是一个语义不明的空 bean 缺口。
      */
     @Bean
     @ConditionalOnMissingBean(FileStorage.class)
-    @ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "cos")
-    public FileStorage cosFileStorage(StorageProperties properties) {
-        return new CosFileStorage(properties);
+    public FileStorage fileStorage(StorageProperties properties) {
+        String raw = properties.getType();
+        String type = (raw == null || raw.trim().isEmpty()) ? "local" : raw.trim();
+        if ("cos".equalsIgnoreCase(type)) {
+            return new CosFileStorage(properties);
+        }
+        if ("local".equalsIgnoreCase(type)) {
+            return new LocalFileStorage(properties);
+        }
+        throw new IllegalStateException(
+                "不支持的 manzhan.storage.type=" + raw + "，可选值：local / cos");
     }
 
     /**

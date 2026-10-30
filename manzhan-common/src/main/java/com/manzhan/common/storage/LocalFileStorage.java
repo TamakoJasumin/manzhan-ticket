@@ -74,6 +74,26 @@ public class LocalFileStorage implements FileStorage {
     }
 
     @Override
+    public String storeAt(String objectKey, InputStream in, long length, String contentType) {
+        if (objectKey == null || objectKey.isBlank()) {
+            throw new BizException(CommonErrorCode.PARAM_ERROR, "非法的文件键");
+        }
+        try {
+            Path target = resolveWithinRoot(objectKey);
+            Path parent = target.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            return objectKey;
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BizException(40006, "文件上传失败，请重试");
+        }
+    }
+
+    @Override
     public String presignedUrl(String objectKey, long ttlSeconds) {
         long expires = System.currentTimeMillis() / 1000 + Math.max(ttlSeconds, 1);
         String sign = sign(objectKey, expires);

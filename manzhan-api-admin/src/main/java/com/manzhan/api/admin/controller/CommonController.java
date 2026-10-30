@@ -5,6 +5,7 @@ import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.core.PageResult;
 import com.manzhan.common.core.R;
 import com.manzhan.common.storage.FileGuard;
+import com.manzhan.common.storage.FileStorage;
 import com.manzhan.common.storage.ImagePolicy;
 import com.manzhan.common.storage.StorageProperties;
 import com.manzhan.domain.admin.entity.ExportTask;
@@ -29,7 +30,6 @@ import java.io.PushbackInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -79,6 +79,15 @@ public class CommonController {
      */
     private final StorageProperties storageProperties;
 
+    /**
+     * 上传落盘统一走存储抽象（local 写磁盘 / cos 写对象存储）。
+     *
+     * <p>此前本类直接 {@code Files.copy} 到 {@code manzhan.storage.dir}：本地部署没问题，
+     * 但云托管这类无持久盘环境切 COS 后，文件会写进容器临时盘，而读取端点从 COS 取 ——
+     * 表现为「上传成功、图片 404」，且容器重建后必然复现。
+     */
+    private final FileStorage fileStorage;
+
     private final AdminTodoService adminTodoService;
     private final ExportTaskService exportTaskService;
 
@@ -86,10 +95,12 @@ public class CommonController {
     private final FileObjectService fileObjectService;
 
     public CommonController(StorageProperties storageProperties,
+                            FileStorage fileStorage,
                             AdminTodoService adminTodoService,
                             ExportTaskService exportTaskService,
                             FileObjectService fileObjectService) {
         this.storageProperties = storageProperties;
+        this.fileStorage = fileStorage;
         this.adminTodoService = adminTodoService;
         this.exportTaskService = exportTaskService;
         this.fileObjectService = fileObjectService;
@@ -138,8 +149,9 @@ public class CommonController {
             //   因为 FileStorage 会加 bizType 段产出三段键，而 ImagePolicy 的
             //   ADMIN_OBJECT_KEY_PATTERN（两段）会把它判为不合法 → 公开图 404。
             DigestInputStream digesting = FileGuard.digesting(in);
-            // 不变量：Files.copy(InputStream, Path) 读到 -1，返回时摘要已覆盖全部字节。
-            Files.copy(digesting, target, StandardCopyOption.REPLACE_EXISTING);
+            // 落盘交给存储实现：local 写磁盘，cos 写对象存储。
+            // 不变量：实现方会读到 -1 才返回，返回时摘要已覆盖全部字节。
+            fileStorage.storeAt(month + "/" + stored, digesting, file.getSize(), file.getContentType());
             sha256 = FileGuard.hexDigest(digesting.getMessageDigest());
         }
         // 返回值用 /api/public/file/**（两个应用都有）而不是本类的
@@ -181,8 +193,8 @@ public class CommonController {
     @Operation(summary = "文件下载（管理端上传产物）",
             description = "{yyyyMM|exports}/{name}；图片可匿名访问，pdf/csv 需登录；"
                     + "C 端上传的公开图片走 /api/public/file/{bizType}/{yyyyMM}/{name}")
-    public ResponseEntity<FileSystemResource> download(@PathVariable String month,
-                                                       @PathVariable String name) {
+    public ResponseEntity<?> download(@PathVariable String month,
+                                      @PathVariable String name) {
         // 【2026-09-30 Bug 修复】导出文件 URL 拼为 /common/download/exports/xxx.csv，
         // 原先 {month} 要求 \d{6}，exports 目录恒被拒 → 导出中心拿不到文件（评估 §3.2）。
         // 现放宽为「6 位年月 或 exports 目录」；防穿越校验不受影响（下方仍是绝对路径 startsWith）。
@@ -193,7 +205,15 @@ public class CommonController {
         Path root = storageRoot();
         Path path = root.resolve(month).resolve(name).normalize();
         if (!path.startsWith(root) || !Files.exists(path) || Files.isDirectory(path)) {
-            return ResponseEntity.notFound().build();
+            // 对象存储实现（COS）：本地盘上没有这个键，回落到存储抽象读取。
+            try {
+                byte[] content = fileStorage.read(month + "/" + name);
+                return ResponseEntity.ok()
+                        .contentType(ImagePolicy.mediaTypeOf(name))
+                        .body(content);
+            } catch (RuntimeException ex) {
+                return ResponseEntity.notFound().build();
+            }
         }
         return ResponseEntity.ok()
                 .contentType(ImagePolicy.mediaTypeOf(name))

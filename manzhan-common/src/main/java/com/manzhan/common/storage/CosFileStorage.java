@@ -69,6 +69,25 @@ public class CosFileStorage implements FileStorage {
     }
 
     @Override
+    public String storeAt(String objectKey, InputStream in, long length, String contentType) {
+        if (objectKey == null || objectKey.isBlank() || objectKey.startsWith("/") || objectKey.contains("..")) {
+            throw new BizException(CommonErrorCode.PARAM_ERROR, "非法的文件键");
+        }
+        try {
+            ObjectMetadata meta = new ObjectMetadata();
+            // COS 的 PUT 必须带 Content-Length，长度由上传入口（MultipartFile#getSize）给出
+            meta.setContentLength(length);
+            if (contentType != null && !contentType.isBlank()) {
+                meta.setContentType(contentType);
+            }
+            client.putObject(new PutObjectRequest(properties.getCos().getBucket(), objectKey, in, meta));
+            return objectKey;
+        } catch (Exception ex) {
+            throw new BizException(40006, "文件上传失败，请重试");
+        }
+    }
+
+    @Override
     public String presignedUrl(String objectKey, long ttlSeconds) {
         GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(
                 properties.getCos().getBucket(), objectKey, HttpMethodName.GET);

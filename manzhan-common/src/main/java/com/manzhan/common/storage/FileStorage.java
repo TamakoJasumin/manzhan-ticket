@@ -30,6 +30,25 @@ public interface FileStorage {
     String store(InputStream in, String bizType, String originalFilename, String contentType);
 
     /**
+     * 按<b>调用方给定的 objectKey</b> 落一个文件。
+     *
+     * <p><b>为什么需要它</b>：{@link #store} 会强制产出 {@code bizType/yyyyMM/uuid.ext}
+     * 三段键，而管理端上传的产物在 {@code ImagePolicy.ADMIN_OBJECT_KEY_PATTERN} 里是
+     * <b>两段</b>形状（{@code {yyyyMM}/{name}}）。若让管理端绕过本接口自己 {@code Files.copy}，
+     * 一旦切到对象存储（COS/OSS）就会出现「写进容器临时盘、读取却查对象存储」的裂图，
+     * 且只在换存储后才暴露。故把「按指定键写入」下沉到抽象，两种实现各自落地。
+     *
+     * <p>实现方必须对 {@code objectKey} 做路径穿越校验（本地实现复用 startsWith 判定）。
+     *
+     * @param objectKey   相对键，如 {@code 202610/3f2a....png}
+     * @param in          文件内容流（由调用方关闭）
+     * @param length      字节数（对象存储需要 Content-Length，本地实现可用于预校验）
+     * @param contentType MIME 类型
+     * @return 实际写入的 objectKey
+     */
+    String storeAt(String objectKey, InputStream in, long length, String contentType);
+
+    /**
      * 生成带时效的下载地址。
      *
      * <p>本地实现返回「带 HMAC 令牌的本机 URL」（{@code urlPrefix + objectKey?expires&sign}），
