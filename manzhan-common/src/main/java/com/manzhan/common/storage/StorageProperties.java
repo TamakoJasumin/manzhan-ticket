@@ -118,4 +118,19 @@ public class StorageProperties {
      * 默认值仅用于本地联调，生产沿用默认值等于签名可被伪造。
      */
     private String signKey = DEFAULT_SIGN_KEY;
+
+    /** COS 配置（manzhan.storage.type=cos 时生效） */
+    private Cos cos = new Cos();
+
+    @Getter
+    @Setter
+    public static class Cos {
+        /** 存储桶名，如 7072-prod-xxx-1250000000 */
+        private String bucket;
+        /** 地域，如 ap-shanghai */
+        private String region = "ap-shanghai";
+        private String secretId;
+        private String secretKey;
+        private String sessionToken;
+    }
 }

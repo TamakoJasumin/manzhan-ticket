@@ -70,6 +70,13 @@
       <optional>true</optional>
     </dependency>
 
+    <!-- ===== 对象存储 COS（storage.type=cos 时使用） ===== -->
+    <dependency>
+      <groupId>com.qcloud</groupId>
+      <artifactId>cos_api</artifactId>
+      <version>5.6.227</version>
+    </dependency>
+
     <!-- ===== 测试（test scope，不传递） ===== -->
     <!-- storage 包承载公开文件端点与图片地址转换：准入判定一旦放宽等于开了个
          匿名读证件的洞，而这类缺陷不会在启动期暴露。故此处必须有测试兜住

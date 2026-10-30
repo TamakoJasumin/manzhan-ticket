@@ -57,7 +57,6 @@ import java.util.concurrent.TimeUnit;
  * 敏感材料走签名端点，那里是 {@code no-store}，两者刻意不同。
  */
 @RestController
-@ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "local", matchIfMissing = true)
 public class PublicFileController {
 
     /** 公开展示图允许缓存 5 分钟：内容不可变（换图即换 key），命中率高且过期代价为零。 */

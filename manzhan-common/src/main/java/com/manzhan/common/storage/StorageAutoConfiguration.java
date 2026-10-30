@@ -35,6 +35,18 @@ public class StorageAutoConfiguration {
     }
 
     /**
+     * COS 实现：云托管等无持久盘环境使用。
+     *
+     * <p>公开图片仍走 /api/public/file/**（后端从 COS 读流），敏感材料走 COS 预签名 URL。
+     */
+    @Bean
+    @ConditionalOnMissingBean(FileStorage.class)
+    @ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "cos")
+    public FileStorage cosFileStorage(StorageProperties properties) {
+        return new CosFileStorage(properties);
+    }
+
+    /**
      * 签名密钥的生产档校验（fail-fast）。
      *
      * <p>注册为 Bean 而不是写在 {@code StorageProperties} 的 {@code @PostConstruct}：
@@ -68,7 +80,6 @@ public class StorageAutoConfiguration {
      * 换 OSS / MinIO 后对象存储自带公开分发，本端点语义不再适用。
      */
     @Bean
-    @ConditionalOnProperty(name = "manzhan.storage.type", havingValue = "local", matchIfMissing = true)
     public PublicFileController publicFileController(FileStorage fileStorage) {
         return new PublicFileController(fileStorage);
     }
