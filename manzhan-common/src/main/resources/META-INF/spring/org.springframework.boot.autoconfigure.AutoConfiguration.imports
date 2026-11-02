@@ -1,3 +1,4 @@
 com.manzhan.common.redis.RedisConfig
+com.manzhan.common.redis.RedissonTuningConfig
 com.manzhan.common.storage.StorageAutoConfiguration
 com.manzhan.common.web.WebAutoConfiguration

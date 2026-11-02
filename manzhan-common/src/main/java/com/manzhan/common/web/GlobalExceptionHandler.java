@@ -7,8 +7,11 @@ import com.manzhan.common.error.CommonErrorCode;
 import com.manzhan.common.util.TraceIdUtils;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
+import org.redisson.client.RedisException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -153,6 +156,38 @@ public class GlobalExceptionHandler {
     public ResponseEntity<R<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
                 .body(withTraceId(R.fail(CommonErrorCode.PARAM_ERROR.code(), "请求方法不支持：" + ex.getMethod())));
+    }
+
+    // ==================== 依赖不可用（HTTP 503） ====================
+
+    /**
+     * Redis 不可用：连接半开 / 被对端回收 / 命令超时。
+     *
+     * <p>与「未知异常」分开的理由：
+     * <ul>
+     *   <li><b>语义</b>：这是依赖故障，重试或等依赖恢复即可，不是代码缺陷；</li>
+     *   <li><b>可观测</b>：503 让监控/告警能与真正的 NPE、状态机错误区分开；</li>
+     *   <li><b>快速失败</b>：配合 {@code RedissonTuningConfig} 把单次失败压到 5 秒内，
+     *       不再出现「请求挂 20 秒后被网关掐断」的假超时。</li>
+     * </ul>
+     *
+     * <p>业务码沿用 {@code 50000}（SYSTEM_ERROR），不新增契约码 —— 前端已有的兜底
+     * 分支可直接复用；HTTP 状态码从 500 改为 503 是本次唯一的对外语义变化。
+     *
+     * <p>2026-11-03 事故现场：{@code api-admin-012} 的
+     * {@code SET admin:captcha:{uuid} ... PX 300000} 在 4 次重试后仍失败，
+     * 验证码接口 500 → 管理端登录不可用。该异常此前落到下面的 500 兜底分支。
+     */
+    @ExceptionHandler({
+            RedisConnectionFailureException.class,
+            RedisSystemException.class,
+            RedisException.class
+    })
+    public ResponseEntity<R<Void>> handleRedisUnavailable(Exception ex) {
+        // 依赖故障只记一行摘要：每次重试都会抛，堆栈会把日志淹没
+        log.error("Redis 依赖不可用（降级为 503）：{}", ex.toString());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(withTraceId(R.fail(CommonErrorCode.SYSTEM_ERROR)));
     }
 
     // ==================== 兜底（HTTP 500） ====================
