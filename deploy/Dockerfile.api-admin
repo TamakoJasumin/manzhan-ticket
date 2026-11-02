@@ -12,11 +12,13 @@ COPY manzhan-common/pom.xml manzhan-common/
 COPY manzhan-domain/pom.xml manzhan-domain/
 COPY manzhan-api-c/pom.xml manzhan-api-c/
 COPY manzhan-api-admin/pom.xml manzhan-api-admin/
-RUN mvn -B -q -pl manzhan-api-admin -am dependency:go-offline || true
+# 国内镜像源：云托管构建机直连 central 常超 10 分钟构建上限，见文件内说明
+COPY deploy/maven-settings.xml /build/maven-settings.xml
+RUN mvn -B -q -s /build/maven-settings.xml -pl manzhan-api-admin -am dependency:go-offline || true
 
 COPY . .
 # 必须 clean：迁移目录有变动时增量构建不清 target/classes，Flyway 重复执行报错
-RUN mvn -B -pl manzhan-api-admin -am clean package -DskipTests
+RUN mvn -B -s /build/maven-settings.xml -pl manzhan-api-admin -am clean package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
