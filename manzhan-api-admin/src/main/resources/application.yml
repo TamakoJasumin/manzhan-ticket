@@ -75,13 +75,16 @@ spring:
     enabled: true
     locations: classpath:db/migration
     # baseline-on-migrate 与 baseline-version 必须成对出现。
-    # 【db/migration 目录只有一个文件：V1__baseline.sql】
-    #   全量单基线（43 张表 + 全部种子数据），它是「已应用过的基准」，
-    #   而不是每次都要重跑的增量。收敛历史：
+    # 【2026-11-11 实测：db/migration 共 4 个文件】
+    #   V1__baseline.sql = 全量单基线（43 张表 + 全部种子数据），是「已应用过的基准」；
+    #   V2__field_event.sql / V3__field_control.sql / V4__menu_dir_regroup.sql = 后续增量迁移。
+    #   库内实表 51 张（基线 43 + 增量 8 + flyway_schema_history）。收敛历史：
     #     · 2026-10-09：旧 V1–V14 逐版本迁移压缩为基线；
     #     · 2026-10-12：V14/V15/V16 并入基线末尾，docs/schema.sql 删除；
     #     · 2026-10-15：V2~V8（志愿者 / 文件台账 / 字典种子 / 加宽 qr_token /
-    #       性能索引 / 退款 ticket_ids）按原执行顺序并入，目录重回唯一文件。
+    #       性能索引 / 退款 ticket_ids）按原执行顺序并入；
+    #     · 2026-11-02：新增 V2~V4（现场事件 / 现场限流 / 菜单重组），目录不再是单文件。
+    #   ⚠️ 已应用的 V1 严禁改动（Flyway checksum 校验会拦下启动）。
     #   · 空库（零张表）：Flyway 视作全新 → 执行 V1__baseline.sql 建表灌种子；
     #   · 非空库且无历史（手工跑过 manzhan-common/src/main/resources/db/migration/V1__baseline.sql）：
     #     自动 baseline 到 1 ⇒ 记为「V1 已应用」并跳过，**不会重复建表**；
@@ -173,7 +176,7 @@ manzhan:
     #   表现为「C 端传图成功、管理端裂图」，且两边日志都干净。
     #
     #   ⚠️ 本地联调请在两个进程上都设同一个**绝对路径**（见 application-local.yml.example）：
-    #      $env:STORAGE_DIR = 'F:/ticket/manzhan-ticket/uploads'
+    #      $env:STORAGE_DIR = 'D:/Project/ticket/manzhan-ticket/uploads'
     #   默认值仍是相对路径 "uploads"：生产部署两个应用通常在同一容器/同一 workdir，
     #   相对值可正常工作；而把 Windows 绝对路径写进默认值会在 Linux 部署时
     #   生成一个名为 "F:" 的诡异目录。故本地走 local profile 的显式绝对路径，

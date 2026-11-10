@@ -15,6 +15,15 @@
 > ⚠️ 各篇章节编号沿用原文档；引用第四篇（审计）前必须核对快照日期。
 > ⚠️ 第七篇开头附原 `archive/README` 的归档原则与引用规则，整篇**不得作为现状引用**。
 
+> ✅ **2026-11-11 复测速查（引用本篇历史数字前先看这里）**
+> - 双端真实启动成功：`/actuator/health`=UP、`/doc.html` 与 `/v3/api-docs`=200（C 端 **61** 路径 / 管理端 **177** 路径）—— 第四篇「纯静态审计、Knife4j 未验证」的结论已解除。
+> - `@Scheduled` 有效方法 **12 个**（api-c 6 / api-admin 6，14 项设计里剩 2 项阻塞外部资质）；`manzhan.job.enabled` local=false、prod/remote=true。
+> - 库内 **51 张表**（基线 43 + V2~V4 增量 8 + `flyway_schema_history`），迁移文件 **4 个**，V1 严禁改动。
+> - `mvn -o test` EXIT=0（前置：独立验证库，见 `TESTING-DEBUG-GUIDE.md` §2.2）；`@Test` 注解 **68 个**。
+> - 初始超管 `admin`/`Manzhan@2026` **已失效**（实测 `40012`）；本机 `SERVER__PORT` 实测 **6507**（旧文档写 10026，值随环境变化）。
+> - 小程序 25 页、`useMock` 默认 false、二维码已落地；111 处 `useMock` 命中（含注释）未回收。
+> - **本篇以下各篇仍是 2026-10 的历史快照，不得作为现状引用**；完成度以本速查框 + 第四篇最新复核块为准。
+
 ## 变更记录
 
 | 日期 | 变更 | 影响面 |
@@ -61,7 +70,7 @@
 |---|---|
 | 目标 | 独立证实 `63d48f8` 可编译、可启动、64 端点在役；推送剩余 docs 提交 |
 | 文件 | `F:/ticket/manzhan-ticket`（git）；`manzhan-api-c/src/main/resources/application.yml`、`application-local.yml` |
-| 动作 | ① `mvn -o compile` 全量 5 模块（classpath 排除 lock4j/devtools/h2/aj-captcha/spring-cloud，补 JDBC 驱动）；② 启动 api-c：显式 `SERVER_PORT=8080`（防 shell `SERVER__PORT=10026` 被 relaxed binding 吸走）、注入 `DB_PASSWORD` + `WX_APP_SECRET`、`SPRING_PROFILES_ACTIVE=local`；③ `curl /actuator/health` + `/doc.html` 核对端点数 = 64；④ `git push origin feat/p0-2-verify-and-jobs`（推 `942bfe5`） |
+| 动作 | ① `mvn -o compile` 全量 5 模块（classpath 排除 lock4j/devtools/h2/aj-captcha/spring-cloud，补 JDBC 驱动）；② 启动 api-c：显式 `SERVER_PORT=8080`（防 shell `SERVER__PORT`（2026-11-11 实测 6507）被 relaxed binding 吸走）、注入 `DB_PASSWORD` + `WX_APP_SECRET`、`SPRING_PROFILES_ACTIVE=local`；③ `curl /actuator/health` + `/doc.html` 核对端点数 = 64（2026-10-12 快照；2026-11-11 实测 61）；④ `git push origin feat/p0-2-verify-and-jobs`（推 `942bfe5`） |
 | 验收 | BUILD SUCCESS 日志；启动成功 + health 200；端点 48→64；push 后 `ahead 0` |
 | 停止点 | 编译失败或端点 ≠64 → 停在修复，不进批次 1 |
 | 外部依赖 | 用户提供 `WX_APP_SECRET`（真实 local.yml 无默认值，缺则启动失败） |
@@ -1012,8 +1021,8 @@ grep -ci "CREATE TABLE" F:/ticket/manzhan-ticket/manzhan-common/src/main/resourc
 | 📖 **源码** | 从源码 / 配置读出（附 `文件:行号`），**未做运行时验证** |
 | ⚠️ **未验证** | 推断或已知缺口，**不要当成已确认** |
 
-> 📌 **全文最重要的一句**：§4 的文档地址与 §5 的取 token 流程目前**全部是 📖 源码级结论**，
-> 尚未在本机真实启动服务验证过（见 §8 缺口 #1）。首次实跑时若与本文不符，**以你的实测为准**。
+> 📌 **2026-11-11 已实跑复核**：§4 的文档地址（`/doc.html`、`/v3/api-docs` 均 200）与 §5 的取 token 流程
+> 均已在本机真实启动的服务上验证通过；下表标 📖 的条目仍是源码级结论，**有冲突时以实测为准**。
 
 ---
 
@@ -1035,7 +1044,7 @@ grep -ci "CREATE TABLE" F:/ticket/manzhan-ticket/manzhan-common/src/main/resourc
 |---|---|---|---|
 | **`WX_APP_SECRET`** | **仅 C 端** | 真实 local.yml 写的是 `${WX_APP_SECRET}`（**无默认值**），而登录侧唯一实现恒为真实 `jscode2session`，缺失即启动失败（`WxAuthProviderReal.verifyConfig`）。AppID `wx2c887a8af0ef0996` 已写死在文件里，只有 Secret 需要注入 | 📖 `manzhan-api-c/.../application-local.yml:66-69` |
 | **`STORAGE_DIR`** | **两端必须同一个绝对路径** | 真实 local.yml 里 C 端是相对路径 `uploads`，管理端**完全未配置**（走 `application.yml` 默认 `uploads`）。相对路径按**各自进程的工作目录**解析 ⇒ 两个目录分叉，C 端上传的图管理端永远读不到，**表现为列表页裂图而两边日志都干净** | 📖 C 端 `:72` + 管理端 `application.yml` |
-| **`SERVER_PORT`** | 两端 | 本机 shell 有 `SERVER__PORT=10026`，会被 Spring relaxed binding 吸走 | 📖 |
+| **`SERVER_PORT`** | 两端 | 本机 shell 有 `SERVER__PORT`（2026-11-11 实测 6507，随环境变化），会被 Spring relaxed binding 吸走 | ✅ 实测 |
 
 ### 1.2 三个会直接导致启动失败的细节
 
@@ -1057,8 +1066,8 @@ grep -ci "CREATE TABLE" F:/ticket/manzhan-ticket/manzhan-common/src/main/resourc
 | `mvn -o compile` | ✅ **可用** | 全量 5 模块 **33.9s**，`BUILD SUCCESS` |
 | `mvn -o dependency:resolve` | ❌ 不可用 | `maven-dependency-plugin:3.8.1` 离线缺失 |
 | `mvn -o install` / `package` | ❌ 不可用 | 离线 m2 缺件（历史结论） |
-| `mvn -o spring-boot:run` | ⚠️ **未验证** | 插件 `3.5.16` 确认已在本地 m2，但**未实跑过** |
-| `mvn -o test` | ⚠️ **未验证** | surefire 插件是否在离线仓库未校验 |
+| `mvn -o spring-boot:run` | ✅ **可用** | 2026-11-11 实测两端单模块启动成功（8080/8081 health=UP） |
+| `mvn -o test` | ✅ **可用** | surefire 3.5.6 在离线 m2；2026-11-11 实测 EXIT=0（前置：独立验证库，见 `TESTING-DEBUG-GUIDE.md` §2.2） |
 
 > 📌 **历史结论修正（2026-10-12 复测）**：曾记录「mvn 全部不可用」，实测**至少 `compile` 可用**。
 > 准确表述是：**不可用的是 install / package / dependency 插件系列**。
@@ -1135,7 +1144,7 @@ SERVER_PORT=8081 SPRING_PROFILES_ACTIVE=local \
 
 | 注意点 | 说明 | 来源 |
 |---|---|---|
-| **`SERVER_PORT` 必须显式写** | 本机 shell 有 `SERVER__PORT=10026` 环境变量，会被 Spring relaxed binding 吸走，不覆盖就跑在 10026 | 📖 |
+| **`SERVER_PORT` 必须显式写** | 本机 shell 有 `SERVER__PORT` 环境变量（2026-11-11 实测 6507），会被 Spring relaxed binding 吸走，不覆盖就跑在该端口 | ✅ 实测 |
 | 监听地址不同 | C 端 `address: 0.0.0.0`；管理端 `address: 127.0.0.1`（默认只监听本机） | 📖 `application.yml` |
 | **C 端不执行迁移** | `spring.flyway.enabled: false` 且不引入 Flyway 依赖；迁移的唯一执行方是管理端 | 📖 |
 
@@ -1184,14 +1193,14 @@ CODE=$(redis-cli GET "admin:captcha:$UUID")
 # ③ 登录
 curl -s -X POST $BASE/api/admin/auth/login \
   -H 'Content-Type: application/json' \
-  -d "{\"username\":\"admin\",\"password\":\"Manzhan@2026\",\"captchaUuid\":\"$UUID\",\"captchaCode\":\"$CODE\"}"
+  -d "{\"username\":\"qatest_temp\",\"password\":\"QaTest@2026\",\"captchaUuid\":\"$UUID\",\"captchaCode\":\"$CODE\"}"
 ```
 
 | 项 | 值 | 来源 |
 |---|---|---|
 | 请求字段 | `username` / `password` / `captchaUuid` / `captchaCode` | 📖 `LoginRequest.java` |
 | 响应 token 字段 | **`token`** + `tokenType` / `expiresIn` / `refreshToken` / `roles` / `perms` / `menus` | 📖 `LoginResponse.java` |
-| 初始超管 | `admin` / `Manzhan@2026`（`need_change_pwd=1`，首次登录会提示改密） | 📖 `V1__baseline.sql:1435` |
+| 初始超管 | `admin` / `Manzhan@2026` **已失效**（2026-11-10 实测 `40012`）；示例改用 `TESTING-DEBUG-GUIDE.md` §2.1 的临时超管 | ✅ 实测 |
 | 验证码规则 | 4 位、**大小写不敏感**、**一次性**（校验即删，**失败也删**）、TTL 5 分钟；键 `admin:captcha:{uuid}` | 📖 `CaptchaService.java` |
 
 ### 5.2 C 端
@@ -1294,7 +1303,7 @@ GET /api/banners
 | 文档页能开但接口树为空 | Spring 上下文没起来 | **先看启动日志**；C 端漏排除 `domain.admin` 包会直接启动失败 |
 | 全部接口 401 | token 未填 / 漏 `Bearer ` 前缀 / 会话被踢 | 重取 token；C 端会话失效码 `40001`、管理端 `40015` |
 | 管理端登录报 `40011` | 验证码一次性且手输易错 | 改用 `redis-cli` 直读 |
-| 服务跑到了 10026 | 环境变量 `SERVER__PORT` 被 relaxed binding 吸收 | 显式 `SERVER_PORT=8080` |
+| 服务跑到了 `SERVER__PORT` 指定的端口（本机实测 6507） | 环境变量被 relaxed binding 吸收 | 显式 `SERVER_PORT=8080` |
 | 启动报 `Config data resource [application-shared.yml] does not exist` | 跑过 `mvn -o clean compile` 清掉了 resources | 重跑完整 `compile`（不要 clean） |
 | 启动报 `Table "ADMIN_USER" not found` | 手工拼 classpath 时混进了 h2 | 从 classpath 排除 h2 |
 | 图片 401 / 页面裂图 | 两端图片白名单必须**逐条一致** | 核对两端 `SecurityConfig` 的图片白名单 |
@@ -1308,10 +1317,8 @@ GET /api/banners
 
 | # | 缺口 | 依据 |
 |---|---|---|
-| 1 | **Knife4j 可达性未做运行时验证** —— 本文 §4 地址与 §5 流程均为源码级结论（📖），未实跑确认 `/doc.html`、`/v3/api-docs` 返回 200 | `ROADMAP-AND-STATUS.md §四` 亦登记该缺口 |
-| 2 | **测试规模极小**：全项目 `@Test` 实测 **11 个**；`src/test` 仅存在于 `manzhan-api-c`（`WxAuthProviderRealTest`）与 `manzhan-common`（`ImageUrlResolverTest`）；**`manzhan-domain` / `manzhan-api-admin` 无 `src/test` 目录** | ✅ 2026-10-12 实测 `grep -rn "@Test" --include="*.java"` 计数 = 11 |
-| 3 | **`mvn -o test` 未验证**：surefire 插件是否在离线仓库未校验 | ⚠️ |
-| 4 | local 档支付为 `stub`，`WxPayProviderStub.verifyNotify` **恒返回 true** ⇒ **本地调 `/api/pay/notify` 的结果不能代表生产行为** | 📖 源码 |
+| 1 | **测试规模仍小**：全项目 `@Test` 实测 **68 个**，`src/test` 覆盖 api-c / common / api-admin，domain 仍无 | ✅ 2026-11-11 复测；`mvn -o test` EXIT=0（前置见 `TESTING-DEBUG-GUIDE.md` §2.2） |
+| 2 | local 档支付为 `stub`，`WxPayProviderStub.verifyAndDecrypt` **恒返回验签通过** ⇒ 本地伪造回调即可出票，**本地调 `/api/pay/notify` 的结果不能代表生产行为** | 📖 源码 + 2026-11-10 实测 |
 
 ---
 

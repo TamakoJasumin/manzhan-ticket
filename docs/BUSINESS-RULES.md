@@ -1,17 +1,17 @@
 # 漫展票务项目 业务规则与状态机文档（BUSINESS-RULES）
 
 > 🔴 **本文是「设计基线」，不是现状报告。** 本文 §10.1/§10.2 是参数的**权威登记册**（已全量冻结），引用时优先级最高。
-> **现状（2026-10-12 实测）**：规则落地完成度 50~60%｜后端整体 55~65%
+> **现状（2026-11-11 复测）**：定时 12/14 落地、支付 SDK 已接入、退款审批人分离已落地并实测；下方历史完成度百分比为 2026-10-12 快照，**不得作为现状引用**
 > → 实测数据见 [`ROADMAP-AND-STATUS.md §四`](ROADMAP-AND-STATUS.md)
 >
-> **本文与现状的已知差异（2026-10-12 实测）**：
+> **本文与现状的已知差异（2026-11-11 复测）**：
 >
 > | 项 | 本文 | 实测 |
 > |---|---|---|
 > | §2 状态机（7 个） | 完整定义 | 🟡 **代码已实现**（幂等、乐观锁、dedup_key 设计到位）；`e4210f5` 后 3 条高危流转已激活，其余仍不触发 |
-> | §9 定时任务（14 个） | api-c 8 + admin 6 | 🟡 **4/14 已落地**（`e4210f5`：order-timeout-close / ticket-expire / stock-reconcile / refund-retry 壳，真机验证）→ 9 条流转中 3 条高危已激活；剩 10 个未实现 |
+> | §9 定时任务（14 个） | api-c 8 + admin 6 | ✅ **12/14 已落地**（有效 `@Scheduled` = 12；剩 `order-pay-query` / `signup-notify` 阻塞外部资质） |
 > | §9 分布式锁 | `biz:lock:job:{任务名}` | ✅ **已启用**（`JobLockGuard`，`e4210f5` 落地，锁 key 统一） |
-> | 状态流转（生产不触发） | — | 🟡 原 7 类全不触发 → 现 `PENDING_PAY→CLOSED`、`UNUSED→EXPIRED`（票券过期）、库存对账已激活；`TRANSFERRING→UNUSED`、通行证过期、报名截止、`PAID→COMPLETED`、退款重试仍不触发 |
+> | 状态流转（生产不触发） | — | ✅ prod/remote 已随 `manzhan.job.enabled=true` 触发；**local/demo 仍关闭**，演示环境会停在 REFUNDING 等中间态，属档位设计 |
 > | `StockService.reconcile()` | 库存对账 | ✅ **已被 `stock-reconcile` 任务调用**（`e4210f5`），不再是"半落地" |
 > | 未闭环 TODO | — | 🟡 3 处：`AdminRoleService:150`（权限缓存）、`EventService:131`（关联订单拒绝）、`SensitiveWordService:289` |
 >
@@ -861,7 +861,7 @@ stateDiagram-v2
 | `BR-VAL-029` | `POST /api/orders/{id}/refund` | 可退条件（BR-REF-002~006） | 「已超过退票截止时间（活动开始前 {n} 小时），无法申请退票」等 | `40601`~`40603` |
 | `BR-VAL-030` | `POST /api/orders/{id}/refund` | 无进行中申请（幂等） | 「您已提交过退票申请，请勿重复提交」 | `40604` |
 | `BR-VAL-031` | `POST /api/admin/refund/{id}/first-review` | 审批权限 + 状态（BR-REF-007/007b） | 「当前状态不可初审」 | 403 / `40605` |
-| `BR-VAL-032` | `POST /api/admin/refund/{id}/final-review` | 审批权限 + 状态 + 非同一人 | 「初审与复核不可为同一人」 | 403 / `40606` |
+| `BR-VAL-032` | `POST /api/admin/refund/{id}/final-review` | 审批权限 + 状态 + 非同一人 | 「初审与复核不可为同一人」 | 403 / `40222`（`OrderErrorCode.REFUND_SAME_APPROVER`；旧文档 `40606` 与 C 端「已核销不可退」撞码） |
 | `BR-VAL-033` | `POST /api/admin/refund/{id}/*-review` | 驳回意见必填（BR-REF-008） | 「请填写驳回原因」 | `40607` |
 | `BR-VAL-034` | `POST /api/signup-records` | 报名窗口（BR-SIG-001） | 「报名尚未开始」/「报名已结束」 | `40704` |
 | `BR-VAL-035` | `POST /api/signup-records` | 必填字段（BR-SIG-004） | 「请完整填写报名信息」 | `40711` |
@@ -1164,7 +1164,7 @@ stateDiagram-v2
 3. **只读观察者**可读全部业务模块，但**不允许任何写操作与导出**。**例外：核销管理模块整体不可见** —— `adm:verify:view` 已于 V14 从 VIEWER 收回，核销记录只给超管 / 运营 / 核销员。
 4. **运营/审核员永久不可见实名明文**（ADM-J03）。
 5. 所有越权请求后端必须返回 **403**，前端同时隐藏入口。
-6. 退款**初审人与复核人不得为同一账号**（BR-REF-007b，可配置）。
+6. 退款**初审人与复核人不得为同一账号**（BR-REF-007b，可配置）。**2026-11-11 已落地**：`RefundReviewService#doReview` 复核分支比对 `first_reviewer_id`，命中即返回 `40222` / HTTP 403；实测同一账号初审+复核被拒、换账号复核放行。
 7. **核销记录的数据可见性是后端硬约束**：不持 `adm:verify:view:all` 的账号查询 `/verify/records` 时，服务端**忽略**请求里的 `verifyAdminId` 并强制覆写为当前登录人（核销员只看得到自己的记录）。前端隐藏筛选器/按钮只是体验优化，不构成安全边界。
 
 ---
@@ -1241,7 +1241,7 @@ stateDiagram-v2
 | 12 | `refund.rollback_stock` | **false** | 退款成功后**不回滚**库存（库存只减不增，退款额照退）。**注意**：这与「退款后释放限购额度」是**两个独立机制** —— 限购额度由票券转 `VOIDED`（`dedup_key` 置 `NULL`）自动释放，与库存回滚无关 | **已裁决（2026-09-29，取 `false` —— 覆盖原建议值 `true`）** |
 | 13 | `refund.max_retry` | **3 次** | 微信退款失败最大重试次数 | 建议默认 |
 | 14 | `refund.retry_intervals` | **5 / 15 / 60 分钟** | 退款重试间隔（指数退避） | 建议默认 |
-| 15 | `refund.same_approver_allowed` | **false** | 初审与复核是否允许同一人 | 建议默认（合规） |
+| 15 | `refund.same_approver_allowed` → 实际配置键 `manzhan.c.refund.same-approver-allowed` | **false** | 初审与复核是否允许同一人 | 建议默认（合规）；**2026-11-11 已落地**：`application-shared.yml` 显式配置（两端共享），`RefundReviewService` 消费，实测同人复核返回 `40222` |
 | 16 | `verify.revoke_window_minutes` | **720 分钟**（12 小时） | 核销后允许撤销的时间窗口（0 = 不限）。720 足以覆盖单个展期日的全部现场场景 | 已裁决（2026-09-29，取 720） |
 | 17 | `verify.early_entry_minutes` | **60 分钟** | 场次开始前允许提前入场的时间 | **已裁决（2026-09-29）** |
 | 18 | `verify.lock_wait_seconds` | **2 秒** | 核销分布式锁等待时长 | 建议默认 |

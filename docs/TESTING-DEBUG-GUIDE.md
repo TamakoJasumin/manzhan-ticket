@@ -1,6 +1,6 @@
 # 后端测试与调试流程指南
 
-> 建立日期：**2026-10-12** ｜ 性质：**操作指南（HOWTO）**
+> 建立日期：**2026-10-12** ｜ **2026-11-11 复测更新**（路径 / 端口 / 账号 / 构建测试能力 / 缺口表）｜ 性质：**操作指南（HOWTO）**
 > 本文**不定义需求**（见 🔴 权威基线）、**不汇报完成度**（见 ✅ 现状与待办），
 > 只回答三个问题：**怎么跑起来 / 怎么把接口调通 / 出问题先看哪里**。
 > 定位说明见 [`README.md`](README.md)「四、操作指南」。
@@ -17,8 +17,8 @@
 | 📖 **源码** | 从源码 / 配置读出（附 `文件:行号`），**未做运行时验证** |
 | ⚠️ **未验证** | 推断或已知缺口，**不要当成已确认** |
 
-> 📌 **全文最重要的一句**：§4 的文档地址与 §5 的取 token 流程目前**全部是 📖 源码级结论**，
-> 尚未在本机真实启动服务验证过（见 §8 缺口 #1）。首次实跑时若与本文不符，**以你的实测为准**。
+> 📌 **2026-11-11 已实跑复核**：§4 的文档地址（`/doc.html`、`/v3/api-docs` 均 200）与 §5 的取 token 流程，
+> 均已在本机真实启动的服务上验证通过；下文标 📖 的条目仍是源码级结论，**有冲突时以实测为准**。
 
 ---
 
@@ -40,7 +40,7 @@
 |---|---|---|---|
 | **`WX_APP_SECRET`** | **仅 C 端** | 真实 local.yml 写的是 `${WX_APP_SECRET}`（**无默认值**），而登录侧唯一实现恒为真实 `jscode2session`，缺失即启动失败（`WxAuthProviderReal.verifyConfig`）。AppID `wx2c887a8af0ef0996` 已写死在文件里，只有 Secret 需要注入 | 📖 `manzhan-api-c/.../application-local.yml:66-69` |
 | **`STORAGE_DIR`** | **两端必须同一个绝对路径** | 真实 local.yml 里 C 端是相对路径 `uploads`，管理端**完全未配置**（走 `application.yml` 默认 `uploads`）。相对路径按**各自进程的工作目录**解析 ⇒ 两个目录分叉，C 端上传的图管理端永远读不到，**表现为列表页裂图而两边日志都干净** | 📖 C 端 `:72` + 管理端 `application.yml` |
-| **`SERVER_PORT`** | 两端 | 本机 shell 有 `SERVER__PORT=10026`，会被 Spring relaxed binding 吸走 | 📖 |
+| **`SERVER_PORT`** | 两端 | 本机 shell 有 `SERVER__PORT`（2026-11-11 实测值 **6507**，随环境变化），会被 Spring relaxed binding 吸走 | ✅ 实测 |
 
 ### 1.2 三个会直接导致启动失败的细节
 
@@ -59,14 +59,32 @@
 
 | 命令 | 状态 | 证据 |
 |---|---|---|
-| `mvn -o compile` | ✅ **可用** | 全量 5 模块 **33.9s**，`BUILD SUCCESS` |
+| `mvn -o compile` | ✅ **可用** | 全量 5 模块 `BUILD SUCCESS`（2026-10-12 33.9s；2026-11-11 增量 5s 复测通过） |
 | `mvn -o dependency:resolve` | ❌ 不可用 | `maven-dependency-plugin:3.8.1` 离线缺失 |
 | `mvn -o install` / `package` | ❌ 不可用 | 离线 m2 缺件（历史结论） |
-| `mvn -o spring-boot:run` | ⚠️ **未验证** | 插件 `3.5.16` 确认已在本地 m2，但**未实跑过** |
-| `mvn -o test` | ⚠️ **未验证** | surefire 插件是否在离线仓库未校验 |
+| `mvn -o spring-boot:run` | ✅ **可用** | 2026-11-11 实测两端均以单模块 `spring-boot:run` 启动成功（8080/8081 health=UP） |
+| `mvn -o test` | ✅ **可用** | surefire 3.5.6 在离线 m2；2026-11-11 实测 **EXIT=0**。**前置**：管理端 8 个集成测试硬编码连 `manzhan_ticket_verify` 库，须先建库并灌 V1~V4（见 §2.2），否则报 `Unknown database` / `Table ... doesn't exist` |
 
 > 📌 **历史结论修正（2026-10-12 复测）**：曾记录「mvn 全部不可用」，实测**至少 `compile` 可用**。
-> 准确表述是：**不可用的是 install / package / dependency 插件系列**。
+> 准确表述是：**不可用的是 install / package / dependency 插件系列**（2026-11-11 追加：`test` 与 `spring-boot:run` 也已实测可用）。
+
+### 2.2 `mvn -o test` 的前置：独立验证库（✅ 2026-11-11 实测）
+
+`FieldControlServiceTest` / `FieldEventServiceTest` 用 `@SpringBootTest(properties = "spring.datasource.url=.../manzhan_ticket_verify")`
+连**独立库**，不会自动建库建表。缺库时 8 个用例全报 `Could not open JDBC Connection`：
+
+```bash
+mysql -u root -proot -e "CREATE DATABASE IF NOT EXISTS manzhan_ticket_verify DEFAULT CHARACTER SET utf8mb4;"
+cd manzhan-common/src/main/resources/db/migration
+for f in V1__baseline.sql V2__field_event.sql V3__field_control.sql V4__menu_dir_regroup.sql; do
+  mysql -u root -proot --default-character-set=utf8mb4 manzhan_ticket_verify < "$f"
+done
+cd ../../../../..
+mvn -o test     # 实测 EXIT=0
+```
+
+> 2026-11-11 同时修正了 `DictSeedConsistencyTest` 的过时断言：V7 提交有意删掉 `banner_position`
+> 的 2 个取值，基线种子节由 229 条降为 **227** 条，总量 **235**（含 pass_type 8 条），旧断言 229/237 已同步。
 
 **`clean` 的坑**：`mvn -o clean compile` 会清掉 `manzhan-common/target/classes/application-shared.yml`，
 随后启动报 `Config data resource [application-shared.yml] does not exist`。
@@ -96,7 +114,7 @@ cp manzhan-domain/target/manzhan-domain-1.0.0-SNAPSHOT.jar \
 SERVER_PORT=8081 SPRING_PROFILES_ACTIVE=local mvn -o -pl manzhan-api-admin spring-boot:run
 ```
 
-**验收取 token 的账号问题**（✅ 2026-10-12 实测）：`admin` 账号密码已被改过（不明文），
+**验收取 token 的账号问题**（✅ 2026-11-11 复测）：初始口令 `admin`/`Manzhan@2026` 实测返回 `40012`（已失效），
 演示账号（operator01 等）的种子口令也无记录。做法是**建临时超管账号**，验毕删除：
 
 ```bash
@@ -124,10 +142,10 @@ mysql -h 127.0.0.1 -u root -proot manzhan_ticket -e "DELETE FROM admin_user WHER
 ## 3. 启动
 
 ```bash
-cd F:/ticket/manzhan-ticket
+cd D:/Project/ticket/manzhan-ticket
 
 # 两端共用的上传目录（必须是同一个绝对路径，见 §1.1）
-export STORAGE_DIR=F:/ticket/manzhan-ticket/uploads
+export STORAGE_DIR=D:/Project/ticket/manzhan-ticket/uploads
 
 # C 端 → 8080（WX_APP_SECRET 必填，缺失即启动失败）
 SERVER_PORT=8080 SPRING_PROFILES_ACTIVE=local WX_APP_SECRET=<你的小程序 AppSecret> \
@@ -140,8 +158,8 @@ SERVER_PORT=8081 SPRING_PROFILES_ACTIVE=local \
 
 | 注意点 | 说明 | 来源 |
 |---|---|---|
-| **`SERVER_PORT` 必须显式写** | 本机 shell 有 `SERVER__PORT=10026` 环境变量，会被 Spring relaxed binding 吸走，不覆盖就跑在 10026 | 📖 |
-| 监听地址不同 | C 端 `address: 0.0.0.0`；管理端 `address: 127.0.0.1`（默认只监听本机） | 📖 `application.yml` |
+| **`SERVER_PORT` 必须显式写** | 本机 shell 有 `SERVER__PORT` 环境变量（2026-11-11 实测 6507），会被 Spring relaxed binding 吸走，不覆盖就跑在该端口 | ✅ 实测 |
+| 监听地址 | 两端当前均为 `address: ${SERVER_ADDRESS:0.0.0.0}`，**默认监听全网卡**；旧注释「默认只听本机回环」与配置不符，生产请显式注入 `SERVER_ADDRESS=127.0.0.1` 并靠 Nginx 反代 | ✅ 2026-11-11 核对 `application.yml` |
 | **C 端不执行迁移** | `spring.flyway.enabled: false` 且不引入 Flyway 依赖；迁移的唯一执行方是管理端 | 📖 |
 
 **启动成功判定**（先过这一关再去开文档页）：
@@ -189,14 +207,14 @@ CODE=$(redis-cli GET "admin:captcha:$UUID")
 # ③ 登录
 curl -s -X POST $BASE/api/admin/auth/login \
   -H 'Content-Type: application/json' \
-  -d "{\"username\":\"admin\",\"password\":\"Manzhan@2026\",\"captchaUuid\":\"$UUID\",\"captchaCode\":\"$CODE\"}"
+  -d "{\"username\":\"qatest_temp\",\"password\":\"QaTest@2026\",\"captchaUuid\":\"$UUID\",\"captchaCode\":\"$CODE\"}"
 ```
 
 | 项 | 值 | 来源 |
 |---|---|---|
 | 请求字段 | `username` / `password` / `captchaUuid` / `captchaCode` | 📖 `LoginRequest.java` |
 | 响应 token 字段 | **`token`** + `tokenType` / `expiresIn` / `refreshToken` / `roles` / `perms` / `menus` | 📖 `LoginResponse.java` |
-| 初始超管 | `admin` / `Manzhan@2026`（`need_change_pwd=1`，首次登录会提示改密） | 📖 `V1__baseline.sql:1435` |
+| 初始超管 | `admin` / `Manzhan@2026` **已失效**（2026-11-10 实测 `40012`）；本示例用 §2.1 建的临时超管 `qatest_temp` / `QaTest@2026` | ✅ 实测 |
 | 验证码规则 | 4 位、**大小写不敏感**、**一次性**（校验即删，**失败也删**）、TTL 5 分钟；键 `admin:captcha:{uuid}` | 📖 `CaptchaService.java` |
 
 ### 5.2 C 端
@@ -299,7 +317,7 @@ GET /api/banners
 | 文档页能开但接口树为空 | Spring 上下文没起来 | **先看启动日志**；C 端漏排除 `domain.admin` 包会直接启动失败 |
 | 全部接口 401 | token 未填 / 漏 `Bearer ` 前缀 / 会话被踢 | 重取 token；C 端会话失效码 `40001`、管理端 `40015` |
 | 管理端登录报 `40011` | 验证码一次性且手输易错 | 改用 `redis-cli` 直读 |
-| 服务跑到了 10026 | 环境变量 `SERVER__PORT` 被 relaxed binding 吸收 | 显式 `SERVER_PORT=8080` |
+| 服务跑到了 `SERVER__PORT` 指定的端口（本机实测 6507） | 环境变量被 relaxed binding 吸收 | 显式 `SERVER_PORT=8080` |
 | 启动报 `Config data resource [application-shared.yml] does not exist` | 跑过 `mvn -o clean compile` 清掉了 resources | 重跑完整 `compile`（不要 clean） |
 | 启动报 `Table "ADMIN_USER" not found` | 手工拼 classpath 时混进了 h2 | 从 classpath 排除 h2 |
 | 图片 401 / 页面裂图 | 两端图片白名单必须**逐条一致** | 核对两端 `SecurityConfig` 的图片白名单 |
@@ -313,10 +331,8 @@ GET /api/banners
 
 | # | 缺口 | 依据 |
 |---|---|---|
-| 1 | **Knife4j 可达性未做运行时验证** —— 本文 §4 地址与 §5 流程均为源码级结论（📖），未实跑确认 `/doc.html`、`/v3/api-docs` 返回 200 | `PROJECT-COMPLETENESS-AUDIT-2026-10-12.md` 亦登记该缺口 |
-| 2 | **测试规模极小**：全项目 `@Test` 实测 **11 个**；`src/test` 仅存在于 `manzhan-api-c`（`WxAuthProviderRealTest`）与 `manzhan-common`（`ImageUrlResolverTest`）；**`manzhan-domain` / `manzhan-api-admin` 无 `src/test` 目录** | ✅ 2026-10-12 实测 `grep -rn "@Test" --include="*.java"` 计数 = 11 |
-| 3 | **`mvn -o test` 未验证**：surefire 插件是否在离线仓库未校验 | ⚠️ |
-| 4 | local 档支付为 `stub`，`WxPayProviderStub.verifyNotify` **恒返回 true** ⇒ **本地调 `/api/pay/notify` 的结果不能代表生产行为** | 📖 源码 |
+| 1 | **测试规模仍小**：全项目 `@Test` 实测 **68 个**；`src/test` 存在于 `manzhan-api-c` / `manzhan-common` / `manzhan-api-admin`，`manzhan-domain` 仍无 | ✅ 2026-11-11 实测 `grep -rn "@Test" --include="*.java"` = 68；`mvn -o test` EXIT=0（前置见 §2.2） |
+| 2 | local 档支付为 `stub`，`WxPayProviderStub.verifyAndDecrypt` **恒返回验签通过** ⇒ 本地伪造回调即可出票，**本地调 `/api/pay/notify` 的结果不能代表生产行为** | 📖 源码 + 2026-11-10 实测 |
 
 ---
 
@@ -346,8 +362,23 @@ python scripts/gen_demo_dataset.py --seed-me 风            # 昵称或 user.id 
 > 旧脚本 `scripts/seed_user_demo.py` 与 `docs/tests/seed*.sql` 已于 2026-10-23 删除，
 > 由 `gen_demo_dataset.py` 取代。完整数据说明见 `docs/tests/DEMO-DATASET.md`。
 
+## 8.6 演示档期会过期：刷新一次（2026-11-11 新增）
+
+V1 基线里的活动 / 场次 / 票种是**绝对日期**，过季后会出现「活动仍 `ON_SALE` 但 `end_time` 已过、
+票种 `onSale=false`」，首页看得到却买不了（下单报 `41004`）。local 档 `manzhan.job.enabled=false`，
+`EventFinishJob` 不会自动纠正。建库或演示前执行一次（以当天为锚，可重复执行）：
+
+```bash
+mysql -h127.0.0.1 -uroot -proot --default-character-set=utf8mb4 \
+  manzhan_ticket < scripts/refresh_demo_schedule.sql
+```
+
+脚本只 UPDATE `event` / `event_session` / `ticket_type` 三张表，不改交易流水、不改 DDL、不改库存。
+2026-11-11 实测：刷新后 10 个活动全部落在 T-14~T+13，首页 3 个 `ON_SALE` 活动票种 `onSale=true`，
+活动 1 下单返回 `code=0`（刷新前为 `41004`）；重跑一次结果完全一致（幂等）。
+
 ## 9. 维护规则
 
-1. 本文的**易变数字**（版本号、命令结果、测试计数）改动后**必须复测再落笔** —— 与 `docs/README.md` 硬规则 #1 一致。
+1. 本文的**易变数字**（版本号、命令结果、测试计数）改动后**必须复测再落笔** —— 与仓库根 `README.md` 硬规则 #1 一致。
 2. 新增调试手段（换用其他 API 客户端、加断点调试方式等）→ **追加到 §4~§7**，不要新建平行文档。
 3. §8 的缺口一旦关闭 → **删除对应行**，不要留作「历史记录」（硬规则 #4）。

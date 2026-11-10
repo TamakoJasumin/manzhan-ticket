@@ -206,7 +206,7 @@ class DictSeedConsistencyTest {
     class Structure {
 
         @Test
-        @DisplayName("67 组 / 237 项（基线种子节：64+3 组 / 223+6 项 + pass_type 既有 8）")
+        @DisplayName("67 组 / 235 项（基线种子节：64+3 组 / 221+6 项 + pass_type 既有 8）")
         void groupAndItemCounts() throws IOException {
             String sql = readSeed();
             Map<String, String[]> types = parseDictTypes(sql);
@@ -215,11 +215,16 @@ class DictSeedConsistencyTest {
             assertEquals(67, types.size(),
                     "字典组数应为 67（64 组 + V2 志愿者模块补的 3 组）；"
                             + "增删组时必须同步改 ARCHITECTURE.md 第二篇（数据模型）§6 与前端 ALL_DICT_CODES");
-            assertEquals(229, data.size(),
-                    "基线字典种子节应插入 229 条取值（pass_type 的 8 条由基线 pass_type 节种，故不再插）");
-            // 总口径：229 新增 + pass_type 既有 8 = 237
-            assertEquals(237, data.size() + 8,
-                    "字典取值合计应为 237 项（229 新增 + pass_type 既有 8）");
+            // ★ 2026-11-11 修正过时口径：9465b3a（V7）有意删除了 banner_position 的
+            //   EVENT_DETAIL / SIGNUP_TOP 两个取值（详情图集接管 + 历史无消费方），
+            //   基线种子节由 229 条降为 227 条，但本断言未同步，导致 mvn -o test 长期红。
+            //   实测：V1__baseline.sql 中 9051 前缀元组 227 条、库内 dict_data 235 条
+            //   （含 pass_type 既有 8 条），故正确总口径是 227 + 8 = 235。
+            assertEquals(227, data.size(),
+                    "基线字典种子节应插入 227 条取值（pass_type 的 8 条由基线 pass_type 节种，故不再插）");
+            // 总口径：227 新增 + pass_type 既有 8 = 235
+            assertEquals(235, data.size() + 8,
+                    "字典取值合计应为 235 项（227 新增 + pass_type 既有 8）");
         }
 
         @Test

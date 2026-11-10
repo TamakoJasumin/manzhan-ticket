@@ -1,0 +1,32 @@
+# Docker 构建上下文瘦身（GitHub Actions 与云托管构建机都受益）
+#
+# ⚠️ 不要忽略 ci-artifacts/：CI 预构建的 jar 放在这里，
+#    deploy/Dockerfile.runtime 的 COPY 依赖它。
+# ⚠️ 不要忽略 deploy/：Dockerfile 与 maven-settings.xml 都在里面。
+# ⚠️ 不要忽略各模块 src/：deploy/Dockerfile.api-c / Dockerfile.api-admin
+#    会执行 mvn clean package（控制台流水线 / 本地构建仍用它们）。
+
+.git
+.gitignore
+.github
+.idea
+.vscode
+.workbuddy
+.verify-tmp
+.verify-qr
+
+# 文档、演示素材、生成脚本与运行期上传目录都不参与构建
+docs
+scripts
+uploads
+*.md
+
+# 编译产物：runtime 镜像用 ci-artifacts 里的 jar，其余构建在容器内 clean package
+**/target
+
+# 敏感配置（compose 用的 .env、支付私钥等）
+deploy/.env
+deploy/secrets
+*.pem
+*.p12
+*.jks

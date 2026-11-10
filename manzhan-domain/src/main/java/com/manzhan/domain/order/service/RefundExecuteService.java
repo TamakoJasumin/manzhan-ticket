@@ -179,7 +179,19 @@ public class RefundExecuteService {
 
         switch (result.status()) {
             case WX_STATUS_SUCCESS -> markRefunded(refund, order, result);
-            case WX_STATUS_PROCESSING -> markProcessing(refund, result);
+            case WX_STATUS_PROCESSING -> {
+                // ★ 2026-11-11 修复：受理中不再无条件等下一轮定时任务。
+                // 发起后立即回查一次：微信侧已落终态就当场兑现（票券作废 + 订单联动 +
+                // 退款单 REFUNDED），避免「复核通过却长时间停在 REFUNDING / REFUND_APPLYING」。
+                // 查不到或查单异常都视为仍在受理，保持 REFUNDING 由 RefundRetryJob 兜底，
+                // 不改「受理 → 完成」两阶段的语义，也不增加 retry_count。
+                WxPayProvider.WxRefundResult confirmed = queryRefundQuietly(refund.getOutRefundNo());
+                if (confirmed != null && WX_STATUS_SUCCESS.equals(confirmed.status())) {
+                    markRefunded(refund, order, confirmed);
+                } else {
+                    markProcessing(refund, result);
+                }
+            }
             default -> recordFailure(refund,
                     new IllegalStateException("微信退款返回非成功状态：" + result.status()));
         }
@@ -208,6 +220,24 @@ public class RefundExecuteService {
         }
         return wxPayProvider.refund(refund.getOrderNo(), refund.getOutRefundNo(),
                 refundFeeOf(refund), totalFeeOf(order));
+    }
+
+    /**
+     * 受理后立即回查一次退款终态。
+     *
+     * <p>查单失败（网络抖动 / 微信尚未落单）不是退款失败，不能计入 retry_count，
+     * 返回 {@code null} 让调用方保持 REFUNDING、交给 {@code RefundRetryJob} 兜底。
+     */
+    private WxPayProvider.WxRefundResult queryRefundQuietly(String outRefundNo) {
+        if (outRefundNo == null || outRefundNo.isBlank()) {
+            return null;
+        }
+        try {
+            return wxPayProvider.queryRefund(outRefundNo);
+        } catch (Exception ex) {
+            log.debug("退款受理后立即查单未成功，交重试任务兜底：outRefundNo={}", outRefundNo, ex);
+            return null;
+        }
     }
 
     /**

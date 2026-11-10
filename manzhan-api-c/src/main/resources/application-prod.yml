@@ -64,7 +64,7 @@ manzhan:
     provider: real
     # 登录凭据（登录恒为真实 jscode2session，缺一启动即失败）
     app-id: wx2c887a8af0ef0996
-    app-secret: 451c0b51e05ea54ca32fe11dd6697817
+    app-secret: 40ad4d8964825f99c984690e76414126
     #
     # ---- 微信支付凭据（2026-10-14 补齐）----
     # provider=real 时 WxPayProviderReal 在**构造期**全量校验以下四项，缺一项即拒绝启动。

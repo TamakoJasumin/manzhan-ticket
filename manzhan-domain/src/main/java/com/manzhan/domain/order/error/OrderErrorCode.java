@@ -14,7 +14,10 @@ public enum OrderErrorCode implements ErrorCode {
     CLOSE_REASON_REQUIRED(40221, "关单原因必填", 400),
 
     /** 400：当前退款状态不允许该操作（REF-03~06 状态机） */
-    REFUND_STATUS_NOT_ALLOWED(40220, "当前退款状态不允许该操作", 400);
+    REFUND_STATUS_NOT_ALLOWED(40220, "当前退款状态不允许该操作", 400),
+
+    /** 403：初审人与复核人不得为同一账号（BR-REF-007b / BR-VAL-032） */
+    REFUND_SAME_APPROVER(40222, "初审与复核不可为同一人", 403);
 
     private final int code;
     private final String message;

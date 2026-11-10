@@ -2,6 +2,7 @@ package com.manzhan.domain.order.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.manzhan.common.config.CommonProperties;
 import com.manzhan.common.core.PageQuery;
 import com.manzhan.common.error.BizException;
 import com.manzhan.common.error.CommonErrorCode;
@@ -55,15 +56,18 @@ public class RefundReviewService {
     private final OrderMapper orderMapper;
     private final RedissonClient redissonClient;
     private final RefundExecuteService refundExecuteService;
+    private final CommonProperties properties;
 
     public RefundReviewService(RefundApplyMapper refundApplyMapper,
                                OrderMapper orderMapper,
                                RedissonClient redissonClient,
-                               RefundExecuteService refundExecuteService) {
+                               RefundExecuteService refundExecuteService,
+                               CommonProperties properties) {
         this.refundApplyMapper = refundApplyMapper;
         this.orderMapper = orderMapper;
         this.redissonClient = redissonClient;
         this.refundExecuteService = refundExecuteService;
+        this.properties = properties;
     }
 
     /** REF-01：退款单分页（todoType 映射：FIRST_REVIEW→APPLIED 等）。 */
@@ -168,6 +172,14 @@ public class RefundReviewService {
                 refund.setFirstReviewOpinion(opinion);
                 refund.setStatus(approved ? RefundApply.STATUS_FIRST_APPROVED : RefundApply.STATUS_REJECTED);
             } else {
+                // BR-REF-007b / BR-VAL-032：初审人与复核人不得为同一账号（默认强制分离）。
+                // 驳回同样属于复核动作，故不区分 approved；历史单据缺 first_reviewer_id 时
+                // 无从比较，保持兼容放行（新单据由 firstReview 落库，不会有空值）。
+                if (!properties.getC().getRefund().isSameApproverAllowed()
+                        && refund.getFirstReviewerId() != null
+                        && refund.getFirstReviewerId().equals(reviewerId)) {
+                    throw new BizException(OrderErrorCode.REFUND_SAME_APPROVER);
+                }
                 refund.setFinalReviewerId(reviewerId);
                 refund.setFinalReviewTime(now);
                 refund.setFinalReviewOpinion(opinion);

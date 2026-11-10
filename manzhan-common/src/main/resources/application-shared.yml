@@ -99,6 +99,13 @@ manzhan:
     captcha-ttl-minutes: 5
     login-fail-lock: 5
     login-fail-lock-minutes: 15
+  c:
+    refund:
+      # §10.1 第 15 项（合规默认值 false）：同一申请单的初审人与复核人不得为同一账号。
+      # ⚠️ 必须放在两端共享的 application-shared.yml —— 退款审批服务 RefundReviewService
+      #    运行在 api-admin 进程里，只写 C 端 application.yml 会让管理端读不到而静默回落。
+      # 仅在合规流程明确批准时可置 true（例如单人值守的小微主办方），改后需复测审批链。
+      same-approver-allowed: false
   # ===== 已冻结的业务参数（依据 docs/BUSINESS-RULES.md §10.1）=====
   # 只放「全局开关 / 全局数值」型参数；逐行取值的参数（如 ticket_type.limit_scope）
   # 属于表字段，不在此处配置。

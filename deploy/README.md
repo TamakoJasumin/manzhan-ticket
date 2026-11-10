@@ -1,5 +1,9 @@
 # 上线部署包（1Panel 路线）
 
+> 📌 另一条路线是**微信云托管 + GitHub Actions 流水线**（镜像由 CI 构建，云托管只负责部署）：
+> 见 [`WXCLOUD.md`](WXCLOUD.md)，环境变量模板见 [`wxcloud.env.example`](wxcloud.env.example)。
+> 两条路线互不影响，共用同一套 Dockerfile / 环境变量语义。
+
 本目录三件套：两个 Dockerfile + 一份 compose + 环境变量模板。对外 TLS 由 1Panel（OpenResty + Let's Encrypt）终止，
 容器端口只发布到 `127.0.0.1`——与 `docs/ARCHITECTURE.md` §3「Nginx 是唯一对外入口」保持一致。
 

@@ -1,0 +1,52 @@
+# =====================================================================
+# 运行时镜像（GitHub Actions 专用）：只装 JRE + 预构建 jar，不编译。
+#
+# 为什么需要它：
+#   云托管构建机单次构建上限 10 分钟，本工程冷构建（Maven 依赖 + 4 模块）
+#   2026-11-03 实测 10:00 整 create_failed（见 deploy/maven-settings.xml 文件头）。
+#   因此 CI 在 GitHub Actions 里用 Maven 打好 jar（带依赖缓存），再用本文件
+#   只做「jar → 镜像」这一步，构建时间约 30 秒。
+#
+# 构建上下文 = 仓库根目录；CI 会先把 jar 复制成 ci-artifacts/<service>/app.jar。
+# 本地想手动构建可先执行：
+#   mvn -pl manzhan-api-c -am -Dmaven.test.skip=true clean package
+#   mkdir -p ci-artifacts/api-c && cp manzhan-api-c/target/*.jar ci-artifacts/api-c/app.jar
+#   docker build -f deploy/Dockerfile.runtime \
+#     --build-arg JAR_FILE=ci-artifacts/api-c/app.jar --build-arg APP_PORT=8080 .
+#
+# 常规的 Dockerfile.api-c / Dockerfile.api-admin（云托管控制台流水线用）保持不动。
+# =====================================================================
+
+FROM eclipse-temurin:21-jre
+
+# 要放进镜像的 jar（相对构建上下文路径）
+ARG JAR_FILE=ci-artifacts/api-c/app.jar
+# 容器监听端口（api-c=8080 / api-admin=8081），仅用于 EXPOSE 声明
+ARG APP_PORT=8080
+# 是否把系统 CA 同步进 JVM cacerts。
+# api-c 要调 api.weixin.qq.com，云托管运行环境缺 CA 会报 PKIX path building failed
+# （与 Dockerfile.api-c 同一处理）；api-admin 不调微信 API，可保持 false 省 40 秒。
+ARG INSTALL_CA=false
+
+ENV LANG=C.UTF-8 \
+    TZ=Asia/Shanghai
+
+WORKDIR /app
+
+COPY ${JAR_FILE} /app/app.jar
+
+RUN if [ "$INSTALL_CA" = "true" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends ca-certificates ca-certificates-java \
+      && update-ca-certificates \
+      && rm -rf /var/lib/apt/lists/* \
+      && keytool -importkeystore \
+           -srckeystore /etc/ssl/certs/java/cacerts \
+           -destkeystore "$JAVA_HOME/lib/security/cacerts" \
+           -srcstorepass changeit -deststorepass changeit -noprompt; \
+    fi
+
+EXPOSE ${APP_PORT}
+
+# JAVA_OPTS 由云托管服务的环境变量注入（例：-Duser.timezone=Asia/Shanghai -XX:MaxRAMPercentage=70）
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

@@ -46,7 +46,7 @@
 | 鉴权 | **双体系隔离** | C 端 `user`（微信登录）与 `admin_user`（账号密码）物理分离，JWT 密钥不同、互不通用 |
 | 领域层 | 共享 `manzhan-domain` | 业务规则只有一份实现；domain 内禁止引入 Web/Security 依赖 |
 | 多租户 | **不做** | 单体主办方自营，不引入 `tenant_id` |
-| 数据库迁移 | **Flyway 单一全量基线** | `db/migration/` 下只有 `V1__baseline.sql` 一个文件（43 张表 + 全部种子），仅 api-admin 执行 |
+| 数据库迁移 | **Flyway 基线 + 增量迁移** | `db/migration/` 现为 4 个文件：`V1__baseline.sql`（基线 43 表 + 种子）与 `V2__field_event.sql` / `V3__field_control.sql` / `V4__menu_dir_regroup.sql`；2026-11-11 实测库内 **51 张表**（含 `flyway_schema_history`），仍仅 api-admin 执行 |
 
 ### 关键业务规则
 
@@ -69,7 +69,7 @@
 |---|---|---|
 | `README.md`（本文件） | 入口 | 项目总览、快速开始、维护纪律 |
 | [`docs/PRD.md`](docs/PRD.md) | 🔴 需求基线 | C 端 + 管理端产品需求（原 `PRD.md` + `PRD-admin.md`） |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 🔴 设计基线 | 架构设计 + 数据模型 43 表字段级（原 `ARCHITECTURE.md` + `DATA-MODEL.md`） |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 🔴 设计基线 | 架构设计 + 数据模型字段级（基线 43 表；V2~V4 另增 8 表，正文数字是 2026-10 设计快照，以文首「现状速查」框为准） |
 | [`docs/BUSINESS-RULES.md`](docs/BUSINESS-RULES.md) | 🔴 规则基线 | 状态机与**冻结参数权威登记册**，引用优先级最高 |
 | [`docs/API-CONTRACTS.md`](docs/API-CONTRACTS.md) | 🔴 契约基线 | 管理端 149 条 + C 端接口契约（原 `API-CONTRACT-ADMIN.md` + `API-CONTRACT-MINIAPP.md`） |
 | [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) | ✅ 现状与待办 | 两份路线图 + 进度看板 + 完整度审计 + 外部合规事项 + 12 份历史归档 |
@@ -99,10 +99,11 @@
 
 | 路径 | 内容 |
 |---|---|
-| `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | **唯一 SQL 初始化文件**：43 张表权威 DDL + 全部种子数据 |
+| `manzhan-common/src/main/resources/db/migration/` | **迁移目录（4 个文件）**：`V1__baseline.sql` 为基线 43 表权威 DDL + 种子，V2~V4 为增量；**已应用的 V1 严禁改动**（Flyway checksum 校验） |
 | `docs/tests/seed_demo_data.sql` | **唯一 SQL 填充文件**：1 万用户示例数据（约 31MB，gitignore，由 `scripts/gen_demo_dataset.py` 生成；说明见 `docs/tests/DEMO-DATASET.md`） |
 | `scripts/gen_demo_dataset.py` | 示例数据生成器（`--reset --scale --apply --verify --stats --seed-me`） |
 | `scripts/reseed_demo.ps1` | 一键重灌（备份 → 生成 → 导入 → 42 项校验 → 清 Redis） |
+| `scripts/refresh_demo_schedule.sql` | **演示档期刷新**：以执行当天为锚，把活动/场次/票种平移到最近半个月并同步状态；可重复执行，建库或演示前跑一次（见 `docs/TESTING-DEBUG-GUIDE.md` §8.6） |
 | `reinit-db.ps1` | 一键重建本地库（DROP → CREATE → 执行基线） |
 | `docs/archive/` | 归档区：`legacy/`（已并入主文档的旧稿 + 类图时序图）、`root/`（容器根目录的中间产物与专项分析） |
 | `docs/screenshots/` | 竞品界面截图（第三方，仅内部留档；**仓库 private，随仓入库**） |
@@ -120,21 +121,21 @@ manzhan-ticket/                       (parent pom · Java 21 · Spring Boot 3.5.
 │   └── resources/
 │       ├── application-shared.yml                    两端共用的公共配置
 │       ├── META-INF/spring/...AutoConfiguration.imports
-│       └── db/migration/V1__baseline.sql             全量基线：43 张表 + 全部种子数据
+│       └── db/migration/                            V1__baseline.sql（基线 43 表）+ V2~V4 增量，共 4 文件
 │                                                     （schema.sql、V14/V15/V16、V2~V8 已陆续并入；
 │                                                      16 目录 / 37 菜单 / 103 权限点 + 6 角色 + 超管）
 ├── manzhan-domain/                   ✅ BaseEntity、MyBatis-Plus 拦截器、8 个域包（enforcer 依赖闸门）
 ├── manzhan-api-c/                    ✅ 小程序端  :8080 ｜ com.manzhan.api.miniapp
 ├── manzhan-api-admin/                ✅ 管理端    :8081 ｜ com.manzhan.api.admin（唯一执行 Flyway）
 ├── manzhan-admin-web/                ✅ 管理端前端：Vue3 + Vite + TypeScript + Arco Design Pro（脚手架就绪，代理 /api → :8081）
-└── docs/                             ✅ 需求与设计文档（正式 6 份，见「文档导航」）
+└── docs/                             ✅ 需求与设计文档（正式 9 份，见「文档导航」）
 ```
 
 > `manzhan-miniapp/`（微信小程序，原生工程）已于 2026-10-08 迁出为独立仓库
 > https://github.com/TamakoJasumin/manzhan-miniapp ，不再作为本仓子目录。
 > 其历史提交仍保留在本仓 git 记录中。
 
-> `manzhan-common` 中的 `db/migration` 是两个应用共享的唯一一份迁移脚本（单一文件 `V1__baseline.sql`）；
+> `manzhan-common` 中的 `db/migration` 是两个应用共享的唯一一份迁移脚本（2026-11-11 实测 4 个文件：V1 基线 + V2~V4 增量）；
 > **只有 `manzhan-api-admin` 引入 Flyway 并执行迁移**，C 端不引入该依赖，从物理上杜绝双进程重复迁移。
 
 `manzhan-domain` 按域分包，为将来拆微服务预留切割线（包已建，含 `mapper` 子包）：
@@ -159,9 +160,9 @@ domain/
 
 | 检查点 | 内容 | 状态 |
 |---|---|---|
-| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 43 张表与 RBAC 种子数据） | ✅ 已完成 |
+| 1 | 搭 Maven 多模块骨架 + 建库跑通（可编译、可启动、MySQL/Redis 连通、Flyway 建出 51 张表——基线 43 + 增量 8，含迁移历史表——与 RBAC 种子数据） | ✅ 已完成 |
 | 2 | **先落 `manzhan-api-admin` 的 RBAC 与活动/票种管理** —— 小程序端依赖其产出活动与票种数据，否则无法联调 | ✅ **基本完成**：152 端点 / 37 页业务页全部真实调 API（零 UI 壳子）；收口批次 D0~D2 已交付，**剩余 13 条 UI 缺口**见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第二篇 D3~D8 |
-| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | 🔄 **进行中**：C 端 64 端点 + 小程序 19 页壳子 100%（含二维码）；**逐域真实回归未跑、61 处 mock 未回收**（见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第一篇）；支付外部阻塞（商户号） |
+| 3 | 小程序端 MVP（浏览 → 下单 → 支付 → 出票 → 核销） | 🔄 **进行中**：C 端实测 61 端点 + 小程序 25 页（含二维码）；**逐域真实回归未跑、111 处 `useMock` 命中（含注释）未回收**，但 `useMock` 默认已为 false（见 [`docs/ROADMAP-AND-STATUS.md`](docs/ROADMAP-AND-STATUS.md) 第一篇）；支付外部阻塞（商户号） |
 | 4 | 管理端增强（退款审批、核销、报名审核、报表对账） | 🔄 **部分完成**：核销台 / 退款审批 / 报名审核 / 留言已上线；**对账 RPT-03/04 阻塞于微信支付** |
 
 ### 本地启动
@@ -189,10 +190,16 @@ curl http://127.0.0.1:8081/actuator/health   # 期望 status=UP，db / redis 均
 
 > ⚠️ **增量构建不会清理 `target/classes` 里的旧资源**。2026-10-15 合并迁移时曾因增量构建导致 jar 内残留已删除的 V2~V8 文件、Flyway 重复执行报错；**迁移目录有变动时必须 `mvn clean package`**。
 
-初始超管账号：`admin` / `Manzhan@2026`（`need_change_pwd=1`，首次登录强制改密）。
+初始超管 `admin` / `Manzhan@2026` **已失效**（2026-11-10 实测登录返回 `40012`）。需要验收账号时按
+[`docs/TESTING-DEBUG-GUIDE.md`](docs/TESTING-DEBUG-GUIDE.md) §2.1 建临时超管，或用自己已有的运营账号。
 
-本地演示数据（可选）：`mariadb --default-character-set=utf8mb4 -u root -p manzhan_ticket < docs/tests/seed.sql`
-（含全功能演示数据 + 运营/核销员账号；**仅限本地库**，详见文件头三条纪律）。
+本地演示数据（可选）：用 `scripts/gen_demo_dataset.py` 生成 `docs/tests/seed_demo_data.sql` 后导入
+（1 万用户示例数据；该文件 gitignore，**仅限本地库**。旧的 `docs/tests/seed.sql` 已于 2026-10-23 删除，
+不要再用那条命令；完整说明见 `docs/tests/DEMO-DATASET.md`）。
+
+> ⚠️ **演示档期会过期**：基线种子里的活动日期是绝对值，过季后会出现「ON_SALE 但已结束、票种不可售」。
+> 建库或演示前执行一次 `mysql -u root -p manzhan_ticket < scripts/refresh_demo_schedule.sql`
+> （以当天为锚平移到最近半个月，可重复执行；2026-11-11 实测刷新后活动 1 可正常下单）。
 
 管理端前端（manzhan-admin-web）：
 
@@ -202,6 +209,10 @@ npm install        # 首次
 npm run dev        # :5173，已配置 /api 代理到 http://127.0.0.1:8081
 npm run build      # 生产构建（build:typecheck 含 vue-tsc 类型检查）
 ```
+
+> ☁️ **线上部署**有两条路线，互不影响：
+> - 微信云托管（镜像由 GitHub Actions 构建，云托管只负责发布）：见 [`deploy/WXCLOUD.md`](deploy/WXCLOUD.md)；
+> - 单机 1Panel + Docker Compose：见 [`deploy/README.md`](deploy/README.md)。
 
 ---
 

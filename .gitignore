@@ -157,3 +157,6 @@ __pycache__/
 # _prev/ 是覆盖前的上一版图（回滚用）。两者都不入库。
 /scripts/images/_gen/
 /scripts/images/_prev/
+
+# ============ CI 构建的临时产物（GitHub Actions 里生成 jar 暂存目录）============
+/ci-artifacts/

@@ -151,14 +151,17 @@ manzhan:
     #   管理端**没有** demo profile，demo 态的现实组合就是「C 端 demo + 管理端 local」，
     #   两者必须指向同一个目录。现统一到 local 的绝对路径；
     #   确实需要隔离时用 STORAGE_DIR 显式指定，不要靠改默认值。
-    dir: ${STORAGE_DIR:F:/ticket/manzhan-ticket/uploads}
+    # ⚠️ 旧默认值写死 F:/ticket/...（本机不存在，且换机器即失效）。改用相对目录 +
+    #    STORAGE_DIR 覆盖；两端必须注入同一个绝对路径，否则图片目录分叉（见 application.yml）。
+    dir: ${STORAGE_DIR:uploads}
 
   # ===== 定时任务：演示态一律不跑 =====
   job:
     # ⚠️ 不启用定时任务的三个理由：
     #   ① order-timeout-close（BR-PAY-007）会真的把订单置 CLOSED、真的释放库存；
-    #   ② 13 个定时任务本轮尚未实现（@Scheduled 有效方法数 = 0），
-    #      开启调度也无任务可跑，只会让人误以为「已经在跑」；
+    #   ② 2026-11-11 复测：@Scheduled 有效方法已有 12 个（api-c 6 / api-admin 6），
+    #      但演示档刻意关闭调度——定时任务会真实关单、真实释放库存、真实置票过期，
+    #      打开后演示数据会被自动改写，与「演示中订单永不过期」的口径冲突；
     #   ③ 演示中订单永不过期是**可接受**的：PayService.prepay 会主动校验
     #      expire_time（超期抛 40217），状态机不会错乱。
     # 需要演示「订单已关闭」态时，在 local profile 单独置 true。

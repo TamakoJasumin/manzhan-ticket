@@ -206,13 +206,23 @@ public class CommonProperties {
             private int maxCount = 5;
         }
 
-        /** 退款参数（§10.1 第 9 项） */
+        /** 退款参数（§10.1 第 9 / 15 项） */
         @Getter
         @Setter
         public static class Refund {
 
             /** 活动/场次开始前可申请退票的截止时长（小时），默认 24 */
             private int deadlineHours = 24;
+
+            /**
+             * 是否允许同一账号既初审又复核（§10.1 第 15 项，冻结值 false = 强制分离）。
+             *
+             * <p>消费时点：{@code RefundReviewService#doReview} 的复核分支。
+             * 开关放在 {@code application-shared.yml}（两端共享）而不是 C 端的
+             * {@code application.yml} —— 审批服务在 api-admin 进程里运行，配置只写在
+             * C 端会导致管理端读不到、静默回落到代码默认值。
+             */
+            private boolean sameApproverAllowed = false;
         }
 
         /** 转让参数（§10.1 第 21/22 项） */

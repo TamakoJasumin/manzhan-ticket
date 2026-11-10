@@ -11,20 +11,20 @@
 
 
 > 🔴 **本文是「设计基线」，不是现状报告。**
-> **现状（2026-10-12 实测）**：后端 55~65%｜管理端 85~90%｜小程序可用 62%｜**能上线约 25%**
+> **现状（2026-11-11 复测）**：双端真实启动成功（health / doc.html / v3/api-docs = 200），下单→支付→出票→核销→退款闭环实测通过；下方历史完成度百分比是 2026-10-12 快照，**不得作为现状引用**
 > → 逐项实测数据见 [`ROADMAP-AND-STATUS.md §四`](ROADMAP-AND-STATUS.md)
 >
-> **本文与现状的已知差异（2026-10-12 实测）**：
+> **本文与现状的已知差异（2026-11-11 复测）**：
 > | 项 | 本文设计 | 实测现状 |
 > |---|---|---|
-> | §8 定时任务 | api-c 8 个 + admin 6 个 = 14 | 🟡 **4/14 已落地**（`e4210f5`：order-timeout-close / ticket-expire / stock-reconcile / refund-retry，已有真机日志；`manzhan.job.enabled` 仅 prod/remote 置 true，其余 10 个未实现） |
+> | §8 定时任务 | api-c 8 个 + admin 6 个 = 14 | ✅ **12/14 已落地**（api-c 6 + api-admin 6，均为有效 `@Scheduled` + `JobLockGuard`；剩 2 项 `order-pay-query` / `signup-notify` 阻塞外部资质）。`manzhan.job.enabled` local=false、prod/remote=true |
 > | 双应用隔离 | 双端口、双鉴权体系 | ✅ 成立（双密钥、主体表、过滤链均隔离） |
-> | 共享单库 | `manzhan_ticket` | ✅ 成立（43 表，与 `V1__baseline.sql` 零差异） |
+> | 共享单库 | `manzhan_ticket` | ✅ 成立，但表数已变：**51 张表**（基线 43 + V2~V4 增量 8 + `flyway_schema_history`）；正文「43 表」是 2026-10 设计快照 |
 > | 环境分档 | local/dev/demo/prod/remote | ✅ 成立且设计水准较高（`demo` 档有三重 profile 守门） |
 >
-> ⚠️ **§8 的14 个任务不是"待办"而是"生产阻断项"** —— 过期票仍可核销 = 直接资损。
-> ⚠️ 支付相关设计（`prod`/`remote` 用 `provider: real`）**尚未可运行**：微信支付 SDK 在 pom 中 **0 命中**，
-> `WxPayProviderReal` 4 个方法全抛 `WxPayNotImplementedException`。
+> ⚠️ **§8 的 14 个任务里 12 个已落地**；剩 2 项依赖微信支付 / 订阅消息资质，不再是「定时任务完全不跑」的生产阻断项。
+> ✅ 支付相关设计（`prod`/`remote` 用 `provider: real`）**已可运行**：2026-10-14 接入微信支付 APIv3 官方 SDK，`WxPayProviderReal` 完成验签+解密 / 下单 / 退款实现（旧「pom 0 命中、4 方法抛异常」结论已作废）。
+> ⚠️ 正文里其余「43 表 / 4/14 / 0 命中」均为 2026-10 设计快照，引用前以本速查框为准。
 >
 > ---
 >
@@ -523,16 +523,16 @@ curl http://127.0.0.1:8081/actuator/health    # 期望 status=UP，db / redis �
 
 
 > 🔴 **本文是「设计基线」，不是现状报告。**
-> **现状（2026-10-12 实测）**：schema 层完成度 85~90%，是全项目健康度最高的维度。
+> **现状（2026-11-11 复测）**：库内 51 张表、`db/migration/` 4 个迁移文件；下方「43 表 / 唯一 SQL」均为 2026-10 设计快照，**不得作为现状引用**
 > → 实测数据见 [`ROADMAP-AND-STATUS.md §四`](ROADMAP-AND-STATUS.md)
 >
-> **本文与现状的已知差异（2026-10-12 实测）**：
+> **本文与现状的已知差异（2026-11-11 复测）**：
 >
 > | 项 | 本文 | 实测 |
 > |---|---|---|
-> | 表数量 | **§4 登记 43 张** | ✅ 与 `V1__baseline.sql` 表名集合零差异 |
-> | `manzhan-common/src/main/resources/db/migration/V1__baseline.sql` | 权威 DDL 来源 | ✅ **唯一 SQL 初始化文件**：**43 张表**，本文章节与该文件表名集合**完全一致**（零差异） |
-> | Flyway 迁移链 | — | 🟢 `V1__baseline.sql` 单基线（43 表 + 全部种子；V14/V15/V16 与 V2~V8 已陆续并入，**版本号空洞已消除**，下一个新迁移取 `V2`） |
+> | 表数量 | **§4 登记 43 张**（设计快照） | ✅ 2026-11-11 实测库内 **51 张**（基线 43 + V2~V4 增量 8 + `flyway_schema_history`）；§4 清单仍是基线的权威字段级定义 |
+> | `manzhan-common/src/main/resources/db/migration/` | 权威 DDL 来源 | ✅ 2026-11-11 实测 **4 个迁移文件**：`V1__baseline.sql`（基线 43 表，§4 与之零差异）+ `V2__field_event.sql` / `V3__field_control.sql` / `V4__menu_dir_regroup.sql`；V1 严禁改动 |
+> | Flyway 迁移链 | — | 🟢 V1 单基线（43 表 + 种子）曾收敛到无空洞；**2026-11-02 起新增 V2~V4 增量**（现场事件 / 现场限流 / 菜单重组），下一个新迁移应取 `V5` |
 > | C 端 Flyway | 由 admin 独占 | ✅ 成立（api-c `flyway.enabled: false`） |
 >
 > 📌 **§4 表清单已补齐 40 张**（2026-10-12 复核）。**2026-10-13 V2 增补：40 → 42 张**（`volunteer_profile` / `volunteer_attendance`，见 §5.7.16~17 与 §4 补登记注）。字段级定义（§5）本身可信度高，优先以

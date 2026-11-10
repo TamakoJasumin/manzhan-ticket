@@ -1,0 +1,251 @@
+# =====================================================================
+# 微信云托管部署流水线 · 后端（manzhan-api-admin / manzhan-api-c）
+# ---------------------------------------------------------------------
+# 为什么由 GitHub Actions 构建镜像、而不是在云托管控制台建「构建流水线」：
+#   云托管构建机在国内且**单次构建上限 10 分钟**。本工程冷构建
+#   （Maven 依赖 + 4 模块编译）2026-11-03 实测 10:00 整 create_failed
+#   （见 deploy/maven-settings.xml 文件头）。因此这里改为：
+#     GitHub Actions 里 Maven 打包（有依赖缓存）→ 打运行时镜像 →
+#     推到「服务绑定的云托管镜像仓库」→ 用 wxcloud CLI 创建版本并全量发布。
+#   这样既绕开构建机时限，又把「构建失败」暴露在 GitHub 上而不是云托管控制台。
+#
+# 触发方式：
+#   1) 手动：Actions → 微信云托管部署·后端 → Run workflow，选服务；
+#   2) 打 tag：git tag deploy-vYYYYMMDD && git push origin deploy-vYYYYMMDD
+#      → 自动部署两个服务（先 api-admin 完成 Flyway，再 api-c）。
+#
+# 需要预先配置的 Secrets / Variables 见 deploy/WXCLOUD.md「GitHub 配置」一节。
+# 注意：云托管服务的业务环境变量（DB / Redis / JWT / 微信凭据…）在
+#       控制台「服务设置 → 基础信息 → 环境变量」维护，**不要**进本文件，
+#       避免密钥落到 GitHub 里；本流水线只负责「构建镜像 + 发版本」。
+# =====================================================================
+
+name: 微信云托管部署·后端
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: '要部署的服务（all = 先 api-admin 后 api-c）'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - api-admin
+          - api-c
+      remark:
+        description: '版本备注（留空自动使用最新提交标题）'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'deploy-v*'
+
+# 同一时间只允许一条后端部署流水线，避免两个版本同时抢发布单
+concurrency:
+  group: wxcloud-deploy-backend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: 构建镜像并发布到微信云托管
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # ---- GitHub Secrets（仓库 Settings → Secrets and variables → Actions → Secrets）----
+      WXCLOUD_APPID: ${{ secrets.WXCLOUD_APPID }}
+      WXCLOUD_CLI_SECRET: ${{ secrets.WXCLOUD_CLI_SECRET }}
+      WXCLOUD_ENVID: ${{ secrets.WXCLOUD_ENVID }}
+      WXCLOUD_CCR_USERNAME: ${{ secrets.WXCLOUD_CCR_USERNAME }}
+      WXCLOUD_CCR_PASSWORD: ${{ secrets.WXCLOUD_CCR_PASSWORD }}
+      # ---- GitHub Variables（同一页面 → Variables）----
+      WXCLOUD_REGION: ${{ vars.WXCLOUD_REGION || 'ap-shanghai' }}
+      WXCLOUD_CCR_HOST: ${{ vars.WXCLOUD_CCR_HOST || 'ccr.ccs.tencentyun.com' }}
+      WXCLOUD_CCR_REPO_API_ADMIN: ${{ vars.WXCLOUD_CCR_REPO_API_ADMIN }}
+      WXCLOUD_CCR_REPO_API_C: ${{ vars.WXCLOUD_CCR_REPO_API_C }}
+      WXCLOUD_SERVICE_API_ADMIN: ${{ vars.WXCLOUD_SERVICE_API_ADMIN || 'manzhan-api-admin' }}
+      WXCLOUD_SERVICE_API_C: ${{ vars.WXCLOUD_SERVICE_API_C || 'manzhan-api-c' }}
+      # ---- 本次运行参数（push tag 触发时 github.event.inputs 为空，回落到 all）----
+      DEPLOY_SERVICE: ${{ github.event.inputs.service || 'all' }}
+      REMARK_INPUT: ${{ github.event.inputs.remark }}
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      # 提前失败：缺 Secret / Variable 时给出「缺哪一项」的明确提示，
+      # 而不是等 docker login / wxcloud 报一句看不懂的鉴权错误。
+      - name: 校验部署配置是否齐全
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          case "$DEPLOY_SERVICE" in
+            all|api-admin|api-c) ;;
+            *) echo "::error::未知的服务：$DEPLOY_SERVICE（可选 all / api-admin / api-c）"; exit 1 ;;
+          esac
+          case "$WXCLOUD_REGION" in
+            ap-shanghai|ap-guangzhou|ap-beijing) ;;
+            *) echo "::error::WXCLOUD_REGION 只能是 ap-shanghai / ap-guangzhou / ap-beijing，当前=$WXCLOUD_REGION"; exit 1 ;;
+          esac
+
+          missing=()
+          require() { [ -n "${!1:-}" ] || missing+=("$1"); }
+
+          require WXCLOUD_APPID
+          require WXCLOUD_CLI_SECRET
+          require WXCLOUD_ENVID
+          require WXCLOUD_CCR_USERNAME
+          require WXCLOUD_CCR_PASSWORD
+          if [ "$DEPLOY_SERVICE" = "all" ] || [ "$DEPLOY_SERVICE" = "api-admin" ]; then
+            require WXCLOUD_CCR_REPO_API_ADMIN
+          fi
+          if [ "$DEPLOY_SERVICE" = "all" ] || [ "$DEPLOY_SERVICE" = "api-c" ]; then
+            require WXCLOUD_CCR_REPO_API_C
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::缺少以下 GitHub Secrets / Variables：${missing[*]}"
+            echo "请按 deploy/WXCLOUD.md「GitHub 配置」一节补齐后重试。" >&2
+            exit 1
+          fi
+          echo "配置校验通过：service=$DEPLOY_SERVICE region=$WXCLOUD_REGION"
+
+      - name: 安装 JDK 21 并启用 Maven 缓存
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # 在 Action 里完成编译（有 ~/.m2 缓存），镜像里只放 jar。
+      # 注意：不做测试（本仓测试需要真实 MySQL/Redis），门禁以「编译通过」为准。
+      - name: Maven 打包（跳过测试）
+        run: mvn -B -ntp -T 1C -Dmaven.test.skip=true clean package
+
+      # 统一成固定文件名，避免镜像 Dockerfile 跟父 pom 版本号耦合。
+      - name: 归集 jar（固定文件名）
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-artifacts/api-admin ci-artifacts/api-c
+          cp manzhan-api-admin/target/manzhan-api-admin-*.jar ci-artifacts/api-admin/app.jar
+          cp manzhan-api-c/target/manzhan-api-c-*.jar ci-artifacts/api-c/app.jar
+          ls -lh ci-artifacts/*/app.jar
+
+      - name: 计算镜像 tag
+        shell: bash
+        run: echo "IMAGE_TAG=ci-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: 准备 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录云托管镜像仓库
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.WXCLOUD_CCR_HOST }}
+          username: ${{ secrets.WXCLOUD_CCR_USERNAME }}
+          password: ${{ secrets.WXCLOUD_CCR_PASSWORD }}
+
+      - name: 构建并推送镜像（api-admin）
+        if: env.DEPLOY_SERVICE == 'all' || env.DEPLOY_SERVICE == 'api-admin'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.runtime
+          platforms: linux/amd64
+          push: true
+          # 云托管拉镜像时不认识 buildx 的 provenance attestation，关掉更稳
+          provenance: false
+          sbom: false
+          build-args: |
+            JAR_FILE=ci-artifacts/api-admin/app.jar
+            APP_PORT=8081
+            INSTALL_CA=false
+          tags: ${{ env.WXCLOUD_CCR_HOST }}/${{ vars.WXCLOUD_CCR_REPO_API_ADMIN }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=wxcloud-api-admin
+          cache-to: type=gha,mode=max,scope=wxcloud-api-admin
+
+      - name: 构建并推送镜像（api-c）
+        if: env.DEPLOY_SERVICE == 'all' || env.DEPLOY_SERVICE == 'api-c'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile.runtime
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            JAR_FILE=ci-artifacts/api-c/app.jar
+            APP_PORT=8080
+            INSTALL_CA=true
+          tags: ${{ env.WXCLOUD_CCR_HOST }}/${{ vars.WXCLOUD_CCR_REPO_API_C }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=wxcloud-api-c
+          cache-to: type=gha,mode=max,scope=wxcloud-api-c
+
+      - name: 安装并登录 wxcloud CLI
+        env:
+          WXCLOUD_CLI_VERSION: '2.3.3'
+        run: |
+          npm install -g "@wxcloud/cli@${WXCLOUD_CLI_VERSION}" --no-audit --no-fund
+          wxcloud login --appId "$WXCLOUD_APPID" --privateKey "$WXCLOUD_CLI_SECRET"
+
+      # 先 api-admin：它独占 Flyway 迁移，必须先把表建好，api-c 再起。
+      # 不加 --detach：CLI 会等到版本部署完成（含容器启动）再返回，
+      # 这样「all」模式下 api-c 不会在迁移未完成时启动。
+      - name: 发布 api-admin（先跑 Flyway 迁移）
+        if: env.DEPLOY_SERVICE == 'all' || env.DEPLOY_SERVICE == 'api-admin'
+        shell: bash
+        env:
+          SERVICE_NAME: ${{ vars.WXCLOUD_SERVICE_API_ADMIN || 'manzhan-api-admin' }}
+          CONTAINER_PORT: '8081'
+        run: |
+          set -euo pipefail
+          REMARK="${REMARK_INPUT:-$(git log -1 --pretty=%s)}"
+          wxcloud run:deploy \
+            --envId "$WXCLOUD_ENVID" \
+            --serviceName "$SERVICE_NAME" \
+            --libraryImage "$IMAGE_TAG" \
+            --containerPort "$CONTAINER_PORT" \
+            --remark "backend@${GITHUB_SHA::7} ${REMARK}" \
+            --region "$WXCLOUD_REGION" \
+            --noConfirm
+
+      - name: 发布 api-c
+        if: env.DEPLOY_SERVICE == 'all' || env.DEPLOY_SERVICE == 'api-c'
+        shell: bash
+        env:
+          SERVICE_NAME: ${{ vars.WXCLOUD_SERVICE_API_C || 'manzhan-api-c' }}
+          CONTAINER_PORT: '8080'
+        run: |
+          set -euo pipefail
+          REMARK="${REMARK_INPUT:-$(git log -1 --pretty=%s)}"
+          wxcloud run:deploy \
+            --envId "$WXCLOUD_ENVID" \
+            --serviceName "$SERVICE_NAME" \
+            --libraryImage "$IMAGE_TAG" \
+            --containerPort "$CONTAINER_PORT" \
+            --remark "backend@${GITHUB_SHA::7} ${REMARK}" \
+            --region "$WXCLOUD_REGION" \
+            --noConfirm
+
+      - name: 写入运行摘要
+        if: success()
+        shell: bash
+        run: |
+          {
+            echo "### 微信云托管部署完成"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 服务 | \`$DEPLOY_SERVICE\` |"
+            echo "| 镜像 tag | \`$IMAGE_TAG\` |"
+            echo "| 环境 | \`$WXCLOUD_ENVID\`（$WXCLOUD_REGION） |"
+            echo "| 提交 | \`${GITHUB_SHA::7}\` |"
+            echo ""
+            echo "回滚：控制台「服务 → 版本列表 → 回退」，或 \`wxcloud run:rollback -e $WXCLOUD_ENVID -s <服务名> -v <版本号>\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
